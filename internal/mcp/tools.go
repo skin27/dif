@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"dif/engine"
 	flowimpl "dif/flows/impl"
 	"dif/internal/catalogdocs"
+	"dif/internal/diagram"
 	"dif/internal/dilsyntax"
 	"dif/internal/suggest"
 	"dif/message"
@@ -155,6 +157,42 @@ func (s *Server) toolDefinitions() []Tool {
 			},
 		},
 		{
+			Name:        "dif_diagram",
+			Description: "Draw a DIF program as a Mermaid flowchart: the steps of its flows with their links and error routes (level step), or its flows with the links between them (level flow). Built from the model of dif_describe: option values, expressions, URI paths, channel names and file paths are never shown.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"source": map[string]any{
+						"type":        "string",
+						"description": "Inline .dil text or DIL JSON document content.",
+					},
+					"filename": map[string]any{
+						"type":        "string",
+						"description": "Optional diagnostic filename label for inline source.",
+					},
+					"path": map[string]any{
+						"type":        "string",
+						"description": "Relative or absolute file path inside the configured --root directory.",
+					},
+					"level": map[string]any{
+						"type":        "string",
+						"enum":        []string{diagram.LevelStep, diagram.LevelFlow},
+						"description": "What to draw: step (the default), the steps of each flow; or flow, the flows of the program and the links between them.",
+					},
+					"flow": map[string]any{
+						"type":        "string",
+						"description": "Flow ID to draw at the step level when the document defines multiple flows.",
+					},
+					"format": map[string]any{
+						"type":        "string",
+						"enum":        []string{diagram.FormatMermaid, diagram.FormatMarkdown},
+						"description": "mermaid (the default): one flowchart; markdown: a heading and a mermaid code block per flow.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "dif_test",
 			Description: "Run declarative test blocks in a DIF document hermetically under an empty capability sandbox with a bounded timeout.",
 			InputSchema: map[string]any{
@@ -250,6 +288,8 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		payload, err = s.toolExplain(rawArgs)
 	case "dif_describe":
 		payload, err = s.toolDescribe(ctx, rawArgs)
+	case "dif_diagram":
+		payload, err = s.toolDiagram(ctx, rawArgs)
 	case "dif_test":
 		payload, err = s.toolTest(ctx, rawArgs)
 	case "dif_trace":
@@ -645,6 +685,54 @@ func (s *Server) toolDescribe(ctx context.Context, raw json.RawMessage) (any, er
 		return nil, err
 	}
 	return info, nil
+}
+
+// --- dif_diagram ---
+
+type diagramArgs struct {
+	Source   string `json:"source"`
+	Filename string `json:"filename"`
+	Path     string `json:"path"`
+	Level    string `json:"level"`
+	Flow     string `json:"flow"`
+	Format   string `json:"format"`
+}
+
+type diagramResponse struct {
+	Format   string   `json:"format"`
+	Level    string   `json:"level"`
+	Content  string   `json:"content"`
+	Warnings []string `json:"warnings"`
+}
+
+func (s *Server) toolDiagram(ctx context.Context, raw json.RawMessage) (any, error) {
+	var args diagramArgs
+	if err := decodeArgs(raw, &args); err != nil {
+		return nil, err
+	}
+	sources, fromPath, err := s.resolveInput(args.Source, args.Filename, args.Path)
+	if err != nil {
+		return nil, err
+	}
+	prepared, err := api.PrepareProgram(ctx, sources, api.ProgramLimits{})
+	if err != nil {
+		return nil, err
+	}
+	info := prepared.Info()
+	if fromPath {
+		if err := s.verifyDocumentsWithinRoot(info, sources[0].Name); err != nil {
+			return nil, err
+		}
+	}
+	if err := prepared.CheckFlowLinks(nil); err != nil {
+		return nil, err
+	}
+	format, level := cmp.Or(args.Format, diagram.FormatMermaid), cmp.Or(args.Level, diagram.LevelStep)
+	result, err := diagram.Render(info, format, diagram.Options{Level: level, Flow: args.Flow})
+	if err != nil {
+		return nil, err
+	}
+	return diagramResponse{Format: format, Level: level, Content: result.Text, Warnings: append([]string{}, result.Warnings...)}, nil
 }
 
 // --- 6. dif_test ---

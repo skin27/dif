@@ -2,6 +2,7 @@ package cli
 
 import (
 	"dif/api"
+	"dif/internal/diagram"
 	"os"
 	"path/filepath"
 	"sort"
@@ -30,12 +31,16 @@ func completionSuggestions(line string) ([]string, error) {
 	} else {
 		previous := args[len(args)-2]
 		switch {
-		case previous == "--output" && args[0] != "convert":
+		case previous == "--output" && args[0] != "convert" && args[0] != "diagram":
 			choices = []string{"text", "json"}
 		case previous == "--to":
 			choices = []string{"dil", "json"}
 		case previous == "--template":
 			choices = []string{"hello", "timer", "file", "http"}
+		case previous == "--level":
+			choices = []string{diagram.LevelStep, diagram.LevelFlow}
+		case previous == "--format":
+			choices = []string{diagram.FormatMermaid, diagram.FormatMarkdown}
 		case previous == "--tier":
 			choices = []string{api.TierCore, api.TierExtended}
 		case args[0] == "help":
@@ -67,6 +72,8 @@ func completionSuggestions(line string) ([]string, error) {
 				choices = append(choices, "--header", "--clear")
 			case "convert":
 				choices = append(choices, "--to", "--output")
+			case "diagram":
+				choices = append(choices, "--level", "--flow", "--format", "--output")
 			case "stop", "group":
 				choices = append(choices, "--force")
 			case "log":
@@ -84,7 +91,7 @@ func completionSuggestions(line string) ([]string, error) {
 			choices = api.DiagnosticCodes()
 		case args[0] == "list" || args[0] == "ps":
 			choices = []string{"started", "paused", "stopped"}
-		case args[0] == "init" || args[0] == "validate" || args[0] == "describe" || args[0] == "convert" || args[0] == "run" || args[0] == "load" || args[0] == "test" || args[0] == "trace" || args[0] == "debug":
+		case args[0] == "init" || args[0] == "validate" || args[0] == "describe" || args[0] == "diagram" || args[0] == "convert" || args[0] == "run" || args[0] == "load" || args[0] == "test" || args[0] == "trace" || args[0] == "debug":
 			dir := filepath.Dir(prefix)
 			entries, err := os.ReadDir(dir)
 			if err != nil {

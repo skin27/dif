@@ -223,7 +223,7 @@ func TestHandshakePingAndFraming(t *testing.T) {
 func TestToolsListAndResources(t *testing.T) {
 	c := startPipeServer(t, Config{Version: "0.1.0"})
 
-	// tools/list must return all 8 tools.
+	// tools/list must return all 9 tools.
 	resp := c.call("tools/list", nil)
 	if resp.Error != nil {
 		t.Fatalf("tools/list error: %+v", resp.Error)
@@ -239,6 +239,7 @@ func TestToolsListAndResources(t *testing.T) {
 		"dif_validate",
 		"dif_explain",
 		"dif_describe",
+		"dif_diagram",
 		"dif_test",
 		"dif_trace",
 		"dif_convert",
@@ -668,5 +669,106 @@ func TestStdoutStrictJSONRPCFraming(t *testing.T) {
 		if resp.JSONRPC != "2.0" {
 			t.Errorf("line %d jsonrpc = %q, want 2.0", i+1, resp.JSONRPC)
 		}
+	}
+}
+
+func TestDiagramTool(t *testing.T) {
+	c := startPipeServer(t, Config{Version: "0.1.0"})
+
+	// The values of a program are in no chart: an expression, a condition, a
+	// path, a pattern, the address of a connection and a queue name.
+	const secretDIL = `connection payments {
+  type: "https"
+  url: "https://SECRET-HOST.example/SECRET_BASE"
+}
+
+flow secret-flow {
+  rest(method: "post", path: "/SECRET_REST_PATH") as in
+    -> setbody(language: "constant", expression: "SUPER_SECRET_LITERAL_VALUE") as body
+    -> https:/SECRET_URI_PATH(connection: "payments") as charge
+         catch(maximumRedeliveries: 3, errorClass: "*SECRET_CLASS") { queue:SECRET_FAILED_QUEUE }
+    -> content as route {
+         when simple "${header.kind} == 'SECRET_CONDITION'" -> queue:SECRET_QUEUE(delivery: "enqueue") as send
+         otherwise -> passthrough as out
+       }
+}
+
+flow secret-worker {
+  queue:SECRET_QUEUE as in
+    -> passthrough as done
+}
+`
+	for _, args := range []map[string]any{
+		{},
+		{"level": "step", "format": "markdown"},
+		{"level": "flow"},
+		{"level": "flow", "format": "markdown"},
+		{"flow": "secret-flow"},
+	} {
+		args["source"], args["filename"] = secretDIL, "SECRET_FILE.dil"
+		res := c.callTool("dif_diagram", args)
+		if res.IsError {
+			t.Fatalf("dif_diagram %v error: %s", args, res.Content[0].Text)
+		}
+		if strings.Contains(res.Content[0].Text, "SECRET") { // the ids of the flows are in lower case
+			t.Fatalf("dif_diagram %v leaked a value: %s", args, res.Content[0].Text)
+		}
+	}
+
+	step := decodeToolJSON[diagramResponse](t, c.callTool("dif_diagram", map[string]any{"source": secretDIL, "flow": "secret-flow"}))
+	if step.Format != "mermaid" || step.Level != "step" || step.Warnings == nil || len(step.Warnings) != 0 {
+		t.Errorf("unexpected diagram response: %+v", step)
+	}
+	for _, want := range []string{"flowchart LR\n", `s_in(["in<br/>rest"])`, `s_route -->|"when simple"| s_send`, `s_charge -.->|"catch: 3 redeliveries (errorClass)"| s_queue_1`} {
+		if !strings.Contains(step.Content, want) {
+			t.Errorf("missing %q in diagram:\n%s", want, step.Content)
+		}
+	}
+
+	md := decodeToolJSON[diagramResponse](t, c.callTool("dif_diagram", map[string]any{"source": secretDIL, "level": "flow", "format": "markdown"}))
+	if md.Format != "markdown" || md.Level != "flow" || !strings.HasPrefix(md.Content, "```mermaid\nflowchart LR\n") || !strings.Contains(md.Content, `f_secret_flow`) {
+		t.Errorf("unexpected markdown diagram: %+v", md)
+	}
+
+	// Usage and load errors are tool errors.
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"source": secretDIL, "flow": "nope"}, `flow "nope" not found; the flows are: secret-flow, secret-worker`},
+		{map[string]any{"source": secretDIL, "level": "flow", "flow": "secret-flow"}, "cannot be selected at the flow level"},
+		{map[string]any{"source": secretDIL, "level": "block"}, "level must be step or flow"},
+		{map[string]any{"source": secretDIL, "format": "svg"}, "format must be mermaid or markdown"},
+		{map[string]any{"source": secretDIL, "output": "x.md"}, "unknown field"},
+		{map[string]any{"source": "flow broken {"}, "inline.dil:1:"},
+		{map[string]any{"path": "hello.dil"}, "--root"},
+		{map[string]any{}, "either source or path is required"},
+	} {
+		res := c.callTool("dif_diagram", tc.args)
+		if !res.IsError || !strings.Contains(res.Content[0].Text, tc.want) {
+			t.Errorf("dif_diagram %v: expected error with %q, got %+v", tc.args, tc.want, res)
+		}
+	}
+
+	// With --root, a file inside it is drawn and one outside is refused.
+	parent := t.TempDir()
+	rootDir := filepath.Join(parent, "workspace")
+	if err := os.MkdirAll(rootDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const flowSrc = "flow ok {\n  message as in\n    -> passthrough as out\n}\n"
+	outside := filepath.Join(parent, "outside.dil")
+	for _, path := range []string{filepath.Join(rootDir, "ok.dil"), outside} {
+		if err := os.WriteFile(path, []byte(flowSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cRoot := startPipeServer(t, Config{Version: "0.1.0", Root: rootDir})
+	inside := decodeToolJSON[diagramResponse](t, cRoot.callTool("dif_diagram", map[string]any{"path": "ok.dil"}))
+	if !strings.Contains(inside.Content, `s_in(["in<br/>message"])`) || strings.Contains(inside.Content, "workspace") {
+		t.Errorf("unexpected diagram of a file: %+v", inside)
+	}
+	if res := cRoot.callTool("dif_diagram", map[string]any{"path": outside}); !res.IsError || !strings.Contains(res.Content[0].Text, "escapes") {
+		t.Errorf("expected outside path rejection, got %+v", res)
 	}
 }
