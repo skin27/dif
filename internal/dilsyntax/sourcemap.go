@@ -11,19 +11,33 @@ import (
 // characters it has.
 type Span struct{ Line, Col, Len int }
 
+type linkKey struct {
+	flow  string
+	step  string
+	index int
+}
+
 // SourceMap tells where in DIL text the lowering found what it wrote to DIL
 // JSON: flows by id, steps (and error handlers) by flow id and step id, their
-// options by name, and declarations by kind and name. Generated step ids are
-// mapped as well. A nil *SourceMap maps nothing, as for DIL JSON.
+// options by name, link formats by step and outbound link index, and
+// declarations by kind and name. Generated step ids are mapped as well. A nil
+// *SourceMap maps nothing, as for DIL JSON.
 type SourceMap struct {
-	flows   map[string]Span
-	steps   map[[2]string]Span
-	options map[[3]string]Span
-	decls   map[[2]string]Span
+	flows       map[string]Span
+	steps       map[[2]string]Span
+	options     map[[3]string]Span
+	linkFormats map[linkKey]Span
+	decls       map[[2]string]Span
 }
 
 func newSourceMap() *SourceMap {
-	return &SourceMap{flows: map[string]Span{}, steps: map[[2]string]Span{}, options: map[[3]string]Span{}, decls: map[[2]string]Span{}}
+	return &SourceMap{
+		flows:       map[string]Span{},
+		steps:       map[[2]string]Span{},
+		options:     map[[3]string]Span{},
+		linkFormats: map[linkKey]Span{},
+		decls:       map[[2]string]Span{},
+	}
 }
 
 // Flow returns the span of the flow with id flow: its keyword flow.
@@ -55,6 +69,16 @@ func (m *SourceMap) Option(flow, step, option string) (Span, bool) {
 	return s, ok
 }
 
+// LinkFormat returns the span of the format annotation on outbound link index
+// (from 0) of step in flow.
+func (m *SourceMap) LinkFormat(flow, step string, index int) (Span, bool) {
+	if m == nil {
+		return Span{}, false
+	}
+	s, ok := m.linkFormats[linkKey{flow, step, index}]
+	return s, ok
+}
+
 // Declaration returns the span of a dil.core declaration of kind (function,
 // map, connection, ...) by its name (for a connection, its id): its keyword.
 func (m *SourceMap) Declaration(kind, name string) (Span, bool) {
@@ -79,6 +103,13 @@ func (m *SourceMap) addStep(flow, id string, at Pos, name string, options object
 	}
 	m.steps[[2]string{flow, id}] = span(at, name)
 	m.addOptions(flow, id, options)
+}
+
+func (m *SourceMap) addLinkFormat(flow, step string, index int, at Pos, format string) {
+	if m == nil || at.Line <= 0 {
+		return
+	}
+	m.linkFormats[linkKey{flow, step, index}] = span(at, format)
 }
 
 func (m *SourceMap) addOptions(flow, id string, options object) {
@@ -133,6 +164,11 @@ func (m *SourceMap) addInheritedSteps(flow string, src *SourceMap) {
 		for ok, osp := range src.options {
 			if ok[0] == "" && ok[1] == id {
 				m.options[[3]string{flow, dst, ok[2]}] = osp
+			}
+		}
+		for lk, lsp := range src.linkFormats {
+			if lk.flow == "" && lk.step == id {
+				m.linkFormats[linkKey{flow, dst, lk.index}] = lsp
 			}
 		}
 	}

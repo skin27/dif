@@ -67,6 +67,7 @@ type LinkInfo struct {
 	Target   string `json:"target"`
 	Rule     string `json:"rule,omitempty"`
 	Language string `json:"language,omitempty"`
+	Format   string `json:"format,omitempty"`
 }
 
 type ErrorInfo struct {
@@ -183,7 +184,7 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 		for i, target := range n.Next {
 			link := LinkInfo{Target: target.ID}
 			if i < len(n.Links) {
-				link.Rule, link.Language = n.Links[i].Rule, n.Links[i].Language
+				link.Rule, link.Language, link.Format = n.Links[i].Rule, n.Links[i].Language, n.Links[i].Format
 			}
 			node.Links = append(node.Links, link)
 		}

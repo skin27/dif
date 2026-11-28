@@ -64,26 +64,30 @@ type Flow struct {
 // Step is: [kind] uri [(option: value ...)] [as id] [catch] [{ branch ... }].
 // Only the last step of a chain has a block.
 type Step struct {
-	Pos        Pos
-	Kind       string // source, action, router or sink; empty when inferred
-	URI        string
-	URIPos     Pos // where the text of the URI starts (after the quote of a string)
-	Options    object
-	HasOptions bool
-	ID         string
-	HasID      bool     // false: the id is generated
-	Catch      *Handler // the error handler of the step itself; nil if none
-	Block      bool
-	Branches   []*Branch
+	Pos           Pos
+	Kind          string // source, action, router or sink; empty when inferred
+	URI           string
+	URIPos        Pos // where the text of the URI starts (after the quote of a string)
+	Options       object
+	HasOptions    bool
+	ID            string
+	HasID         bool     // false: the id is generated
+	Catch         *Handler // the error handler of the step itself; nil if none
+	NextFormat    string   // format declared on the outbound link to the next step in a chain; "" if none
+	NextFormatPos Pos      // where the text of NextFormat starts
+	Block         bool
+	Branches      []*Branch
 }
 
-// Branch is a route of a router: rule [language] ["expression"] -> chain,
+// Branch is a route of a router: rule [language] ["expression"] (-> | -[format]->) chain,
 // where the rule _ stands for none.
 type Branch struct {
 	Pos        Pos
 	Rule       string
 	Language   string
 	Expression string
+	Format     string // format declared on the branch's outbound link; "" if none
+	FormatPos  Pos    // where the text of Format starts
 	Chain      []*Step
 }
 
@@ -394,7 +398,31 @@ func (p *parser) handlerRest(h *Handler, catch bool) error {
 	return nil
 }
 
-// chain reads steps connected by ->. A step with a block ends the chain.
+// linkArrow reads either '->' or '-[ <Name> ]->' and returns the optional
+// link format name and its position.
+func (p *parser) linkArrow(what string) (string, Pos, error) {
+	if p.peek().kind == tokArrow {
+		p.next()
+		return "", Pos{}, nil
+	}
+	if p.peek().kind != tokLinkOpen {
+		return "", Pos{}, p.expected(what)
+	}
+	p.next() // -[
+	fmtTok, err := p.name("a format name inside '-[...]->'")
+	if err != nil {
+		return "", Pos{}, err
+	}
+	if _, err := p.expect(tokRBrack, "']' after the link format"); err != nil {
+		return "", Pos{}, err
+	}
+	if _, err := p.expect(tokArrow, "'->' after ']' in link format"); err != nil {
+		return "", Pos{}, err
+	}
+	return fmtTok.text, textPos(fmtTok), nil
+}
+
+// chain reads steps connected by -> or -[format]->. A step with a block ends the chain.
 func (p *parser) chain() ([]*Step, error) {
 	if err := p.enter(p.peek().pos); err != nil {
 		return nil, err
@@ -407,13 +435,16 @@ func (p *parser) chain() ([]*Step, error) {
 			return nil, err
 		}
 		steps = append(steps, s)
-		if p.peek().kind != tokArrow {
+		if p.peek().kind != tokArrow && p.peek().kind != tokLinkOpen {
 			return steps, nil
 		}
 		if s.Block {
 			return nil, p.errorf(p.peek().pos, "a router's routes are inside its braces: write the step after it as a branch, such as '_ -> step'")
 		}
-		p.next()
+		s.NextFormat, s.NextFormatPos, err = p.linkArrow("'->'")
+		if err != nil {
+			return nil, err
+		}
 	}
 }
 
@@ -491,9 +522,11 @@ func (p *parser) branch() (*Branch, error) {
 	if p.peek().kind == tokString {
 		b.Expression = p.next().text
 	}
-	if _, err := p.expect(tokArrow, "'->' after the branch's rule and condition"); err != nil {
+	format, formatPos, err := p.linkArrow("'->' after the branch's rule and condition")
+	if err != nil {
 		return nil, err
 	}
+	b.Format, b.FormatPos = format, formatPos
 	chain, err := p.chain()
 	if err != nil {
 		return nil, err

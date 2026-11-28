@@ -8,6 +8,7 @@ const (
 	FamilyJSON   = "json"   // a JSON text, or a decoded JSON value
 	FamilyXML    = "xml"    // an XML document: one root element and no text outside it
 	FamilyCSV    = "csv"    // comma (or otherwise) separated values
+	FamilyYAML   = "yaml"   // a YAML document
 	FamilyText   = "text"   // plain text; any text is
 	FamilyBinary = "binary" // bytes that are no text, such as a zip archive
 )

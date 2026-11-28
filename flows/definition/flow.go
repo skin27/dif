@@ -25,15 +25,16 @@ type Node struct {
 	URI     string
 	Options map[string]any
 	// Bindings are trusted, loader-supplied values, never decoded step options.
-	Bindings  stepdef.Params
-	Next      []*Node           // targets of the outbound links
-	Links     []stepdef.Link    // the outbound links' rules and conditions, parallel to Next; nil if they have none
-	After     []*Node           // detached observer chains run immediately after this step succeeds
-	OnError   []*Node           // detached observer chains run when this step fails, before flow error handling
-	Measure   bool              // when true, the engine records metadata.step.duration (ms) and metadata.step.target after this step
-	Block     string            // the id of the block the step is one of several steps of: a step made of steps; "" if it is in none
-	Processor stepdef.Processor // the step's processor
-	Flow      *Flow             // the flow the step is in
+	Bindings       stepdef.Params
+	Next           []*Node                                        // targets of the outbound links
+	Links          []stepdef.Link                                 // the outbound links' rules, conditions and formats, parallel to Next; nil if they have none
+	LinkValidators []func(context.Context, message.Message) error // optional per-link format validators, parallel to Next; nil when no outbound link declares a format
+	After          []*Node                                        // detached observer chains run immediately after this step succeeds
+	OnError        []*Node                                        // detached observer chains run when this step fails, before flow error handling
+	Measure        bool                                           // when true, the engine records metadata.step.duration (ms) and metadata.step.target after this step
+	Block          string                                         // the id of the block the step is one of several steps of: a step made of steps; "" if it is in none
+	Processor      stepdef.Processor                              // the step's processor
+	Flow           *Flow                                          // the flow the step is in
 }
 
 // Flow is a graph of nodes starting at Source.
@@ -72,11 +73,11 @@ type Contract struct {
 	ValidateError   func(ctx context.Context, m message.Message) error
 }
 
-// ContractError reports a breach of an input, output, or error service contract.
+// ContractError reports a breach of an input, output, error, or link contract.
 // It intentionally does not unwrap an inner error so errorClass resolves to *definition.ContractError.
 type ContractError struct {
 	Service string
-	Kind    string // "input", "output", or "error"
+	Kind    string // "input", "output", "error", or "link"
 	Reason  string
 }
 

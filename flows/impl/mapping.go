@@ -94,6 +94,7 @@ func (d *Document) PrepareMappings(ctx context.Context, l mapping.Limits) error 
 	if d.compiledMaps != nil {
 		return nil
 	}
+	d.mappingLimits = l
 	compiled := map[string]*mapping.Plan{}
 	seen := map[string]bool{}
 	for _, f := range d.doc.DIL.Core.Formats.Format {

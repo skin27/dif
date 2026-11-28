@@ -498,12 +498,13 @@ func (d *Document) weaveInterceptors(df dilFlow, extra []ProgramInterceptor) (di
 						links := append(oneOrMany[dilLink](nil), steps[tailIdx].Links.Link...)
 						exiting := links[outbound]
 						links[outbound].ID = inLink
+						links[outbound].Format = ""
 						steps[tailIdx].Links.Link = links
 
 						tr := dilStep{ID: base, Type: flowdef.Action, URI: p.decl.Action.URI, Options: maps.Clone(p.decl.Action.Options)}
 						tr.Links.Link = oneOrMany[dilLink]{
 							{ID: inLink, Bound: "in"},
-							{ID: exiting.ID, Bound: "out"},
+							{ID: exiting.ID, Bound: "out", Format: exiting.Format},
 						}
 						steps = append(steps, tr)
 					} else {

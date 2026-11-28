@@ -49,6 +49,7 @@ type Document struct {
 	functions        map[string]*mapping.Function
 	compiling        map[string]bool
 	functionLimits   mapping.Limits
+	mappingLimits    mapping.Limits
 }
 
 type IntegrationInfo struct {
@@ -79,6 +80,7 @@ type FlowPlan struct {
 	stepConns       map[string]*stepdef.Connection
 	stepStores      map[string]map[string]stepdef.Store
 	preResolved     map[string]bool
+	linkFormats     map[string]*linkFormatSpec
 }
 
 // DecodeDocument checks declaration uniqueness without constructing processors.
@@ -251,6 +253,10 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 				return nil, err
 			}
 			df = exp.flow
+			linkFormats, formatRefs, err := d.resolveFlowLinkFormats(df)
+			if err != nil {
+				return nil, fmt.Errorf("integration %q flow %q: %w", in.ID, df.ID, err)
+			}
 			input, err := selectInput(df, d.doc, core)
 			if err != nil {
 				return nil, fmt.Errorf("integration %q flow %q: %w", in.ID, df.ID, err)
@@ -269,6 +275,7 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 				return nil, fmt.Errorf("flow %q input cannot be encoded", df.ID)
 			}
 			refs := processorRefs
+			refs = append(refs, formatRefs...)
 			if df.Options.InputMessage != "" {
 				refs = append(refs, ReferenceInfo{Kind: "message", Name: df.Options.InputMessage})
 			}
@@ -335,6 +342,7 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 				stepConns:       exp.stepConns,
 				stepStores:      exp.stepStores,
 				preResolved:     exp.preResolved,
+				linkFormats:     linkFormats,
 			})
 		}
 	}
@@ -342,7 +350,7 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 }
 
 func (p FlowPlan) Build(newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
-	f, err := parse(p.data, newProcessor, p.mappings, p.services, p.scopes, p.actionTemplates, p.stores, p.stepConns, p.stepStores, p.preResolved)
+	f, err := parse(p.data, newProcessor, p.mappings, p.services, p.scopes, p.actionTemplates, p.stores, p.stepConns, p.stepStores, p.preResolved, p.linkFormats)
 	if err != nil {
 		return nil, err
 	}

@@ -493,6 +493,9 @@ func describeFlow(out io.Writer, info *api.FlowInfo) {
 			if l.Rule != "" {
 				target += " (" + l.Rule + ")"
 			}
+			if l.Format != "" {
+				target += " [" + l.Format + "]"
+			}
 			links = append(links, target)
 		}
 		rows = append(rows, []string{s.ID, s.Kind, s.Step, strings.Join(links, ", ")})
