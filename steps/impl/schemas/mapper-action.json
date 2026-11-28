@@ -3,6 +3,7 @@
  "$id": "dif:step:mapper-action",
  "title": "mapper action",
  "description": "Invokes a named dil.core map with its input and output format contracts: mapper:<name> or mapper:<namespace>:<name>.",
+ "tier": "core",
  "type": "object",
  "properties": {},
  "additionalProperties": false

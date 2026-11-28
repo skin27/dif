@@ -3,6 +3,7 @@
   "$id": "dif:step:flowlink-action",
   "title": "flowlink action",
   "description": "Sends a copy of the message to another flow in this dif process, whose source is a flowlink source.",
+  "tier": "core",
   "type": "object",
   "properties": {
     "targetFlowId": {

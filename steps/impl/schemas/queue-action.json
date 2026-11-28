@@ -3,6 +3,7 @@
   "$id": "dif:step:queue-action",
   "title": "queue action",
   "description": "Sends a copy to a named queue. Durable queues require enqueue delivery; memory queues may wait for processing.",
+  "tier": "core",
   "type": "object",
   "properties": {
     "path": {

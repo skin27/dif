@@ -1,0 +1,22 @@
+# Work through the orders of a queue
+#
+# A queue source takes the messages that other flows put on the queue orders,
+# one by one, with their headers. Here a worker flow stamps each order and
+# logs it. The flow intake fills the queue.
+
+flow intake {
+  rest(method: "post", path: "/orders", exchange: "one-way") as in
+    -> queue:orders as orders
+}
+
+flow worker {
+  queue:orders as next
+    -> setheader(name: "status", language: "constant", value: "processed") as stamp
+    -> log(showBody: true, showHeaders: true) as done
+}
+
+test "the worker stamps an order" {
+  flow: "worker"
+  input: {body: `{"id":"L-1"}`}
+  expect: {headers: {status: "processed"}, body: {id: "L-1"}}
+}

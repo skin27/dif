@@ -3,6 +3,7 @@
 	"$id": "dif:step:return-action",
 	"title": "return action",
 	"description": "Chooses the reply of the exchange: the message as it is, or with the body of an expression. The message itself passes on unchanged. By default the reply is fixed here and the sender gets it when the flow has processed the message (a failure after this step replaces it); with detach the sender gets it now and the flow goes on without it. The first return wins; nothing happens when nobody waits for a reply.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"language": {

@@ -1,0 +1,35 @@
+# Map a shop order to the pick list a warehouse wants
+#
+# mapper:<name> runs a map (dil.core.maps) between two formats. The map below,
+# in the mapping language difmap/1, reads the shop's order (payload) and
+# writes the pick list: the order id and one line per item, numbered from 1.
+
+format ShopOrder { mediaType: "application/json" }
+format PickList { mediaType: "application/json" }
+
+map ToPickList {
+  input: "ShopOrder"
+  output: "PickList"
+  language: "difmap/1"
+  expression: `{
+  order: payload.id,
+  lines: payload.items map (item, index) -> {
+    position: index + 1,
+    sku: upper(item.sku),
+    quantity: item.qty
+  }
+}`
+}
+
+flow pick-list {
+  rest(method: "post", path: "/orders") as in
+    -> mapper:ToPickList as map
+    -> queue:picking as picking
+}
+
+test "an order becomes a pick list" {
+  flow: "pick-list"
+  input: {body: `{"id":"P-9","items":[{"sku":"book-1","qty":2},{"sku":"pen-2","qty":1}]}`, headers: {"Content-Type": "application/json"}}
+  mocks: [{step: "picking", called: 1}]
+  expect: {body: {order: "P-9", lines: [{position: 1, sku: "BOOK-1", quantity: 2}, {position: 2, sku: "PEN-2", quantity: 1}]}}
+}

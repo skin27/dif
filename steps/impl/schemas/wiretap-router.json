@@ -3,6 +3,7 @@
 	"$id": "dif:step:wiretap-router",
 	"title": "wiretap router",
 	"description": "Sends a copy of the message to the outbound link with rule wiretap; the message continues on the other link.",
+	"tier": "core",
 	"type": "object",
 	"properties": {},
 	"additionalProperties": false

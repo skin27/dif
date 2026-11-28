@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -42,7 +43,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func startupHelp() string {
-	return "Usage:\n  dif                       Start the interactive shell\n  dif run --file FLOW.json   Start a foreground service\n  dif run --dir DIRECTORY    Start a group of flows\n  dif run --help             Service options\n  dif validate [inputs]      Validate without starting flows\n  dif explain [CODE]         Explain a diagnostic code of validate\n  dif describe FLOW.json     Describe a flow\n  dif convert FILE           Convert a flow between DIL JSON and DIL text (.dil)\n  dif test FILE|DIR...       Run declarative flow tests hermetically\n  dif trace FILE [options]   Run a flow once and show step-by-step diffs\n  dif version              Show build information\n  dif help                  Show this help\n\nRun dif.exe (or .\\dif.exe in PowerShell) without arguments for the shell.\nAt the > prompt, type help to explore commands, or help <command> for details."
+	return "Usage:\n  dif                       Start the interactive shell\n  dif run --file FLOW.json   Start a foreground service\n  dif run --dir DIRECTORY    Start a group of flows\n  dif run --help             Service options\n  dif validate [inputs]      Validate without starting flows\n  dif explain [CODE]         Explain a diagnostic code of validate\n  dif describe FLOW.json     Describe a flow\n  dif convert FILE           Convert a flow between DIL JSON and DIL text (.dil)\n  dif test FILE|DIR...       Run declarative flow tests hermetically\n  dif catalog [STEP]         List the steps (--tier core: those to learn first)\n  dif catalog STEP --example Print an example flow of the step, with its test\n  dif trace FILE [options]   Run a flow once and show step-by-step diffs\n  dif version              Show build information\n  dif help                  Show this help\n\nRun dif.exe (or .\\dif.exe in PowerShell) without arguments for the shell.\nAt the > prompt, type help to explore commands, or help <command> for details."
 }
 
 // runUtility executes development commands in the existing shell session.
@@ -77,11 +78,18 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { fmt.Fprintln(stderr, commandHelp(doc)) }
 	output, template, id, to, target := "text", "hello", "", "", ""
 	strict := false
+	tier, docs, example := "", "", ""
 	switch doc.name {
 	case "validate", "describe", "catalog", "version":
 		fs.StringVar(&output, "output", "text", "Output format: text or json")
 		if doc.name == "validate" {
 			fs.BoolVar(&strict, "strict", false, "Fail on warnings of the static checks too")
+		}
+		if doc.name == "catalog" {
+			fs.StringVar(&tier, "tier", "", "List the steps of one tier: core or extended")
+			fs.StringVar(&docs, "docs", "", "Write a Markdown page per step to this directory")
+			fs.StringVar(&example, "example", "", "Print example n of the step as DIL text")
+			args = exampleArgument(args)
 		}
 	case "init":
 		fs.StringVar(&template, "template", "hello", "Starter template")
@@ -142,8 +150,17 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 			return bad("unexpected argument")
 		}
 	case "catalog":
-		if n > 1 {
+		switch {
+		case n > 1:
 			return bad("expected at most one step argument")
+		case tier != "" && tier != api.TierCore && tier != api.TierExtended:
+			return bad("--tier must be core or extended")
+		case tier != "" && n > 0:
+			return bad("--tier selects steps of the list; leave out the step")
+		case example != "" && n == 0:
+			return bad("--example needs a step: catalog <step> --example [n]")
+		case docs != "" && (n > 0 || tier != "" || example != ""):
+			return bad("--docs writes the pages of all steps; leave out the step, --tier and --example")
 		}
 	case "explain":
 		if n > 1 {
@@ -190,6 +207,17 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s: %s\n", code, text)
 	case "catalog":
 		steps := api.StepCatalog()
+		if docs != "" {
+			written, err := writeStepDocs(docs, steps)
+			if err != nil {
+				return fail(err)
+			}
+			fmt.Fprintf(stdout, "Wrote %s and index.md to %s\n", plural(written, "step page"), docs)
+			return 0
+		}
+		if tier != "" {
+			steps = tierSteps(steps, tier)
+		}
 		if n == 1 {
 			selected := []api.StepInfo{}
 			for _, s := range steps {
@@ -198,19 +226,34 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 				}
 			}
 			if len(selected) == 0 {
-				return fail(fmt.Errorf("step %q not found", positionals[0]))
+				msg := fmt.Sprintf("step %q not found", positionals[0])
+				if s := suggestSteps(positionals[0], steps); len(s) > 0 {
+					msg += "; did you mean " + strings.Join(s, " or ") + "?"
+				}
+				return fail(errors.New(msg))
 			}
 			steps = selected
+		}
+		if example != "" {
+			x, err := stepExample(steps, example)
+			if err != nil {
+				return fail(err)
+			}
+			if output == "json" {
+				return writeJSON(stdout, stderr, x)
+			}
+			if _, err := io.WriteString(stdout, x.DIL); err != nil {
+				return fail(err)
+			}
+			return 0
 		}
 		if output == "json" {
 			return writeJSON(stdout, stderr, steps)
 		}
 		if n == 0 {
-			fmt.Fprintln(stdout, catalogText(steps))
+			fmt.Fprintln(stdout, catalogText(steps, tier))
 		} else {
-			for _, s := range steps {
-				fmt.Fprintln(stdout, stepText(s))
-			}
+			fmt.Fprintln(stdout, stepsText(steps))
 		}
 	case "validate":
 		sources := []api.ProgramSource{}

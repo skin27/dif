@@ -3,6 +3,7 @@
 	"$id": "dif:step:throttle-action",
 	"title": "throttle action",
 	"description": "Lets at most maxRequests messages pass per timePeriod; later messages wait.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"maxRequests": {

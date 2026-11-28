@@ -1,0 +1,19 @@
+# Pick up order files from an inbox
+#
+# The file source polls the directory inbox and makes a message of every JSON
+# file it finds there: the body is the file's content and the header file.name
+# its name. A consumed file moves to inbox/.done. Each order is handed to the
+# queue orders. A test bypasses the directory and hands the flow one file.
+
+flow pick-up-orders {
+  file:inbox(fileName: ".*\\.json") as inbox
+    -> setheader(name: "orderFile", language: "simple", value: "${header.file.name}") as remember
+    -> queue:orders as orders
+}
+
+test "an order file is handed to the queue" {
+  flow: "pick-up-orders"
+  input: {body: `{"id":"C-1"}`, headers: {"file.name": "order-C-1.json"}}
+  mocks: [{step: "orders", called: 1}]
+  expect: {status: "ok", headers: {orderFile: "order-C-1.json"}}
+}

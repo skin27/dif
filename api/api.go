@@ -19,6 +19,14 @@ type (
 	StepDefinition = stepdef.Definition
 	StepInfo       = registry.StepInfo
 	OptionInfo     = registry.OptionInfo
+	EffectInfo     = registry.EffectInfo
+	StepExample    = stepdef.Example
+)
+
+// Tiers of the step catalog (StepInfo.Tier).
+const (
+	TierCore     = registry.TierCore
+	TierExtended = registry.TierExtended
 )
 
 // Body is the message key of the body.
@@ -41,7 +49,9 @@ var steps = func() *registry.Registry {
 	return r
 }()
 
-// RegisterStep adds a step processor that flows loaded afterwards can use.
+// RegisterStep adds a step processor that flows loaded afterwards can use. Its
+// schema may put it in the core tier of the catalog ("tier": "core"), and its
+// Examples are shown by dif catalog as those of a built-in step.
 func RegisterStep(d StepDefinition) error { return steps.Register(d) }
 
 // StepCatalog returns the steps flows can use: the built-in steps and those

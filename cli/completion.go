@@ -36,6 +36,8 @@ func completionSuggestions(line string) ([]string, error) {
 			choices = []string{"dil", "json"}
 		case previous == "--template":
 			choices = []string{"hello", "timer", "file", "http"}
+		case previous == "--tier":
+			choices = []string{api.TierCore, api.TierExtended}
 		case args[0] == "help":
 			for _, c := range commands {
 				choices = append(choices, c.name)
@@ -51,6 +53,9 @@ func completionSuggestions(line string) ([]string, error) {
 				choices = append(choices, "--output")
 				if args[0] == "validate" {
 					choices = append(choices, "--strict")
+				}
+				if args[0] == "catalog" {
+					choices = append(choices, "--tier", "--example", "--docs")
 				}
 			case "trace":
 				choices = append(choices, "--flow", "--body", "--header", "--output")

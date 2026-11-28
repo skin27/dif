@@ -3,6 +3,7 @@
   "$id": "dif:step:topic-action",
   "title": "topic action",
   "description": "Enqueues a copy for every active topic subscription, or fails without delivering when any buffer is full. Never waits for processing.",
+  "tier": "core",
   "type": "object",
   "properties": {
     "path": {

@@ -244,7 +244,7 @@ func TestInteractiveUtilityDiscoveryAndExecution(t *testing.T) {
 			t.Fatalf("missing %s help", name)
 		}
 	}
-	for _, fragment := range []string{"Created " + path, `"valid": true`, `"id": "starter"`, "reply from flow starter:", `"body":"Hello from DIF"`, `"version":`, `"Name": "passthrough"`, "> completion val\n\nvalidate", "> completion init --template t\n\ntimer", "missing.json:", "unclosed quote", "\nhello ", "exit: 1 messages processed"} {
+	for _, fragment := range []string{"Created " + path, `"valid": true`, `"id": "starter"`, "reply from flow starter:", `"body":"Hello from DIF"`, `"version":`, `"name": "passthrough"`, "> completion val\n\nvalidate", "> completion init --template t\n\ntimer", "missing.json:", "unclosed quote", "\nhello ", "exit: 1 messages processed"} {
 		if !strings.Contains(text, fragment) {
 			t.Fatalf("missing %q in transcript:\n%s", fragment, text)
 		}
@@ -356,8 +356,8 @@ func TestCatalogExchanges(t *testing.T) {
 				}
 			}
 		}
-		if tc.json == nil && strings.Contains(out.String(), "Exchanges") {
-			t.Errorf("catalog %s --output json has Exchanges: %s", tc.step, out.String())
+		if tc.json == nil && strings.Contains(out.String(), `"exchanges"`) {
+			t.Errorf("catalog %s --output json has exchanges: %s", tc.step, out.String())
 		}
 	}
 }

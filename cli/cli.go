@@ -390,20 +390,20 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 				}
 				steps := api.StepCatalog()
 				if id == "" {
-					con.block(catalogText(steps))
+					con.block(catalogText(steps, ""))
 					break
 				}
-				var texts []string
+				var selected []api.StepInfo
 				for _, s := range steps {
 					if s.Name == id {
-						texts = append(texts, stepText(s))
+						selected = append(selected, s)
 					}
 				}
-				if texts == nil {
+				if selected == nil {
 					con.fail("step '%s' not found\n\nUse 'catalog' to see available steps.", id)
 					break
 				}
-				con.block(strings.Join(texts, "\n\n"))
+				con.block(stepsText(selected))
 			case "help":
 				if !args(0, 1, "command") {
 					break

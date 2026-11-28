@@ -1,0 +1,20 @@
+# Keep an audit copy of every order
+#
+# The wire tap sends a copy of the message along the branch wiretap, detached:
+# what happens there never changes or fails the order. Then the message itself
+# goes along the branch without a rule (_).
+
+flow audited-orders {
+  rest(method: "post", path: "/orders") as in
+    -> wiretap as tap {
+         wiretap -> queue:audit as audit
+         _ -> setbody(language: "constant", expression: "accepted") as accept
+       }
+}
+
+test "the order is accepted and audited" {
+  flow: "audited-orders"
+  input: {body: `{"id":"K-1"}`}
+  mocks: [{step: "audit", called: 1}]
+  expect: {status: "ok", body: "accepted"}
+}

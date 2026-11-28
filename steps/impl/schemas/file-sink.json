@@ -3,6 +3,7 @@
 	"$id": "dif:step:file-sink",
 	"title": "file sink",
 	"description": "Writes the message body to a file in a directory. Headers and metadata are not written.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"path": {

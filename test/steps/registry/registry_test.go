@@ -216,15 +216,94 @@ func TestSteps(t *testing.T) {
 		}
 	}
 	want := []registry.StepInfo{
-		{Name: "out", Kind: stepdef.Action},
-		{Name: "out", Kind: stepdef.Sink},
-		{Name: "rec", Kind: stepdef.Action, Pattern: "Wire Tap", Description: "Records.", Options: []registry.OptionInfo{
+		{Name: "out", Kind: stepdef.Action, Tier: registry.TierExtended},
+		{Name: "out", Kind: stepdef.Sink, Tier: registry.TierExtended},
+		{Name: "rec", Kind: stepdef.Action, Pattern: "Wire Tap", Description: "Records.", Tier: registry.TierExtended, Options: []registry.OptionInfo{
 			{Name: "n", Type: "integer", Default: 1},
 			{Name: "path", Type: "string", Description: "Where", Required: true},
 		}},
 	}
 	if got := r.Steps(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Steps() = %+v\nwant %+v", got, want)
+	}
+}
+
+// TestStepsCatalog checks the metadata a custom step gives the catalog: its
+// tier and titles from the schema, enums and minimums, the kinds of its
+// capabilities and its effect with the schema's defaults, its connections,
+// examples and aliases, and the lower-case keys of the JSON form.
+func TestStepsCatalog(t *testing.T) {
+	r := registry.New()
+	schema := []byte(`{"type": "object", "title": "fetch action", "description": "Fetches.", "tier": "core",
+		"properties": {
+			"host": {"type": "string", "title": "Host", "default": "api.example:443"},
+			"mode": {"type": "string", "enum": ["fast", "safe"], "default": "safe"},
+			"tries": {"type": "integer", "minimum": 1}}}`)
+	example := stepdef.Example{Title: "Fetch a page", DIL: "# Fetch a page\nflow f {\n  message:m -> fetch\n}\n"}
+	for _, d := range []stepdef.Definition{
+		{Name: "fetch", Kind: stepdef.Action, Schema: schema, New: newRecorder, Examples: []stepdef.Example{example},
+			Connection: &stepdef.ConnectionMapping{Kinds: []string{"https"}},
+			Capabilities: func(p stepdef.Params) []stepdef.Capability {
+				return []stepdef.Capability{{Kind: stepdef.NetConnect, Target: p["host"].(string)}, {Kind: stepdef.EnvVar, Target: "X"}, {Kind: stepdef.NetConnect, Target: "b"}}
+			},
+			Effect: func(stepdef.Params) *stepdef.Effect {
+				return &stepdef.Effect{Requires: stepdef.BodyType{Family: stepdef.FamilyXML}, Body: stepdef.BodyType{Family: stepdef.FamilyJSON, Media: "application/json"}, Headers: stepdef.HeadersKeep}
+			}},
+		{Name: "get", Kind: stepdef.Action, Schema: schema, New: newRecorder, AliasOf: "fetch", Capabilities: func(stepdef.Params) []stepdef.Capability { return nil }},
+		{Name: "odd", Kind: stepdef.Action, Schema: []byte(`{"type": "object"}`), New: newRecorder,
+			Capabilities: func(p stepdef.Params) []stepdef.Capability { panic("needs options") },
+			Effect:       func(stepdef.Params) *stepdef.Effect { return nil }},
+	} {
+		if err := r.Register(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps := r.Steps()
+	fetch, get, odd := steps[0], steps[1], steps[2]
+	one := 1.0
+	want := registry.StepInfo{Name: "fetch", Kind: stepdef.Action, Title: "fetch action", Description: "Fetches.", Tier: registry.TierCore,
+		Aliases: []string{"get"}, Capabilities: []string{stepdef.EnvVar, stepdef.NetConnect}, Connections: []string{"https"},
+		Effect:   &registry.EffectInfo{Needs: "xml", Makes: "json", Media: "application/json", Headers: stepdef.HeadersKeep},
+		Examples: []stepdef.Example{example},
+		Options: []registry.OptionInfo{
+			{Name: "host", Type: "string", Title: "Host", Default: "api.example:443"},
+			{Name: "mode", Type: "string", Default: "safe", Enum: []any{"fast", "safe"}},
+			{Name: "tries", Type: "integer", Minimum: &one},
+		}}
+	if !reflect.DeepEqual(fetch, want) {
+		t.Errorf("fetch = %+v\nwant %+v", fetch, want)
+	}
+	if get.AliasOf != "fetch" || get.Examples != nil || len(get.Capabilities) != 0 || get.Capabilities == nil {
+		t.Errorf("get = %+v, want an alias of fetch that declares no capabilities", get)
+	}
+	if odd.Tier != registry.TierExtended || odd.Capabilities != nil || odd.Effect != nil {
+		t.Errorf("odd = %+v, want extended, with unknown capabilities and effect", odd)
+	}
+
+	data, err := json.Marshal(fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"name":`, `"tier":"core"`, `"capabilities":["env","net.connect"]`, `"enum":["fast","safe"]`, `"minimum":1`, `"examples":[{"title":"Fetch a page","dil":`, `"effect":{"needs":"xml"`} {
+		if !strings.Contains(string(data), key) {
+			t.Errorf("JSON %s has no %s", data, key)
+		}
+	}
+	if data, _ := json.Marshal(odd); !strings.Contains(string(data), `"capabilities":null`) {
+		t.Errorf("JSON of a step without a declaration = %s, want capabilities null", data)
+	}
+
+	for _, tc := range []struct {
+		def  stepdef.Definition
+		want string
+	}{
+		{stepdef.Definition{Name: "t", Kind: stepdef.Action, Schema: []byte(`{"type": "object", "tier": "basic"}`), New: newRecorder}, "tier must be"},
+		{stepdef.Definition{Name: "t", Kind: stepdef.Action, Schema: []byte(`{"type": "object"}`), New: newRecorder, Examples: []stepdef.Example{{DIL: "flow f {}"}}}, "needs a title"},
+		{stepdef.Definition{Name: "t", Kind: stepdef.Action, Schema: []byte(`{"type": "object"}`), New: newRecorder, AliasOf: "t"}, "invalid alias"},
+	} {
+		if err := r.Register(tc.def); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Register: %v, want containing %q", err, tc.want)
+		}
 	}
 }
 

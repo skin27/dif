@@ -3,6 +3,7 @@
 	"$id": "dif:step:flowlink-source",
 	"title": "flowlink source",
 	"description": "Emits the messages other flows send to this flow with a flowlink step.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"flowId": {

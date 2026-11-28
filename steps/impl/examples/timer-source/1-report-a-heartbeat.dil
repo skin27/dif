@@ -1,0 +1,18 @@
+# Report a heartbeat every ten seconds
+#
+# The timer produces a message every period by itself, with the tick counter
+# (1, 2, 3, ...) as body. Here each tick becomes a line in the flow's log, so
+# that you can see the flow is alive. A test bypasses the timer and hands the
+# flow one tick.
+
+flow heartbeat {
+  timer:heartbeat(period: 10000) as tick
+    -> setbody(language: "simple", expression: "alive, beat ${body}") as describe
+    -> log(showBody: true) as show
+}
+
+test "a tick becomes a heartbeat line" {
+  flow: "heartbeat"
+  input: {body: "3"}
+  expect: {body: "alive, beat 3"}
+}

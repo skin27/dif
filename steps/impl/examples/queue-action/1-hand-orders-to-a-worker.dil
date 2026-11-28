@@ -1,0 +1,23 @@
+# Hand orders to a worker flow and answer at once
+#
+# The queue action puts a copy of the message on the queue orders, which the
+# flow worker reads. With delivery: "enqueue" it goes on as soon as the queue
+# holds the copy, without waiting for the worker, so the caller gets its
+# answer at once.
+
+flow take-orders {
+  rest(method: "post", path: "/orders") as in
+    -> queue:orders(delivery: "enqueue") as enqueue
+    -> setbody(language: "constant", expression: "queued") as answer
+}
+
+flow worker {
+  queue:orders as next
+    -> log(showBody: true) as done
+}
+
+test "an order is queued and answered" {
+  flow: "take-orders"
+  input: {body: `{"id":"M-1"}`}
+  expect: {status: "ok", body: "queued", trailContains: ["enqueue"]}
+}

@@ -1,0 +1,18 @@
+# Archive each order as a file named after it
+#
+# Orders come in over REST. The file sink writes each body to the directory
+# archive, in a file named by the header file.name, which the flow sets from
+# the order's id. The test mocks the sink, so that it writes nothing.
+
+flow archive-orders {
+  rest(method: "post", path: "/orders") as in
+    -> setheader(name: "file.name", language: "simple", value: "order-${jq('.id')}.json") as name
+    -> file:archive(fileExist: "Fail") as archive
+}
+
+test "an order is archived under its id" {
+  flow: "archive-orders"
+  input: {body: `{"id":"D-7","total":12.5}`}
+  mocks: [{step: "archive", called: 1}]
+  expect: {status: "ok", headers: {"file.name": "order-D-7.json"}}
+}

@@ -1,0 +1,30 @@
+# Call another flow like a function
+#
+# The flowlink action sends a copy of the message to the flow targetFlowId and,
+# request-reply by default, goes on with that flow's outcome. Here the flow
+# checkout asks the flow price for the total of a basket. The test mocks the
+# call, so that checkout is tested on its own.
+
+flow price {
+  flowlink as in
+    -> setbody(language: "simple", expression: `{"total":${jq('[.items[].price] | add')}}`) as total
+}
+
+flow checkout {
+  rest(method: "post", path: "/checkout") as in
+    -> flowlink(targetFlowId: "price") as ask-price
+    -> setbody(language: "simple", expression: "Please pay ${jq('.total')} EUR") as invoice
+}
+
+test "checkout asks for the total" {
+  flow: "checkout"
+  input: {body: `{"items":[{"price":3},{"price":4.5}]}`}
+  mocks: [{step: "ask-price", body: `{"total":7.5}`, called: 1}]
+  expect: {body: "Please pay 7.5 EUR"}
+}
+
+test "price adds up the basket" {
+  flow: "price"
+  input: {body: `{"items":[{"price":3},{"price":4.5}]}`}
+  expect: {body: {total: 7.5}}
+}

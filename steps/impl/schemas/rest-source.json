@@ -3,6 +3,7 @@
 	"$id": "dif:step:rest-source",
 	"title": "rest source",
 	"description": "Receives HTTPS requests with one method on a path of the REST address and replies with the flow's outcome, as Camel's REST DSL does.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"method": {

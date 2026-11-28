@@ -3,6 +3,7 @@
 	"$id": "dif:step:aggregate-router",
 	"title": "aggregate router",
 	"description": "Collects messages; when the group is complete (the last part of a split, completionSize messages, completionTimeout without a new message, or every completionInterval), releases a message with the aggregate of their bodies, made from the last, along the link, ignoring what comes of it. The message that came in carries on as it came. A body that is no XML or JSON fails. Without a timer the first part of a split drops what a failed split left. With correlationKey, the messages whose key has the same value make a group, and each group completes on its own. A group that is not complete when the flow stops is lost, unless store keeps the groups. In DIL it is an action.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"aggregateType": {

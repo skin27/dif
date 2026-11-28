@@ -14,7 +14,9 @@ import (
 
 // schema is a compiled JSON Schema for a step's options. Only a small subset
 // of JSON Schema is supported: an object of scalar properties with type,
-// enum, default and minimum, plus required and additionalProperties.
+// enum, default and minimum, plus required and additionalProperties. The
+// key tier, DIF's own, puts the step in the core or the extended tier of the
+// catalog (extended when absent).
 // A schema using any other keyword is rejected when it is compiled, so it can
 // never silently rely on something that is not checked.
 //
@@ -23,7 +25,9 @@ import (
 // "original" for an option whose enum holds "ORIGINAL" is valid and arrives
 // as "ORIGINAL".
 type schema struct {
+	title       string
 	description string
+	tier        string // TierCore or TierExtended
 	props       map[string]*property
 	names       []string // property names, sorted
 	required    []string
@@ -31,6 +35,7 @@ type schema struct {
 }
 
 type property struct {
+	title       string
 	description string
 	typ         string // string, integer, number or boolean
 	enum        []any  // allowed values, coerced to typ; nil for any
@@ -40,7 +45,7 @@ type property struct {
 
 var (
 	ignored     = []string{"$schema", "$id", "$comment", "title", "description"}
-	objectWords = []string{"type", "properties", "required", "additionalProperties"}
+	objectWords = []string{"type", "properties", "required", "additionalProperties", "tier"}
 	scalarWords = []string{"type", "enum", "default", "minimum"}
 	scalarTypes = []string{"string", "integer", "number", "boolean"}
 )
@@ -58,8 +63,15 @@ func compile(data []byte) (*schema, error) {
 		return nil, fmt.Errorf("schema: type must be \"object\"")
 	}
 
-	s := &schema{props: map[string]*property{}, additional: true}
+	s := &schema{props: map[string]*property{}, additional: true, tier: TierExtended}
+	s.title, _ = raw["title"].(string)
 	s.description, _ = raw["description"].(string)
+	if t, ok := raw["tier"]; ok {
+		if t != TierCore && t != TierExtended {
+			return nil, fmt.Errorf("schema: tier must be %q or %q", TierCore, TierExtended)
+		}
+		s.tier = t.(string)
+	}
 	props, _ := raw["properties"].(map[string]any)
 	if raw["properties"] != nil && props == nil {
 		return nil, fmt.Errorf("schema: properties must be an object")
@@ -107,6 +119,7 @@ func compileProperty(raw map[string]any) (*property, error) {
 		return nil, fmt.Errorf("type must be one of %s", strings.Join(scalarTypes, ", "))
 	}
 	p := &property{typ: typ}
+	p.title, _ = raw["title"].(string)
 	p.description, _ = raw["description"].(string)
 
 	if e, ok := raw["enum"]; ok {
@@ -221,6 +234,18 @@ func (s *schema) validateOptions(opts map[string]any, values bool) (stepdef.Para
 		return nil, &OptionErrors{Problems: problems}
 	}
 	return params, nil
+}
+
+// defaults returns the params of a step whose flow sets no option: the
+// defaults of the schema.
+func (s *schema) defaults() stepdef.Params {
+	params := stepdef.Params{}
+	for name, p := range s.props {
+		if p.def != nil {
+			params[name] = p.def
+		}
+	}
+	return params
 }
 
 // maxSuggestions is the number of names a problem suggests at most.

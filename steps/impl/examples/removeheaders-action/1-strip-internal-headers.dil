@@ -1,0 +1,18 @@
+# Strip internal headers before a message leaves
+#
+# A flow keeps notes for itself in headers whose names start with internal.
+# removeheaders takes them off before the message goes to a partner; the
+# pattern is a name, a prefix that ends with *, or a regular expression.
+# excludePattern keeps internal.keep.
+
+flow to-partner {
+  queue:outgoing as in
+    -> removeheaders(pattern: "internal.*", excludePattern: "internal.keep") as strip
+    -> setbody(language: "simple", expression: "secret=${header[internal.secret]}; kept=${header[internal.keep]}") as show
+}
+
+test "internal headers are removed, the excluded one stays" {
+  flow: "to-partner"
+  input: {body: "order", headers: {"internal.secret": "s3", "internal.keep": "yes", orderId: "G-1"}}
+  expect: {body: "secret=; kept=yes", headers: {orderId: "G-1"}}
+}

@@ -1,0 +1,32 @@
+# Refuse orders that miss a field
+#
+# validate checks a JSON body against a JSON Schema. A valid order passes on;
+# an invalid one fails with every problem the schema finds, which the caller
+# of the REST API gets as an error.
+
+flow checked-orders {
+  rest(method: "post", path: "/orders", exposeErrors: true) as in
+    -> validate(schema: `{
+  "type": "object",
+  "required": ["id", "quantity"],
+  "properties": {
+    "id": {"type": "string"},
+    "quantity": {"type": "integer", "minimum": 1}
+  }
+}`) as check
+    -> queue:orders as orders
+}
+
+test "a complete order passes" {
+  flow: "checked-orders"
+  input: {body: `{"id":"Q-1","quantity":2}`}
+  mocks: [{step: "orders", called: 1}]
+  expect: {status: "ok"}
+}
+
+test "an order without a quantity is refused" {
+  flow: "checked-orders"
+  input: {body: `{"id":"Q-2"}`}
+  mocks: [{step: "orders", called: 0}]
+  expect: {status: "error", errorContains: "quantity"}
+}

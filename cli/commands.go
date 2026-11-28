@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -34,7 +33,7 @@ var commands = []cmdDoc{
 	{"MONITORING", "status", "", "Show the message counts on one line", ""},
 	{"MONITORING", "log", "<flow> [--lines n]", "Follow or display a flow's log", "Follows the log live; press Enter to stop.\nWith --lines, shows its last n lines."},
 	{"MONITORING", "errors", "[flow] [--last n] [--output text|json]", "List recent failures", "Lists the last failures (at most 1,000 are kept), oldest first: messages that failed and those an error handler handled, with the step, the error class, the handler that took it, how often the step was tried and the message id.\nWith [flow], only that flow's; with --last, the last n. --output json adds the error text and the full message and correlation ids. No message bodies or headers are kept."},
-	{"DEVELOPMENT", "catalog", "[step]", "List available steps", "With [step], show its description and options."},
+	{"DEVELOPMENT", "catalog", "[step] [--tier t] [--example [n]] [--docs dir]", "List available steps", "With [step], show its tier, description, capabilities, options and the titles of its examples.\n--tier core lists the steps to learn first; extended lists the others.\n--example [n] prints example n (default 1) of [step] as DIL text, nothing else, a flow with its own test: catalog content --example 1 > route.dil, then test route.dil.\n--docs dir writes one Markdown page per step and an index.md to dir (docs/steps in the repository); it overwrites only pages it generated.\n--output json carries everything, examples included."},
 	{"DEVELOPMENT", "init", "<flow.json> [--template hello|timer|file|http] [--id name]", "Create a starter flow", "Refuses to overwrite an existing file. Default template: hello. File input moves to inbox/.done. The http template serves HTTPS on 127.0.0.1:9002 and needs security/server-identity.p12 and DIF_SERVER_IDENTITY_PASSWORD."},
 	{"DEVELOPMENT", "validate", "<flow.json>... [--output text|json] [--strict]", "Validate flow structure, references and option schemas, and check the flow statically", "Offline validation does not construct processors. The static checks follow what is known about the message from step to step and report errors (every message fails at a step) and warnings; errors fail validation, warnings only with --strict. Expressions, processor-specific semantics and external resources are checked when loading a flow."},
 	{"DEVELOPMENT", "explain", "[code]", "Explain a diagnostic code of validate", "Says what a code such as unknown-option or body-mismatch means and what to do about it. Without a code, lists the codes."},
@@ -149,65 +148,6 @@ func flowStatsText(f api.FlowStatus, now time.Time, color bool) string {
 		{"Started", started},
 		{"Uptime", up},
 	}, nil, nil)
-}
-
-// catalogText returns the steps as a table.
-func catalogText(steps []api.StepInfo) string {
-	rows := make([][]string, len(steps))
-	for i, s := range steps {
-		rows[i] = []string{s.Name, strings.ToUpper(s.Kind), cmp.Or(s.Pattern, "-"), shorten(firstSentence(s.Description), 60)}
-	}
-	return "DIF STEP CATALOG\n\n" + renderTable([]string{"NAME", "TYPE", "PATTERN", "DESCRIPTION"}, rows, nil, nil) +
-		"\n\n" + plural(len(steps), "step")
-}
-
-// stepText returns the description and options of a step.
-func stepText(s api.StepInfo) string {
-	text := "STEP: " + s.Name + "\nTYPE: " + strings.ToUpper(s.Kind) + "\n"
-	if s.Pattern != "" {
-		text += "PATTERN: " + s.Pattern + "\n"
-	}
-	if x := exchangeText(s); x != "" {
-		text += "EXCHANGE: " + x + "\n"
-	}
-	text += "\n" + s.Description + "\n\nOptions:"
-	if len(s.Options) == 0 {
-		return text + " none"
-	}
-	rows := make([][]string, len(s.Options))
-	for i, o := range s.Options {
-		def, req := "-", "no"
-		switch {
-		case o.Default == "":
-			def = `""`
-		case o.Default != nil:
-			def = fmt.Sprint(o.Default)
-		}
-		if o.Required {
-			req = "yes"
-		}
-		rows[i] = []string{o.Name, o.Type, def, req, o.Description}
-	}
-	return text + "\n" + indent(renderTable([]string{"NAME", "TYPE", "DEFAULT", "REQUIRED", "DESCRIPTION"}, rows, nil, nil), "  ")
-}
-
-// exchangeText says which exchanges a step supports as an endpoint: the
-// default first, marked so when the flow chooses one with the option exchange,
-// or the sender's choice when it supports both without it. "" when the step
-// declares none.
-func exchangeText(s api.StepInfo) string {
-	if len(s.Exchanges) == 0 {
-		return ""
-	}
-	if len(s.Exchanges) == 1 {
-		return s.Exchanges[0]
-	}
-	for _, o := range s.Options {
-		if o.Name == "exchange" {
-			return s.Exchanges[0] + " (default), " + strings.Join(s.Exchanges[1:], ", ") + "; option exchange"
-		}
-	}
-	return strings.Join(s.Exchanges, ", ") + " (the sender's choice)"
 }
 
 // codesText returns the diagnostic codes as a table, with the first line of

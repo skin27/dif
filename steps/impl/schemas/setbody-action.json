@@ -3,6 +3,7 @@
 	"$id": "dif:step:setbody-action",
 	"title": "setbody action",
 	"description": "Sets the body of the message by an expression.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"language": {

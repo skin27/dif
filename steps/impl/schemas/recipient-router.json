@@ -3,6 +3,7 @@
 	"$id": "dif:step:recipient-router",
 	"title": "recipient router",
 	"description": "Sends a copy of the message to every outbound link, in order (or concurrently when parallelProcessing is true).",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"parallelProcessing": {

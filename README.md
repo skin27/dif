@@ -52,6 +52,8 @@ dif explain unknown-option
 dif describe /etc/dif/orders.json
 dif test api/testdata/testing/orders_test.dil
 dif trace api/testdata/testing/orders.dil --flow normalize --body "hello dif"
+dif catalog --tier core
+dif catalog content --example 1 > route-orders.dil
 dif version --output=json
 ```
 
@@ -152,8 +154,10 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `stats <flow>`           | State, message counts, startup time and uptime of one flow              |
 | `status`                 | Show the number of flows and the message counts on one line             |
 | `errors [flow] [--last n] [--output text\|json]` | Table of the last failures, oldest first: time, flow, step, error class, the error handler that took it, how often the step was tried, the outcome (`handled` or `failed`) and the message id; `--output json` adds the error text and the full ids (see [Error registry](#error-registry)) |
-| `catalog`                | List the steps flows can use: name, type (source, action, router, sink), the Enterprise Integration Pattern it implements and description |
-| `catalog <step>`         | Describe a step, its pattern, the exchanges it supports as an endpoint (see [Exchange patterns](#exchange-patterns)) and its options (type, default, required), from its schema |
+| `catalog [--tier core\|extended]` | List the steps flows can use: name, type (source, action, router, sink), tier, the Enterprise Integration Pattern it implements and description; `--tier core` lists the steps to learn first (see [Step catalog](#step-catalog)) |
+| `catalog <step>`         | Describe a step: its pattern, tier, the exchanges it supports as an endpoint (see [Exchange patterns](#exchange-patterns)), its capabilities, the connections it takes, what the static checks know of its effect, its options (type, default, required, allowed values) and the titles of its examples |
+| `catalog <step> --example [n]` | Print example `n` (default 1) of the step as DIL text and nothing else: a complete flow with its own `test`, to save and run with `test` |
+| `catalog --docs <dir>`   | Write one Markdown page per step and an `index.md` to the directory ([docs/steps](docs/steps/index.md)); overwrites only pages it generated |
 | `init <flow.json> [--template hello\|timer\|file\|http] [--id name]` | Create a starter flow; never overwrite an existing file |
 | `validate <flow.json>... [--output text\|json] [--strict]` | Check structure, graph, references and step option schemas; reject duplicate flow ids across input files. Then check every flow statically (see [Static flow checking](#static-flow-checking)): errors fail validation, warnings only with `--strict` (also `dif validate --strict`). `dif validate` with a policy (`--sandbox`, `--allow-*` or `permissions`) also reports each capability it does not grant as a `not-permitted` error (see [Capabilities and permissions](#capabilities-and-permissions)). Every unknown step and option problem is reported, not only the first; for a `.dil` file each diagnostic shows `file:line:col`, the line (strings masked) with a caret, and a hint such as `did you mean method?` (see [Diagnostics that point into the source](#diagnostics-that-point-into-the-source)) |
 | `explain [code]` | Say what a diagnostic code of `validate` (such as `unknown-option` or `body-mismatch`) means and what to do; without a code, list the codes (also top-level `dif explain`) |
@@ -259,16 +263,22 @@ Use 'list' to see loaded flows.
 
 STEP: timer
 TYPE: SOURCE
+TIER: core
 EXCHANGE: one-way
+CAPABILITIES: none (it touches nothing outside the process)
 
 Produces a message on every tick. The body is the tick counter (1, 2, 3, ...).
 
 Options:
-  NAME          TYPE      DEFAULT   REQUIRED   DESCRIPTION
-  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  path          string    -         no         Name of the timer, from the URI (timer:<name>); informational only
-  period        integer   1000      no         Milliseconds between two ticks
-  repeatCount   integer   0         no         Number of messages to produce; 0 or less (as -1) means unlimited
+  NAME          TYPE      DEFAULT   REQUIRED   VALUES   DESCRIPTION
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  path          string    -         no         -        Name of the timer, from the URI (timer:<name>); informational only
+  period        integer   1000      no         >= 1     Milliseconds between two ticks
+  repeatCount   integer   0         no         -        Number of messages to produce; 0 or less (as -1) means unlimited
+
+Examples:
+  1. Report a heartbeat every ten seconds
+  Print one as a flow with its test: catalog timer --example 1
 
 > load testdata/examples/scheduler.json
 Error: flow 68b70775aaa512000600033b: step 8943a4b2-…: no processor for "quartz" (source)
@@ -841,8 +851,63 @@ checked:
   the schema.
 
 The schema validator supports a small JSON Schema subset (`type`, `properties`,
-`required`, `additionalProperties`, `enum`, `default`, `minimum`); a schema
-using anything else fails registration.
+`required`, `additionalProperties`, `enum`, `default`, `minimum`), and DIF's own
+key `tier`; a schema using anything else fails registration.
+
+### Step catalog
+
+The catalog is the reference of the steps, one page per step:
+**[docs/steps/index.md](docs/steps/index.md)**. Those pages are generated from
+the registry (`go run ./cmd/dif catalog --docs docs/steps`), so they always hold
+every option with its type, default, allowed values and description, and a test
+fails when they drift from the steps. The table below adds notes on behavior that
+the generated pages do not have.
+
+- **Tiers.** About 25 steps are the **core** tier: what a newcomer needs first
+  (sources such as `message`, `timer`, `file`, `rest`, `https` and `queue`; the
+  actions `setbody`, `setheader`, `log`, `mapper`, `validate`, `return`; the
+  routers `content`, `filter`, `split`, `aggregate`, `wiretap`, `recipient`; the
+  sink `deadletter`, ...). Every other step is **extended**. `catalog --tier core`
+  lists them. A step's schema says its tier (`"tier": "core"`; without it,
+  extended), per kind: the `rest` source is core, the `rest` action extended.
+- **Examples that run.** Every core step has examples, each a complete DIL text
+  document with its own `test` declarations, and `go test ./...` runs them all:
+  each compiles, validates without errors or warnings, and its tests pass. Print
+  one and run it:
+
+  ```text
+  $ dif catalog content --example 1 > route-orders.dil
+  $ dif test route-orders.dil
+  PASS  a rush order goes to the rush queue (flow: route-orders, 0ms)
+  PASS  any other order goes to the standard queue (flow: route-orders, 0ms)
+
+  2/2 passed, 0 failed (0ms)
+  ```
+
+  Examples are numbered over the kinds of a step in the order of the catalog
+  (`catalog file`: the sink's first, then the source's). The built-in ones are
+  files, `steps/impl/examples/<name>-<kind>/<n>-<slug>.dil`, whose first line is
+  `# <title>`; they are embedded in the binary as the schemas are.
+- **Capabilities and effect.** `catalog <step>` and the pages say what a step
+  touches outside the process (`net.connect`, `fs.read`, ...; `none` for
+  nothing) and what the static checks know of its effect (the body it needs and
+  makes, whether it keeps the headers, may choose the reply or drops the
+  message). Both are the step's declarations evaluated with the defaults of its
+  schema: options can add capabilities (a key file, a trust store) or take some
+  away, and an effect that depends on options may differ; `dif describe` lists
+  the capabilities of a real flow. A step whose effect needs the options of a
+  flow shows none.
+- **JSON for tools.** `dif catalog --output json` carries everything: per step
+  and kind `name`, `kind`, `pattern`, `title`, `description`, `tier`,
+  `aliasOf`/`aliases`, `options` (`name`, `type`, `title`, `description`,
+  `default`, `required`, `enum`, `minimum`), `exchanges`, `capabilities` (`[]`
+  for none, `null` for a step that declares nothing), `connections`, `effect`
+  and `examples` (`title`, `dil`). **The keys are lower case since this
+  version; they were capitalised (`Name`, `Options`, ...) before**, so a tool
+  that read the old keys must change.
+- **Custom steps** registered with `api.RegisterStep` take part as the built-in
+  ones do: `"tier": "core"` in their schema, and `Examples` in their
+  `stepdef.Definition`.
 
 | Step | Kind | Options (default) | Behavior |
 |---|---|---|---|
@@ -2018,8 +2083,8 @@ and the examples in this README.
 |--------------------|--------------------------------------------------------------------------|
 | `message`          | `Message`: one map with the body, headers and `metadata.*` headers        |
 | `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`) and `Definition` |
-| `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links |
-| `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate) and their schemas; the simple language, XPath 2.0 and the jsonpath subset |
+| `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links; the step catalog (`Steps`: tiers, options, capabilities, effects, examples) |
+| `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate), their schemas and their catalog examples (`examples/`); the simple language, XPath 2.0 and the jsonpath subset |
 | `keystore`         | Reads PKCS#12 keystores: server identity and trust store                 |
 | `internal/stomp`   | STOMP 1.2 frame codec and listener that serves the channels marked served to outside clients; see [Served channels (STOMP)](#served-channels-stomp) |
 | `flows/definition` | Internal flow model (`Flow`, `Node`, `ErrorHandler`), independent of any DSL |
@@ -2423,7 +2488,9 @@ shell does not take one.
 reach what it does not export. Tests that use only the exported API of a package
 are in `test/<package>`, and `test/dil` builds every DIL flow in `testdata/` and
 checks that the fixtures hold no credentials. The fixtures are in `testdata/`.
-See [test/README.md](test/README.md).
+`test/api` runs every example of the [step catalog](#step-catalog) (compile,
+validate, its `test` declarations), and `cli` regenerates `docs/steps` and fails
+when the checked-in pages differ. See [test/README.md](test/README.md).
 
 ## Future work
 

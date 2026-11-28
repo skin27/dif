@@ -1,0 +1,28 @@
+# Route by a JSON field
+#
+# A shop sells in several countries. The content router reads the field
+# country of the JSON order with jq: Dutch orders go to the warehouse in
+# Rotterdam, all others to the central warehouse. The routes are tried in the
+# order they are written.
+
+flow route-by-country {
+  rest(method: "post", path: "/orders") as in
+    -> content as by-country {
+         when simple "${jq('.country')} == 'NL'" -> queue:rotterdam as rotterdam
+         otherwise -> queue:central as central
+       }
+}
+
+test "a Dutch order goes to Rotterdam" {
+  flow: "route-by-country"
+  input: {body: `{"id":"B-1","country":"NL"}`}
+  mocks: [{step: "rotterdam", called: 1}, {step: "central", called: 0}]
+  expect: {status: "ok", trailContains: ["rotterdam"]}
+}
+
+test "a Belgian order goes to the central warehouse" {
+  flow: "route-by-country"
+  input: {body: `{"id":"B-2","country":"BE"}`}
+  mocks: [{step: "rotterdam", called: 0}, {step: "central", called: 1}]
+  expect: {status: "ok", trailContains: ["central"]}
+}

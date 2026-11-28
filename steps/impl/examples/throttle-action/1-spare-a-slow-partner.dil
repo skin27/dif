@@ -1,0 +1,23 @@
+# Spare a partner that takes five calls a second
+#
+# throttle lets at most maxRequests messages pass per timePeriod milliseconds;
+# the others wait their turn. Here it keeps the calls to a partner's API
+# within what the partner allows. The test mocks the call.
+
+connection partner {
+  type: "https"
+  url: "https://partner.example/api"
+}
+
+flow notify-partner(headers: "scoped") {
+  queue:shipments as in
+    -> throttle(maxRequests: 5, timePeriod: 1000) as five-a-second
+    -> https:/shipments(connection: "partner", httpMethod: "POST") as notify
+}
+
+test "a shipment passes the throttle" {
+  flow: "notify-partner"
+  input: {body: `{"shipment":"R-1"}`}
+  mocks: [{step: "notify", called: 1}]
+  expect: {status: "ok", trailContains: ["five-a-second", "notify"]}
+}
