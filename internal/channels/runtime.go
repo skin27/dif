@@ -105,6 +105,7 @@ type Queue struct {
 	blocked      int
 	redeliveries uint64
 	track        func() func()
+	trackers     int // consumers that called TrackRecovered and not yet Untrack
 }
 
 type Runtime struct {
@@ -287,9 +288,32 @@ func (q *Queue) TrackRecovered(track func() func()) {
 	q.r.mu.Lock()
 	defer q.r.mu.Unlock()
 	q.track = track
+	q.trackers++
 	for _, e := range q.items {
 		if e.Release == nil && !e.parked {
 			e.Release = track()
+		}
+	}
+}
+
+// Untrack ends the tracking of one TrackRecovered: a consumer calls it when
+// it stops. When no tracking consumer remains, the backlog no longer counts
+// as queued work: it is safe on disk, and nothing here would finish it. A
+// delivery in flight keeps its accounting until it is settled.
+func (q *Queue) Untrack() {
+	q.r.mu.Lock()
+	defer q.r.mu.Unlock()
+	if q.trackers > 0 {
+		q.trackers--
+	}
+	if q.trackers > 0 {
+		return
+	}
+	q.track = nil
+	for _, e := range q.items {
+		if e.Release != nil && !e.inFlight {
+			e.Release()
+			e.Release = nil
 		}
 	}
 }
@@ -553,6 +577,11 @@ func (q *Queue) Complete(id uint64, processingErr error) error {
 			}
 			e.inFlight = false
 			e.available = at
+			// Its consumer stopped while it was in flight: see Untrack.
+			if q.track == nil && e.Release != nil {
+				e.Release()
+				e.Release = nil
+			}
 		}
 		r.notify()
 		return nil
