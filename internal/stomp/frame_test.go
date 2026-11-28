@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"dif/message"
 )
 
 func encode(f *Frame) []byte {
@@ -85,5 +87,26 @@ func TestFrameMalformedAndOversized(t *testing.T) {
 	}
 	if _, err := newReader(strings.NewReader("SEND\n\n0123456789\x00"), 64, 3, 10).read(); err != nil {
 		t.Fatal("body at the limit:", err)
+	}
+}
+
+// TestInboundRecordsTheSentHeaders checks that a SEND's headers are recorded
+// as the message's inbound headers, as the https source records a request's.
+func TestInboundRecordsTheSentHeaders(t *testing.T) {
+	f := &Frame{Command: "SEND", Body: []byte("x")}
+	f.add("destination", "/queue/orders")
+	f.add("content-type", "text/plain")
+	f.add("authorization", "Bearer s3cret")
+	f.add("x-request-id", "r1")
+	m := inbound(f)
+	for k, want := range map[string]string{"authorization": "Bearer s3cret", "x-request-id": "r1", message.ContentType: "text/plain"} {
+		if v, ok := m.InboundValue(k); !ok || v != want {
+			t.Errorf("inbound %s = %v, %v; want %q", k, v, ok, want)
+		}
+	}
+	for _, k := range []string{"destination", message.Body, message.MessageID} {
+		if _, ok := m.InboundValue(k); ok {
+			t.Errorf("%s is recorded as an inbound header", k)
+		}
 	}
 }

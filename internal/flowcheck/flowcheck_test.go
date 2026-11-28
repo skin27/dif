@@ -333,3 +333,32 @@ func TestOrderIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// TestHeaderLeak checks the header-leak warning: a wire source's headers that
+// reach a step that sends headers out, in an open flow, over steps known to
+// keep the headers; not past a step that removes headers, nor past one whose
+// effect on them is unknown, nor in a scoped flow.
+func TestHeaderLeak(t *testing.T) {
+	wireIn := &Effect{Headers: stepdef.HeadersAdd, Wire: stepdef.WireIn}
+	wireOut := &Effect{Headers: stepdef.HeadersKeep, Wire: stepdef.WireOut}
+	remove := &Effect{KeepBody: true, Headers: stepdef.HeadersRemove}
+	for _, tc := range []struct {
+		name   string
+		source *Effect
+		middle *Effect
+		scoped bool
+		want   string
+	}{
+		{"open", wireIn, keep, false, "warning header-leak out; warning header-leak out2"},
+		{"scoped", wireIn, keep, true, ""},
+		{"removeheaders", wireIn, remove, false, ""},
+		{"unknown step", wireIn, nil, false, ""},
+		{"no wire source", closedSource, keep, false, ""},
+	} {
+		g := newGraph()
+		g.chain(g.step("in", "rest", tc.source), g.step("mid", "log", tc.middle), g.step("out", "https:/a", wireOut), g.step("out2", "rest", wireOut))
+		if got := g.check(&flowdef.Flow{ScopedHeaders: tc.scoped}); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

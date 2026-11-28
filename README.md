@@ -619,6 +619,7 @@ identity headers. Other transports keep their existing serialization behavior.
 | `metadata.trail` | the engine | the steps the message entered, as `kind:id` separated by spaces, across flows: entering a flow adds `flow:id` (e.g. `flow:orders source:in action:check error:h sink:dlq flow:retry source:q`) |
 | `metadata.step` | the engine | the id of the step the message is in, or was last in |
 | `metadata.exchangepattern` | `setoneway` (`InOnly`), `setrequestreply` (`InOut`) | the exchange pattern of the message in its current flow; see [Exchange patterns](#exchange-patterns). Reset when the message enters a flow |
+| `metadata.inbound` | a wire source: `https`, `rest`, a STOMP `SEND` to a served channel | the headers of the request (query parameters that became headers included) as they came in, name to value; it travels with the message, also through channels to other flows, until another wire source receives it. A flow with `headers: "scoped"` does not send them on unchanged, see [Headers at the endpoint boundary](#headers-at-the-endpoint-boundary). The log step leaves it out |
 | `metadata.originalbody` | the engine | the body as the message entered its current flow; `setbody` with simple `${header.metadata.originalbody}` restores it. The log step and the CLI leave it out |
 
 So a message carries where it has been: one taken from a dead letter queue
@@ -847,7 +848,7 @@ using anything else fails registration.
 | `timer:<name>` | source | `period` ms (1000), `repeatCount` (0 or less = unlimited) | Emits the counter 1, 2, 3… as body every period |
 | `file:<dir>` | source | `fileName` (all files), `charset` utf-8, `autoCreate` (true), `recursive` (false), `delete` (false), `initialDelay` ms (1000), `delay` ms (500) | Polls the directory; body is the file content, header `file.name` its path relative to the directory, `Content-Type` by its extension (`.json`, `.xml`, `.csv`, `.txt`, `.zip`). Consumed files are deleted or moved to `<dir>/.done`. Names starting with a dot are skipped |
 | `file:<dir>` | sink | `fileName` (header `file.name`, else the trace id), `charset` utf-8, `autoCreate` (true), `fileExist` Override\|Append\|Fail\|Ignore (Override) | Writes the body to the file |
-| `log` | action | `showHeaders` (false), `showBody` (false), `showException` (no effect yet) | Logs `step <id>: traceid=… headers={…} body=…` to the flow's log |
+| `log` | action | `showHeaders` (false), `showBody` (false), `showException` (no effect yet) | Logs `step <id>: traceid=… headers={…} body=…` to the flow's log. The values of credential headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-Csrf-Token`, `X-Xsrf-Token`, in any case) are shown as `***`; their names stay |
 | `setbody` | action | `language` constant\|simple (constant), `expression` ("") | Sets the body |
 | `setheader` | action | `name` (required), `language` constant\|simple (simple), `value` ("") | Sets one header; not `body` or `metadata.*` |
 | `passthrough` | action | – | Passes the message on unchanged |
@@ -862,9 +863,9 @@ using anything else fails registration.
 | `topic:<name>` | source | — | Creates an independent subscription while running; paused subscriptions buffer messages; see [Topics](#topics) |
 | `topic:<name>` | action | — | Publishes a copy to every active subscription without waiting for processing; see [Topics](#topics) |
 | `event:<type>` | source | `flowId` ("": every flow) | Receives the events of the flows of the process: `flow.started`, `flow.paused`, `flow.resumed`, `flow.stopped`, `source.failed`, `exchange.completed`, `exchange.handled`, `exchange.failed`, `step.completed`, `step.failed`, or `*` for all; see [Events](#events) |
-| `https://<host>:<port>/<path>` | source | `matchPrefix` or `matchOnUriPrefix` (false), `exchangePattern` InOut\|InOnly (InOut), `preserveHttpHeaders` (false), `authenticationPreemptive` (no effect), `serverIdentityFile` (`security/server-identity.p12`), `serverIdentityPassword` | Receives HTTPS requests and replies with the flow's outcome, see [HTTPS](#https) |
-| `https://<host>[:<port>]/<path>` | action | `httpMethod` GET\|POST\|PUT\|PATCH\|DELETE\|HEAD\|OPTIONS\|TRACE (GET), `authMethod` None\|Basic (None) with `authUsername` and `authPassword`, `trustStoreFile` (`security/outbound-truststore.p12`), `trustStorePassword`, `connectTimeout` ms (30000), `socketTimeout` ms (30000), `retryRequests` (false) with `retryAttempts` (5) and `retryInterval` ms (30000), `excludeHeaders` (regular expression), `throwExceptionOnFailure` or `useErrorRoute` (false); no effect: `authenticationPreemptive`, `maxTotalConnections`, `connectionsPerRoute`, `useCustomDateHeader`, `sslContextParameters` | Calls the endpoint, written `https://host/path` or, as DIL has it, `https:https://host/path`; the address may hold `${…}` parts, which are evaluated for each message. The response becomes the message, see [HTTPS](#https) |
-| `rest` | action | `method` (post), `host` (`https://localhost:9002`), `path` (required), `produces` ("": Content-Type of the request when the message sets none), `consumes` ("": its Accept header), `trustStoreFile`, `trustStorePassword`, `socketTimeout` ms (30000), `throwExceptionOnFailure` (true) | Calls `host`/`path` as the https action does |
+| `https://<host>:<port>/<path>` | source | `matchPrefix` or `matchOnUriPrefix` (false), `exchangePattern` InOut\|InOnly (InOut), `preserveHttpHeaders` (false), `exposeErrors` (false: a failed flow is answered with 500 and only its `Message-Id`), `authenticationPreemptive` (no effect), `serverIdentityFile` (`security/server-identity.p12`), `serverIdentityPassword` | Receives HTTPS requests and replies with the flow's outcome, see [HTTPS](#https) |
+| `https://<host>[:<port>]/<path>` | action | `httpMethod` GET\|POST\|PUT\|PATCH\|DELETE\|HEAD\|OPTIONS\|TRACE (GET), `authMethod` None\|Basic (None) with `authUsername` and `authPassword`, `trustStoreFile` (`security/outbound-truststore.p12`), `trustStorePassword`, `connectTimeout` ms (30000), `socketTimeout` ms (30000), `retryRequests` (false) with `retryAttempts` (5) and `retryInterval` ms (30000), `excludeHeaders` (regular expression), `forwardHeaders` ("": with `headers: "scoped"`, the request headers to send on unchanged, see [Headers at the endpoint boundary](#headers-at-the-endpoint-boundary)), `throwExceptionOnFailure` or `useErrorRoute` (false); no effect: `authenticationPreemptive`, `maxTotalConnections`, `connectionsPerRoute`, `useCustomDateHeader`, `sslContextParameters` | Calls the endpoint, written `https://host/path` or, as DIL has it, `https:https://host/path`; the address may hold `${…}` parts, which are evaluated for each message. The response becomes the message, see [HTTPS](#https) |
+| `rest` | action | `method` (post), `host` (`https://localhost:9002`), `path` (required), `produces` ("": Content-Type of the request when the message sets none), `consumes` ("": its Accept header), `forwardHeaders` (""), `trustStoreFile`, `trustStorePassword`, `socketTimeout` ms (30000), `throwExceptionOnFailure` (true) | Calls `host`/`path` as the https action does |
 | `graphql` | action | `url` (or `graphql:<url>`), `query` ("": the body), `variables` (a JSON object), `accessToken` (bearer), `trustStoreFile` ("": the system's roots), `socketTimeout` ms (30000) | Posts the query as JSON and replaces the body with the response; an error status fails the message |
 | `smtp:<host>:<port>`, `smtps:<host>:<port>` | action | `to` (required; commas or semicolons), `from` (username), `replyTo`, `subject` (the header `subject` overrides it), `exchangeBodyAs` body or attachment (body), `emailBody`, `contentType`, `username`, `password` (else `DIF_SMTP_PASSWORD`), `accessToken`, `trustStoreFile` ("": the system's roots), `timeout` ms (30000) | Sends the message as an email and passes it on unchanged: the body is the text, or, with `emailBody` or `exchangeBodyAs` attachment, attached (named after `file.name`) to the text `emailBody`. smtp requires STARTTLS, smtps uses TLS from the start; it logs in with PLAIN (password) or XOAUTH2 (accessToken), else not at all |
 | `setheaders:message:<name>` | action | `expression`, `writeAsString` (false) | Sets all headers of the core message `<name>` (`dil.core.messages`); each header's `language` is constant, simple (default), xpath or jsonpath. A jsonpath header is the value the path selects in the body (several values: a list `[a, b]`); with `writeAsString` it is written as JSON, so a text has its quotes |
@@ -874,7 +875,7 @@ using anything else fails registration.
 | `setbodyasstring` | action | – | Makes the body a string: bytes become their text, a decoded JSON body its JSON |
 | `repeater[:<name>]` | source | `period` ms (10000), `repeatCount` (0 or less = unlimited) | The timer source with Camel's repeater defaults |
 | `quartz:<name>` | source | `cron` (required), `timeZone` (local) | Emits a message without a body, with header `quartz.firetime` (RFC 3339), at every time the Quartz cron expression matches: `seconds minutes hours day-of-month month day-of-week [year]`, e.g. `0 0 3 * * ?` (03:00 daily). Supports `*`, `?`, values, ranges, steps, lists and names (`JAN`, `MON`; day-of-week 1–7 is SUN–SAT); not `L`, `W`, `#` or a year other than `*`. Times missed while the flow is busy or paused are skipped. Daylight saving time: a time that does not exist that day is skipped (as in Quartz), and a fixed time fires once when the clocks go back |
-| `rest` | source | `method` get, post, put, delete, patch, head, … (get), `path` (required), `produces` (""), `consumes` (no effect), `exchangePattern` InOut or InOnly (InOut), `address` (0.0.0.0:9002), `serverIdentityFile`, `serverIdentityPassword` | Receives HTTPS requests with one method on a path of the REST address and replies with the flow's outcome; `produces` is the reply's Content-Type when the message sets none. See [HTTPS](#https) |
+| `rest` | source | `method` get, post, put, delete, patch, head, … (get), `path` (required), `produces` (""), `consumes` (no effect), `exchangePattern` InOut or InOnly (InOut), `address` (0.0.0.0:9002), `exposeErrors` (false), `serverIdentityFile`, `serverIdentityPassword` | Receives HTTPS requests with one method on a path of the REST address and replies with the flow's outcome; `produces` is the reply's Content-Type when the message sets none. See [HTTPS](#https) |
 | `counter[:<name>]` | source | `start` (1), `numbers` (1; 0 or less = unlimited), `period` ms (10000) | Emits `start`, `start`+1, … as body every period, with `Content-Type` text/plain |
 | `setoneway`, `setfireandforget` | action | – | Makes the exchange one-way: a waiting sender gets its reply now; see [Exchange patterns](#exchange-patterns) |
 | `setrequestreply`, `settwoways`, `setrequestandreply` | action | – | Keeps the exchange request-reply (the default) |
@@ -1713,13 +1714,17 @@ credentials `Authorization`, `Proxy-Authorization` and `Cookie`, and `Date`;
 neither are values that have no text form (maps, lists, bytes). Line breaks in a
 value become spaces. A flow that wants a header out of the reply
 sets it; one that wants to keep the request's headers private starts with
-`removeheaders`.
+`removeheaders`, or has `headers: "scoped"` so that its calls onward do not
+send them (see [Headers at the endpoint
+boundary](#headers-at-the-endpoint-boundary)).
 
 | Outcome | Response |
 |---|---|
 | message processed | 200 with the final body |
 | message failed, handled by the error route | 200 with the error route's final body |
-| message failed | 500 with the error |
+| message failed | 500 with `internal error (Message-Id <id>)`, the id of the message to quote; with `exposeErrors: true` the error's text. The full error is in the flow's log and the error registry (`errors`) either way |
+| input breaks the service contract | 400 with the reason |
+| contracted fault (`return` with status error) | 500 with the fault message |
 | flow stopping or stopped | 503 |
 | no flow serves the path | 404 |
 
@@ -1730,7 +1735,8 @@ says why (`source stopped: path … is already served by another flow`).
 
 The `https` action calls an endpoint with the message: the body (with POST,
 PUT, PATCH and DELETE) and its string headers, except those that `excludeHeaders`
-matches. It maps the trace ID to `DIF-Trace-Id` and never
+matches and, in a flow with `headers: "scoped"`, the request headers it passes
+on unchanged that `forwardHeaders` does not name. It maps the trace ID to `DIF-Trace-Id` and never
 sends other `metadata.*` or `http.*` headers. The response sets
 the body, `http.status` and `Content-Type`. An error status fails the message
 only with `throwExceptionOnFailure` (or `useErrorRoute`, the designer's name for
@@ -1747,6 +1753,83 @@ The `rest` source is the https source for one method on a path of the REST
 address (`0.0.0.0:9002` by default, as Camel's rest configuration in the Java
 platform); all rest sources share it, and other methods get 405. The `rest`
 action calls `host` + `path` (by default this dif's REST address).
+
+#### Headers at the endpoint boundary
+
+A request's headers become message headers, and the https action sends a
+message's headers on: by default, a flow that relays a request passes the
+caller's `Authorization`, `Cookie`, `User-Agent` and every other header on to
+the system it calls (Camel's "header scope pollution"). The reply to the caller
+never carries `Authorization` or `Cookie`, but the call onward does. A flow
+parameter decides it: nothing crosses an endpoint boundary unless declared.
+
+```text
+flow relay(headers: "scoped") {
+  rest(method: "post", path: "/orders") as in
+    -> setheader(name: "X-Tenant", language: "constant", value: "acme") as tenant
+    -> https:/orders(connection: "erp", forwardHeaders: ["X-Request-Id"]) as erp
+}
+```
+
+A client calls it with `Authorization`, `Cookie`, `User-Agent` and
+`X-Request-Id`. The ERP system gets:
+
+| Header | `headers: "open"` (the default) | `headers: "scoped"` |
+|---|---|---|
+| `Authorization` (from the client) | sent on | not sent |
+| `Cookie` (from the client) | sent on | not sent |
+| `User-Agent` (from the client) | sent on | not sent (DIF's own goes) |
+| `X-Request-Id` (from the client) | sent on | sent, because the step names it |
+| `X-Tenant` (set by the flow) | sent | sent |
+| `Content-Type` (describes the body) | sent | sent |
+
+- `headers` is `open` (the default, the behaviour of earlier versions) or
+  `scoped`, in any case; anything else is a validation error (`option-enum`)
+  at the parameter. An integration's field is the default of its flows, and a
+  flow's own value wins: `integration shop(headers: "scoped") { flow relay { ... } }`.
+- Wire sources record the headers they bring in, query parameters that became
+  headers included, as `metadata.inbound`: the `https` and `rest` sources, and
+  a STOMP `SEND` to a served channel. The record travels with the message,
+  through queues, topics and flow links to other flows too, until another wire
+  source receives it: a scoped flow behind a channel does not send the
+  caller's credentials on either.
+- In a scoped flow, a step that sends headers out does not send a header whose
+  value still equals the value it came in with, unless the step's
+  `forwardHeaders` names it. A header the flow set or changed goes out (set to
+  the very value it came in with, it counts as unchanged). `Content-Type`,
+  `Content-Encoding` and `Content-Language` describe the body and always go
+  with it. The identity headers and `DIF-Trace-Id`, the step's own
+  credentials (`authMethod` Basic), the cookie store and the rest action's
+  `Accept` (`consumes`) are the step's own and always go.
+- `forwardHeaders` is a list of header names (`["X-Request-Id"]`) or the same
+  as comma-separated text (`"X-Request-Id, X-Trace-*"`); `*` stands for any
+  text and `?` for one character, not case sensitive. It has no effect in an
+  open flow.
+- The hop-by-hop exclusions (`Connection`, `Host`, `Proxy-Authorization`, ...)
+  and `excludeHeaders` apply in both modes.
+- Covered are the `https` and `rest` actions, the steps that send message
+  headers out. The other outbound steps (`graphql`, `soap`, `smtp`, `as2`,
+  `sftp`, ...) send only the headers their options name. Not covered are the
+  reply to the caller (it goes back to whoever sent the headers) and a served
+  channel's STOMP `MESSAGE` frames, which carry a message's headers to the
+  subscribers the service configuration admits, outside any flow.
+
+`dif validate` warns `header-leak` at an outbound step of an open flow that the
+headers of a wire source reach with no `removeheaders` step on the way. The
+message names the source and says that credentials go along; the hint is to
+add `headers: "scoped"` to the flow or a `removeheaders` step. The example
+`testdata/examples/relay-scoped.dil` is the relay above.
+
+Security notes:
+
+- A failed flow answers its caller with 500 and `internal error (Message-Id
+  <id>)`; the error's text, which may name hosts, paths or queries inside, only
+  with `exposeErrors: true` on the source. The id is the one the flow log and
+  `errors` show. Contract input errors (400) and contracted faults keep their
+  detail: they are part of the declared contract. A request that cannot be read
+  is answered with 400 and why (such as `request body too large`), which is
+  about the caller's own request.
+- `log(showHeaders: true)` masks the values of credential headers as `***`.
 
 TLS uses PKCS#12 keystores (`.p12`), read by DIF's own reader in `keystore`
 (no dependencies). It supports what Java keytool (JDK 18+) and OpenSSL 3 write
@@ -1900,6 +1983,12 @@ steps plug in through the registry without touching the engine.
   resource `<name>` (`dil.core.resources`); the parser passes its content to
   the step as the option `resource`, and the URI becomes `<step>`.
 - A `queue` source without a queue name gets its flow's id as `path`.
+- A flow's `options.headers` (`open`, the default, or `scoped`; the
+  integration's `headers` field when the flow has none) becomes
+  `Flow.ScopedHeaders`; see [Headers at the endpoint
+  boundary](#headers-at-the-endpoint-boundary). A step option
+  `forwardHeaders` written as a list of names is given to the step as
+  comma-separated text, since step options are scalar.
 - A `router` step has one or more outbound links. The attributes of an
   outbound link, `rule` (its role, such as `wiretap` or `split`), `language`
   and `expression` (its condition), are kept in the flow model (`Node.Links`)
@@ -1947,6 +2036,8 @@ only with `--strict`. Loading and running a flow are never blocked by them.
 | `handler-matches-nothing` | warning | The `errorStep` of an error handler matches no step id of its flow, or its `errorUri` the scheme of no step |
 | `handler-shadowed` | warning | An error handler has the same match options as one before it, which is always chosen first |
 | `reply-mismatch` | error or warning | A flow bound to an `InOut` service contract with an `output` format is one chain of steps to its end (no router, no `return` or `setoneway`), and its body there is known to be of another family or `Content-Type` than the output format |
+| `concurrency-hazard` | warning | An `aggregate` without `correlationKey` in a flow with `concurrency` above 1 and no `partitionBy` |
+| `header-leak` | warning | A flow whose headers are open (the default) has a source that takes headers from the wire (`https`, `rest`) and an outbound step that sends message headers (`https`, `rest` action), and the message gets there over steps known to keep its headers with no `removeheaders` step on the way: the caller's credentials go on. Add `headers: "scoped"` to the flow, or a `removeheaders` step; see [Headers at the endpoint boundary](#headers-at-the-endpoint-boundary) |
 
 What the checks know about a flow's messages:
 
@@ -1968,8 +2059,6 @@ What the checks know about a flow's messages:
 - `split` sets `split.index`, `split.size` and `split.complete` only on its
   `split` link; a loop's link has `loop.index` (and `loop.size`), and nothing
   else is known on it, since a round gets what the round before made.
-
-| `concurrency-hazard` | warning | An `aggregate` without `correlationKey` in a flow with `concurrency` above 1 and no `partitionBy` |
 
 ```text
 > validate orders.json

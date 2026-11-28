@@ -53,6 +53,12 @@
 			"minimum": 1,
 			"default": 30000
 		},
+		"forwardHeaders": {
+			"title": "Forward headers",
+			"description": "In a flow with headers: \"scoped\", the request headers to send on unchanged: header names, * and ? as wildcards, not case sensitive; a list or comma-separated",
+			"type": "string",
+			"default": ""
+		},
 		"throwExceptionOnFailure": {
 			"title": "Fail on error status",
 			"description": "Fail the message when the response status is 400 or more",

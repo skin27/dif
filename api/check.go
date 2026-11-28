@@ -132,6 +132,7 @@ func contractSourceEffect(p *mapping.ServicePlan, transport *stepdef.Effect) *st
 	info := p.Info()
 	e := &stepdef.Effect{Headers: stepdef.HeadersKeep, Body: bodyOf(p.InputMedia(), info.Input, info.InputOrigin)}
 	if transport != nil {
+		e.Wire = transport.Wire // the contract does not narrow the headers
 		e.Sets = append(e.Sets, transport.Sets...)
 		e.MaySet = append(e.MaySet, transport.MaySet...)
 	}

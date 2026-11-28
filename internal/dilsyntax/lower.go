@@ -130,8 +130,24 @@ func lowerIntegration(in *Integration, sm *SourceMap) (object, error) {
 			return nil, err
 		}
 		flows = append(flows, fl)
+		// A field of the integration that is the default of a flow option
+		// (headers) is where a diagnostic about that option of a flow that
+		// does not set it points.
+		sm.addInherited(flowID(f), in.Attrs)
 	}
 	return append(out, member{key: "flows", val: object{{key: "flow", val: flows}}}), nil
+}
+
+// flowID is the id of a flow as lowerFlow writes it: after flow, or its id parameter.
+func flowID(f *Flow) string {
+	if f.HasID {
+		return f.ID
+	}
+	if v, ok := f.Params.get("id"); ok {
+		id, _ := v.(string)
+		return id
+	}
+	return f.ID
 }
 
 // lowerFlow converts a flow. Its parameters are its name and its options.

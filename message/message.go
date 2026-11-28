@@ -55,6 +55,15 @@ const (
 	Timestamp      = MetadataPrefix + "timestamp"   // RFC 3339 string
 	WireHeaders    = MetadataPrefix + "wireheaders" // internal ingress marker for wire-text header parsing
 
+	// Inbound records the headers a wire source (an HTTPS request, a STOMP
+	// SEND) brought in, as a map[string]any from header name to its value as
+	// it arrived, query parameters that became headers included. It travels
+	// with the message, also through channels to other flows, until another
+	// wire source receives it. A step that sends headers to a wire in a flow
+	// with scoped headers does not send a header whose value still equals its
+	// inbound value (see RecordInbound).
+	Inbound = MetadataPrefix + "inbound"
+
 	// Trail lists the steps the message entered, as space-separated "kind:id"
 	// entries, across flows: entering a flow adds "flow:id". It is a string, so
 	// copies of a message never share a trail they append to.
@@ -120,6 +129,28 @@ func (m Message) Child(body any) Message {
 // branch. Values are shared, which is safe as steps replace values rather than
 // change them. All IDs are preserved; use Child to create a new logical message.
 func (m Message) Copy() Message { return maps.Clone(m) }
+
+// RecordInbound records the user headers m has now, the body and metadata
+// excepted, as the headers that came in over the wire (see Inbound). A wire
+// source calls it once it has copied the headers of a request into m; the
+// record replaces one from an earlier entry.
+func (m Message) RecordInbound() {
+	in := make(map[string]any, len(m))
+	for k, v := range m {
+		if k != Body && !IsMetadata(k) {
+			in[k] = v
+		}
+	}
+	m[Inbound] = in
+}
+
+// InboundValue returns the value header name had as it came in over the wire,
+// and whether it came in at all (see Inbound).
+func (m Message) InboundValue(name string) (any, bool) {
+	in, _ := m[Inbound].(map[string]any)
+	v, ok := in[name]
+	return v, ok
+}
 
 // IsMetadata reports whether key is a metadata header.
 func IsMetadata(key string) bool { return strings.HasPrefix(key, MetadataPrefix) }

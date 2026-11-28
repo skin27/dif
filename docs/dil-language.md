@@ -115,9 +115,9 @@ collection as an array.
 | `import "x.dil" as ns` | `dil.imports.import[]`: `{"path": "x.dil", "namespace": "ns"}` |
 | `<kind> N { f: v ... }` | an object `{"name": "N", "f": v, ...}` in `dil.core.<kind>s.<kind>[]`, such as `dil.core.maps.map[]`; for a `connection`, `N` is its `"id"`. Without `N`, the fields alone (a `name` or `id` field then names it). |
 | `header Name: "v"` in a message | `{"name": "Name", "value": "v"}` in the message's `headers.header[]`; `header Name: simple "${...}"` adds `"language": "simple"` |
-| `integration I(f: v ...) { ... }` | `{"id": "I", "f": v, ..., "flows": {"flow": [...]}}` in `dil.integrations.integration[]` |
+| `integration I(f: v ...) { ... }` | `{"id": "I", "f": v, ..., "flows": {"flow": [...]}}` in `dil.integrations.integration[]`; its field `headers` is the default of its flows' `headers` option |
 | `flow F(...)` outside an integration | a flow of one integration without fields, placed where the first such flow is written |
-| `flow F(name: n, o: v ...)` | `{"id": "F", "name": n, "options": {"o": v, ...}, "steps": {"step": [...]}}`: `name` (and `id`) are the flow's own fields, every other parameter one of its `options` (`inputMessage`, `service`, `tenant`, `environment`, `version`) |
+| `flow F(name: n, o: v ...)` | `{"id": "F", "name": n, "options": {"o": v, ...}, "steps": {"step": [...]}}`: `name` (and `id`) are the flow's own fields, every other parameter one of its `options` (`inputMessage`, `service`, `tenant`, `environment`, `version`, `concurrency`, `partitionBy`, `headers`) |
 | `uri(o: v ...) as S` | a step `{"id": "S", "type": ..., "uri": "uri", "options": {"o": v, ...}}` |
 | `A -> B` | a link from `A` to `B`: an outbound link on `A` and an inbound link with the same generated id on `B` (`l1`, `l2`, ... per flow) |
 | `R { rule lang "expr" -> C ... }` | `R` gets one outbound link per branch, in the order written, with `rule`, `language` and `expression` when not empty; each leads to the first step of its chain `C` |
@@ -255,6 +255,27 @@ can be read back the same: its `errorStep` is exactly the id of one step of the
 flow's tree (not of an error route, without `*` or `?`), and it is one of the
 handlers at the start of the flow's list whose steps come in the order of the
 text. Every other handler is printed as `on error`.
+
+### Scoped headers
+
+```text
+integration shop(headers: "scoped") {
+  flow relay {
+    rest(method: "post", path: "/orders") as in
+      -> https:/orders(connection: "erp", forwardHeaders: ["X-Request-Id"]) as erp
+  }
+}
+```
+
+The flow parameter `headers` is `"open"` (the default) or `"scoped"`; an
+integration's `headers` field is the default of its flows, and a flow's own
+parameter wins. In a scoped flow the `https` and `rest` actions do not send the
+headers a wire source brought in unchanged (the caller's `Authorization`,
+`Cookie`, ...), except those their `forwardHeaders` names, a list of header
+names with `*` and `?` as wildcards (lowered as written; the step gets it as
+comma-separated text). Any other value of `headers` is an `option-enum` error at
+the parameter, or at the integration's field it comes from. See the README's
+[Headers at the endpoint boundary](../README.md#headers-at-the-endpoint-boundary).
 
 ### Declarations
 

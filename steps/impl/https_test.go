@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	flowdef "dif/flows/definition"
 	"dif/keystore"
 	"dif/message"
 	stepdef "dif/steps/definition"
@@ -184,6 +185,18 @@ func TestHTTPSSourceQueryParametersAreHeaders(t *testing.T) {
 	if m[message.TraceID] == "evil" {
 		t.Error("a query parameter set the trace id")
 	}
+	// The headers and query parameters are the inbound headers, the body,
+	// metadata and identity the source adds are not.
+	for k, want := range map[string]any{"config": "TTT", "list": "a,b", "X-Test": "yes"} {
+		if v, ok := m.InboundValue(k); !ok || v != want {
+			t.Errorf("inbound %s = %v, %v; want %v", k, v, ok, want)
+		}
+	}
+	for _, k := range []string{message.Body, message.MessageID, message.TraceID, message.Timestamp} {
+		if _, ok := m.InboundValue(k); ok {
+			t.Errorf("%s is recorded as an inbound header", k)
+		}
+	}
 }
 
 func TestHTTPSSourceOneWay(t *testing.T) {
@@ -211,18 +224,38 @@ func TestHTTPSSourceOneWay(t *testing.T) {
 
 func TestHTTPSSourceErrors(t *testing.T) {
 	addr, c := freeAddr(t), trustingClient(t)
-	serve(t, "https://"+addr+"/fail", nil, func(m message.Message, reply func(message.Message, error)) error {
-		reply(nil, errors.New("step x: boom"))
+	ids := make(chan string, 10)
+	fail := func(m message.Message, reply func(message.Message, error)) error {
+		ids <- m[message.MessageID].(string)
+		m[message.MessageID] = "changed by the flow"
+		reply(nil, errors.New("step x: dial tcp 10.0.0.7:5432: boom"))
 		return nil
-	})
+	}
+	serve(t, "https://"+addr+"/fail", nil, fail)
+	serve(t, "https://"+addr+"/expose", map[string]any{"exposeErrors": true}, fail)
 	serve(t, "https://"+addr+"/stopping", nil, func(message.Message, func(message.Message, error)) error {
 		return errors.New("flow is stopping")
 	})
 	waitServing(t, c, "https://"+addr+"/fail")
+	<-ids // the probe
+	waitServing(t, c, "https://"+addr+"/expose")
+	<-ids
 
-	if status, body, _ := call(t, c, http.MethodPost, "https://"+addr+"/fail", ""); status != 500 || !strings.Contains(body, "step x: boom") {
-		t.Errorf("failed message: %d %q, want 500 with the error", status, body)
+	// By default the caller learns that the flow failed, and the id of the
+	// message to quote, not what the error says about the inside.
+	status, body, _ := call(t, c, http.MethodPost, "https://"+addr+"/fail", "")
+	id := <-ids
+	if want := "internal error (Message-Id " + id + ")\n"; status != 500 || body != want {
+		t.Errorf("failed message: %d %q, want 500 %q", status, body, want)
 	}
+	if strings.Contains(body, "10.0.0.7") || strings.Contains(body, "boom") {
+		t.Errorf("failed message: the reply %q tells the error", body)
+	}
+	// exposeErrors answers with the error.
+	if status, body, _ := call(t, c, http.MethodPost, "https://"+addr+"/expose", ""); status != 500 || !strings.Contains(body, "step x: dial tcp 10.0.0.7:5432: boom") {
+		t.Errorf("exposeErrors: %d %q, want 500 with the error", status, body)
+	}
+	<-ids
 	if status, _, _ := call(t, c, http.MethodPost, "https://"+addr+"/stopping", ""); status != 503 {
 		t.Errorf("stopping flow: %d, want 503", status)
 	}
@@ -620,4 +653,71 @@ func TestHTTPSActionAddressForms(t *testing.T) {
 		}
 	}
 	wantInvalid(t, stepdef.Action, "https:http://example.com/x", nil, "want https://host[:port]/path")
+}
+
+// TestHTTPSActionScopedHeaders checks which headers that came in over a wire
+// an https action sends in a flow with scoped headers: not those the flow
+// passes on unchanged, unless forwardHeaders names them; those it set or
+// changed, and Content-Type, always. In an open flow it sends them all.
+func TestHTTPSActionScopedHeaders(t *testing.T) {
+	got := make(chan http.Header, 1)
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) { got <- r.Header })
+	action := func(scoped bool, forward string) stepdef.ActionProcessor {
+		t.Helper()
+		opts := map[string]any{"trustStoreFile": testTrustStore, "trustStorePassword": testPassword, "httpMethod": "POST"}
+		if forward != "" {
+			opts["forwardHeaders"] = forward
+		}
+		n := &flowdef.Node{ID: "erp", Kind: stepdef.Action, URI: srv.URL + "/orders", Options: opts}
+		p, err := steps.ProcessorWithParams(n, stepdef.Params{FlowRuntimeKey: &flowdef.Flow{ID: "relay", ScopedHeaders: scoped}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.(stepdef.ActionProcessor)
+	}
+	request := func() message.Message {
+		m := message.Message{message.Body: "{}", "Authorization": "Bearer client", "X-Request-Id": "r1", "X-Trace-Parent": "p1",
+			"Content-Type": "application/json", "X-Changed": "before", "Accept-Encoding": "br"}
+		m.RecordInbound()
+		m["X-Changed"] = "after"             // the flow changed it
+		m["X-Tenant"] = "acme"               // the flow set it
+		m["Authorization"] = "Bearer client" // set again to the same value: still the client's
+		return m
+	}
+	for _, tc := range []struct {
+		name    string
+		scoped  bool
+		forward string
+		want    map[string]string
+	}{
+		{"open", false, "", map[string]string{"Authorization": "Bearer client", "X-Request-Id": "r1", "X-Trace-Parent": "p1", "X-Changed": "after", "X-Tenant": "acme", "Content-Type": "application/json", "Accept-Encoding": "gzip"}},
+		{"scoped", true, "", map[string]string{"Authorization": "", "X-Request-Id": "", "X-Trace-Parent": "", "X-Changed": "after", "X-Tenant": "acme", "Content-Type": "application/json", "Accept-Encoding": "gzip"}},
+		{"forward", true, "x-request-id, X-Trace-*", map[string]string{"Authorization": "", "X-Request-Id": "r1", "X-Trace-Parent": "p1", "X-Tenant": "acme"}},
+		{"forward one char", true, "X-Request-I?", map[string]string{"X-Request-Id": "r1", "X-Trace-Parent": ""}},
+	} {
+		if _, err := action(tc.scoped, tc.forward).Process(context.Background(), request()); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		h := <-got
+		for name, want := range tc.want {
+			if h.Get(name) != want {
+				t.Errorf("%s: %s = %q, want %q", tc.name, name, h.Get(name), want)
+			}
+		}
+	}
+	// A step that sets a credential itself sends it in a scoped flow too.
+	m := request()
+	n := &flowdef.Node{ID: "erp", Kind: stepdef.Action, URI: srv.URL + "/orders", Options: map[string]any{
+		"trustStoreFile": testTrustStore, "trustStorePassword": testPassword, "authMethod": "Basic", "authUsername": "dif", "authPassword": "pw"}}
+	p, err := steps.ProcessorWithParams(n, stepdef.Params{FlowRuntimeKey: &flowdef.Flow{ScopedHeaders: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.(stepdef.ActionProcessor).Process(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	if h := <-got; !strings.HasPrefix(h.Get("Authorization"), "Basic ") {
+		t.Errorf("Basic authentication of the step: Authorization = %q", h.Get("Authorization"))
+	}
+	wantInvalid(t, stepdef.Action, srv.URL+"/x", map[string]any{"forwardHeaders": "X-A, bad name"}, "option forwardHeaders")
 }

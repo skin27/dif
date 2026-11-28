@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	flowdef "dif/flows/definition"
+	flowimpl "dif/flows/impl"
 	"dif/internal/dilsyntax"
 	"dif/internal/flowcheck"
 	names "dif/internal/suggest"
@@ -89,6 +90,18 @@ func stepDiagnostics(flow string, n *flowdef.Node, err error) []Diagnostic {
 	return ds
 }
 
+// flowOptionDiagnostic turns the error of a flow option with a value it does
+// not allow, such as headers, into a diagnostic about that option of flow;
+// false for any other error. The message names the option, never its value.
+func flowOptionDiagnostic(flow string, err error) (Diagnostic, bool) {
+	var oe *flowimpl.OptionError
+	if !errors.As(err, &oe) {
+		return Diagnostic{}, false
+	}
+	return Diagnostic{Flow: flow, Severity: SeverityError, Code: CodeOptionEnum, Option: oe.Option,
+		Message: "flow option " + strings.TrimPrefix(oe.Error(), "options.")}, true
+}
+
 // locate gives the diagnostics of the flows of the document origin their file
 // and, with the document's source map (DIL text), their position: that of the
 // option they are about, else of their step, else of their flow.
@@ -154,6 +167,8 @@ var explanations = map[string]string{
 		"Map or convert the body before the end of the flow to the contract's output format.",
 	flowcheck.CodeConcurrencyHazard: "a stateful step without a key (such as aggregate) in a concurrent flow without partitionBy races messages into one group.\n" +
 		"Set the step's correlationKey, or partition the flow with partitionBy.",
+	flowcheck.CodeHeaderLeak: "a flow whose headers are open (the default) sends the headers a source took from the wire, such as an HTTPS request's, on to another system: the caller's Authorization, Cookie and every other header go along.\n" +
+		"Add headers: \"scoped\" to the flow (or its integration), so that only what the flow sets or changes, what forwardHeaders names and Content-Type go on; or put a removeheaders step before the call.",
 	CodeNotPermitted: "a step can touch something outside the process (an address, file or variable) that the policy does not grant.\n" +
 		"Grant it with an --allow-... option or in the policy file, or remove the step; `dif describe` lists each step's capabilities.",
 }

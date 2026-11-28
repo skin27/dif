@@ -43,6 +43,7 @@ const (
 	CodeHandlerShadowed     = "handler-shadowed"        // an error handler with the same match options as one before it
 	CodeReplyMismatch       = "reply-mismatch"          // the reply of a contracted flow breaks the contract's output format
 	CodeConcurrencyHazard   = "concurrency-hazard"      // an unkeyed stateful step (such as aggregate) in a concurrent unpartitioned flow
+	CodeHeaderLeak          = "header-leak"             // an open flow sends the headers a wire source took in on to another wire
 )
 
 // Diagnostic is a finding of the check of a flow, or of the validation of its
@@ -138,6 +139,7 @@ func Check(f *flowdef.Flow, effectOf func(*flowdef.Node) *Effect) []Diagnostic {
 		c.checkStep(n)
 	}
 	c.checkConcurrency()
+	c.checkHeaderLeak()
 	c.checkHandlers()
 	c.checkReply()
 
@@ -484,6 +486,57 @@ func (c *checker) checkConcurrency() {
 		}
 	}
 }
+
+// checkHeaderLeak warns, in a flow whose headers are open, about each step
+// that sends message headers to a wire (Effect.Wire WireOut) and that the
+// message of a source that takes its headers from a wire (WireIn) reaches with
+// those headers: every step on the way is known to keep the headers, and none
+// removes headers (removeheaders). The request's credentials, such as
+// Authorization and Cookie, would go on to the other system. A step whose
+// effect on the headers is unknown ends the way; error routes are not followed.
+func (c *checker) checkHeaderLeak() {
+	src := c.effect(c.flow.Source)
+	if c.flow.ScopedHeaders || src == nil || src.Wire != stepdef.WireIn {
+		return
+	}
+	seen := map[*flowdef.Node]bool{}
+	var walk func(n *flowdef.Node)
+	walk = func(n *flowdef.Node) {
+		if n == nil || seen[n] {
+			return
+		}
+		seen[n] = true
+		e := c.effect(n)
+		if e == nil {
+			return
+		}
+		if n != c.flow.Source && e.Wire == stepdef.WireOut {
+			c.diags = append(c.diags, Diagnostic{Flow: c.flow.ID, Step: n.ID, Severity: Warning, Code: CodeHeaderLeak,
+				Message: fmt.Sprintf("%s sends on the headers that source %s took in, credentials such as Authorization and Cookie included: the flow's headers are open and no removeheaders step is on the way", stepName(n), c.flow.Source.ID),
+				Hint:    `add headers: "scoped" to the flow (and forwardHeaders to this step for what must go on), or a removeheaders step before it`})
+		}
+		if e.Stops || !keepsHeaders(e.Headers) {
+			return
+		}
+		for _, onErr := range n.OnError {
+			walk(onErr)
+		}
+		for _, after := range n.After {
+			walk(after)
+		}
+		for i, next := range n.Next {
+			if i < len(e.Links) && e.Links[i] != nil && !keepsHeaders(e.Links[i].Headers) {
+				continue
+			}
+			walk(next)
+		}
+	}
+	walk(c.flow.Source)
+}
+
+// keepsHeaders reports whether a step with header effect h passes the
+// headers it gets on: they stay, whatever else it adds.
+func keepsHeaders(h string) bool { return h == stepdef.HeadersKeep || h == stepdef.HeadersAdd }
 
 // checkPartition checks header references in flow.options.partitionBy against
 // the headers produced by the flow's source (and configured input message).

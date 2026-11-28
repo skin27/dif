@@ -7,7 +7,7 @@
 	"properties": {
 		"showHeaders": {
 			"title": "Show headers",
-			"description": "Log all message headers",
+			"description": "Log all message headers; the values of credential headers such as Authorization and Cookie are shown as ***",
 			"type": "boolean",
 			"default": false
 		},

@@ -120,7 +120,19 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 			continue
 		}
 		if err != nil {
-			return fail(fmt.Errorf("%s: integration %q: %w", entry.Origin, entry.Plan.Integration.ID, err))
+			err = fmt.Errorf("%s: integration %q: %w", entry.Origin, entry.Plan.Integration.ID, err)
+			if d, ok := flowOptionDiagnostic(entry.Plan.ID, err); ok {
+				// A flow option with a value it does not allow: reported with
+				// the others, at the option (or the integration's field).
+				if first == nil {
+					first = err
+				}
+				ds := []Diagnostic{d}
+				locate(ds, entry.Origin, r.SourceMaps[entry.Origin])
+				problems = append(problems, ds...)
+				continue
+			}
+			return fail(err)
 		}
 		info, err := inspectFlow(f)
 		if err != nil {

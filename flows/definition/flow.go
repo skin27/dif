@@ -51,6 +51,12 @@ type Flow struct {
 	PartitionKey   func(context.Context, message.Message) (string, error) // optional key extractor for partitioned concurrency; nil if unpartitioned
 	PartitionExpr  string                                                 // optional raw partitionBy expression, for static flowcheck only; never shown in describe
 	PartitionReads [][]string                                             // optional headers read by PartitionExpr, for static flowcheck only
+
+	// ScopedHeaders: a step that sends message headers to a wire (such as an
+	// HTTPS call) does not send the headers a wire source brought in unchanged
+	// (message.Inbound), unless the step names them. False, the default, sends
+	// them: the headers of the flow are open.
+	ScopedHeaders bool
 }
 
 // Contract holds DSL-neutral service contract callbacks enforced by the engine.

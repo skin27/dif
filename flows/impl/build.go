@@ -83,7 +83,12 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 
 	var flows []dilFlow
 	for _, in := range doc.DIL.Integrations.Integration {
-		flows = append(flows, in.Flows.Flow...)
+		for _, f := range in.Flows.Flow {
+			if f.Options.Headers == nil {
+				f.Options.Headers = in.Headers // the integration's default; the flow's own value wins
+			}
+			flows = append(flows, f)
+		}
 	}
 	if len(flows) != 1 {
 		return nil, fmt.Errorf("expected exactly one flow, found %d", len(flows))
@@ -240,6 +245,9 @@ func buildResolved(df dilFlow, core coreRefs, newProcessor func(*flowdef.Node) (
 		return nil, err
 	}
 	flow.Concurrency = conc
+	if flow.ScopedHeaders, err = headerMode(df.Options.Headers); err != nil {
+		return nil, err
+	}
 	if df.Options.PartitionBy != "" {
 		if strings.TrimSpace(df.Options.PartitionBy) == "" {
 			return nil, fmt.Errorf("options.partitionBy: expression must not be empty")
@@ -299,6 +307,7 @@ func buildResolved(df dilFlow, core coreRefs, newProcessor func(*flowdef.Node) (
 		if opts == nil {
 			opts = map[string]any{}
 		}
+		opts = textLists(opts)
 		n := &flowdef.Node{ID: s.ID, Kind: s.Type, URI: uri, Options: opts, Measure: s.Measure, Flow: flow}
 		if conn != nil {
 			n.Bindings = stepdef.Params{stepdef.ConnectionBinding: conn}
@@ -440,6 +449,73 @@ func buildResolved(df dilFlow, core coreRefs, newProcessor func(*flowdef.Node) (
 
 	flow.Source, flow.Error, flow.Handlers = source, errh, matched
 	return flow, nil
+}
+
+// OptionError is a flow option (or the integration field that gives its
+// default) with a value that is not one of those the flow allows. Its text
+// never shows the value, which may be anything.
+type OptionError struct {
+	Option  string   // such as headers
+	Allowed []string // the values allowed
+}
+
+func (e *OptionError) Error() string {
+	quoted := make([]string, len(e.Allowed))
+	for i, a := range e.Allowed {
+		quoted[i] = strconv.Quote(a)
+	}
+	return "options." + e.Option + ": want " + strings.Join(quoted, " or ")
+}
+
+// headerMode reads flow.options.headers: "open" (the default, also for none)
+// or "scoped", in any case; it reports whether the headers are scoped.
+func headerMode(v any) (scoped bool, err error) {
+	if v == nil {
+		return false, nil
+	}
+	s, _ := v.(string)
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "open":
+		return false, nil
+	case "scoped":
+		return true, nil
+	}
+	return false, &OptionError{Option: "headers", Allowed: []string{"open", "scoped"}}
+}
+
+// listOptions are the step options that DIL may write as a list of names; the
+// steps' schemas only have scalar options, so they get the list as
+// comma-separated text.
+var listOptions = []string{"forwardHeaders"}
+
+// textLists returns opts with the options of listOptions that are lists of
+// strings as comma-separated text. Anything else stays as it is, for the
+// step's schema to check.
+func textLists(opts map[string]any) map[string]any {
+	out, cloned := opts, false
+	for _, name := range listOptions {
+		list, ok := opts[name].([]any)
+		if !ok {
+			continue
+		}
+		parts := make([]string, 0, len(list))
+		for _, v := range list {
+			s, isText := v.(string)
+			if !isText {
+				parts = nil
+				break
+			}
+			parts = append(parts, s)
+		}
+		if parts == nil && len(list) > 0 {
+			continue
+		}
+		if !cloned {
+			out, cloned = maps.Clone(opts), true
+		}
+		out[name] = strings.Join(parts, ",")
+	}
+	return out
 }
 
 // maxFlowConcurrency is the upper bound on flow.options.concurrency.
