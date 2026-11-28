@@ -60,7 +60,8 @@ func (s *Service) Handler() http.Handler {
 			Queued   int64                `json:"queued"`
 			Flows    []engine.FlowStatus  `json:"flows"`
 			Groups   []engine.GroupStatus `json:"groups,omitempty"`
-		}{s.channelStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows)})
+			Reload   *reloadStatus        `json:"reload,omitempty"`
+		}{s.channelStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows), s.reloadStatus()})
 	})
 	mux.HandleFunc("GET /errors", func(w http.ResponseWriter, r *http.Request) {
 		flow, group, last := r.URL.Query().Get("flow"), r.URL.Query().Get("group"), 0
@@ -177,6 +178,13 @@ func (s *Service) recordedErrorsFiltered(flow, group string, last int) []api.Err
 		out = out[len(out)-last:]
 	}
 	return out
+}
+
+// reloadStatus is nil when the service does not watch its files.
+func (s *Service) reloadStatus() *reloadStatus {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.reload
 }
 
 // stompStatus is nil when no channel is served.

@@ -45,6 +45,7 @@ PS> .\dif.exe
 ```sh
 dif run --file=/etc/dif/orders.json
 dif run --dir=/etc/dif/flows --monitor-address=0.0.0.0:9090
+dif run --dir=flows --watch
 dif run --url=https://gist.githubusercontent.com/USER/ID/raw/REVISION/flow.json
 dif run --config=/etc/dif/service.json
 dif validate --dir=/etc/dif/flows --output=json
@@ -78,8 +79,70 @@ URLs must identify raw JSON over HTTPS, without userinfo or fragments. Fetches
 have a 10s default timeout, a 4 MiB document limit and at most five requests in
 a redirect chain; redirects must stay on the same HTTPS host. Optional
 `--sha256=<hex>` verifies a single remote input. Definitions are fetched once;
-there is no automatic refresh. Prefer mounted, versioned files for production.
+a URL is never fetched again, also not with `--watch`. Prefer mounted, versioned
+files for production.
 All relative paths retain their existing working-directory semantics.
+
+With `--watch` the directories of `--dir` and the files of `--file` are a deploy
+folder: the service keeps looking at them (and at the documents they import)
+every `--watch-interval` (default `1s`), and reloads the program in the same
+process when a flow file is added, changed or deleted. Without `--watch`
+nothing changes: files are read once. `--watch` needs at least one `--file` or
+`--dir`; an empty directory is then a valid start with no flows, and deleting
+the last file stops the last flow. A missing `--file` still fails startup.
+
+```text
+$ dif run --dir flows --watch --monitor-address 127.0.0.1:9090 --log-format text
+level=INFO msg="service ready" flows=1 generation=1
+# save flows/invoices.dil
+level=INFO msg="reload started"
+level=INFO msg="reload completed" generation=2 flows=2 added=1 removed=0 kept=1 duration_ms=45
+# save a typo in flows/orders.dil: generation 2 keeps running
+level=INFO msg="reload started"
+level=WARN msg="reload rejected" error="static validation failed: flows/orders.dil: integration \"\": flow orders: step out: no processor for \"lgo\" (sink)"
+# delete flows/invoices.dil
+level=INFO msg="reload started"
+level=INFO msg="reload completed" generation=3 flows=1 added=0 removed=1 kept=1 duration_ms=10
+```
+
+A change is loaded when two looks in a row see the same files (name, size,
+modification time and, for a symlink, its target), so a file that is still
+being written is not read half. Where you can, save by writing a hidden
+temporary file (`.orders.dil.tmp`) and renaming it. The whole new program is
+resolved, validated, checked against the policy and built before the running
+one is touched. A program that fails any of that is **rejected**: the running
+flows are not stopped, `/readyz` stays 200, the log has `reload rejected` with
+the error, and the same files are tried again every ten intervals without
+logging the same rejection twice (a document they import from outside the
+watched files may have been fixed). A valid program replaces the running one:
+readiness goes false, the running flows drain as on shutdown (within
+`--shutdown-timeout`; at the deadline the rest is cancelled and the log has
+`reload drain forced`), the new flows start, and readiness returns. Queues,
+topics, stores and the monitoring and STOMP listeners live across reloads, so
+a message that waits in a queue is processed by the new flows. When the new
+flows do not start (a port in use, a source that fails), the previous flows
+are started again (`reload rolled back`); if those do not start either, the
+service exits with 1. SIGINT/SIGTERM during a reload shuts down as usual.
+
+With `--watch`, `/status` has a `reload` object: `generation` (1 at the start,
+one more for every completed reload) and the `time`, `result` (`ok`,
+`rejected` or `rolled-back`) and `error` of the last load. The error names a
+diagnostic code, flow, step, option and `file:line`
+(`flows/orders.dil:3: unknown-step: flow orders, step out`) or the stage that
+failed (`static validation failed`, `start failed`), never a value of a
+document; the log has the full text.
+
+Limits of `--watch`: all flows restart on a reload, also the unchanged ones,
+so state inside processors (aggregation groups, counters, the `repeatCount`
+of a timer) starts again; listening ports of sources are closed for the moment
+of the swap, and the swap waits for accepted work, also for deliveries a STOMP
+client has not acknowledged; an edit that keeps size and modification time is
+not seen; a store keeps the settings it was first declared with, so changed
+store settings are rejected until a restart, and the service configuration
+(channels, permissions) is read once; the constructors of a rejected program
+have run, so a file source may have created its directory; a rejected program
+is only in memory: restarted with the same broken file, the service fails at
+startup.
 
 Service configuration is strict JSON, separate from DIL; see
 [deploy/service.json](deploy/service.json). Precedence is flags, environment,
@@ -88,7 +151,9 @@ arrays. Repeated input flags replace the corresponding environment/config list
 on their first occurrence. Scalar overrides are `DIF_MONITOR_ADDRESS`,
 `DIF_STARTUP_TIMEOUT`, `DIF_SHUTDOWN_TIMEOUT`, `DIF_FETCH_TIMEOUT`,
 `DIF_MAX_BYTES`, `DIF_LOG_FORMAT`, and `DIF_SHA256`; `DIF_CONFIG` selects a
-configuration file. `dif run --help` lists defaults. Config files are limited
+configuration file. `DIF_WATCH` (`true` or `false`) and `DIF_WATCH_INTERVAL`,
+and `watch` and `watchInterval` in the configuration, set `--watch` and
+`--watch-interval` for `run`. `dif run --help` lists defaults. Config files are limited
 to 4 MiB; flow document limits can be configured up to 64 MiB. `permissions` in
 the configuration, `--sandbox` and the `--allow-*` flags give a policy that
 limits what the program may touch outside the process; see

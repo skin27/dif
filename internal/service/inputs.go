@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,12 +30,20 @@ type Document struct {
 // Resolve reads immutable snapshots. URLs are labeled by index so diagnostics
 // never expose credentials, signed query strings or remote response bodies.
 func Resolve(ctx context.Context, o Options) ([]Document, error) {
+	return resolveContext(ctx, o, resolveMode{})
+}
+
+// resolveContext is resolveInputs bounded by ctx, also while a read blocks.
+func resolveContext(ctx context.Context, o Options, mode resolveMode) ([]Document, error) {
 	type resolution struct {
 		docs []Document
 		err  error
 	}
 	done := make(chan resolution, 1)
-	go func() { docs, err := resolve(ctx, o, http.DefaultTransport); done <- resolution{docs, err} }()
+	go func() {
+		docs, err := resolveInputs(ctx, o, http.DefaultTransport, mode)
+		done <- resolution{docs, err}
+	}()
 	select {
 	case result := <-done:
 		return result.docs, result.err
@@ -44,6 +53,31 @@ func Resolve(ctx context.Context, o Options) ([]Document, error) {
 }
 
 func resolve(ctx context.Context, o Options, transport http.RoundTripper) ([]Document, error) {
+	return resolveInputs(ctx, o, transport, resolveMode{})
+}
+
+// resolveMode is how a watching service resolves its inputs; the zero value
+// is how every other caller does.
+type resolveMode struct {
+	// allowEmpty makes an empty directory, and no documents at all, a valid
+	// result: no documents and no error.
+	allowEmpty bool
+	// skipMissing skips a file that is gone when it is opened, as one deleted
+	// between two looks at the files is.
+	skipMissing bool
+	// remote are the URL documents fetched at startup: they are used again
+	// instead of fetched again.
+	remote []Document
+}
+
+// visibleFlowFile reports whether a directory entry with this name is loaded
+// as a flow document: a visible .json or .dil file.
+func visibleFlowFile(name string) bool {
+	ext := filepath.Ext(name)
+	return !strings.HasPrefix(name, ".") && (ext == ".json" || ext == dilsyntax.Ext)
+}
+
+func resolveInputs(ctx context.Context, o Options, transport http.RoundTripper, mode resolveMode) ([]Document, error) {
 	paths := append([]string(nil), o.Files...)
 	explicitCount := len(paths)
 	for _, dir := range o.Dirs {
@@ -56,12 +90,15 @@ func resolve(ctx context.Context, o Options, transport http.RoundTripper) ([]Doc
 		}
 		n := len(paths)
 		for _, e := range entries {
-			if ext := filepath.Ext(e.Name()); strings.HasPrefix(e.Name(), ".") || ext != ".json" && ext != dilsyntax.Ext {
+			if !visibleFlowFile(e.Name()) {
 				continue
 			}
 			// Follow visible ConfigMap projection symlinks, but never directories.
 			path := filepath.Join(dir, e.Name())
 			info, err := os.Stat(path)
+			if err != nil && mode.skipMissing && errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return nil, fmt.Errorf("stat flow file: %w", err)
 			}
@@ -69,7 +106,7 @@ func resolve(ctx context.Context, o Options, transport http.RoundTripper) ([]Doc
 				paths = append(paths, path)
 			}
 		}
-		if len(paths) == n {
+		if len(paths) == n && !mode.allowEmpty {
 			return nil, fmt.Errorf("flow directory %q contains no visible .json or .dil files", dir)
 		}
 	}
@@ -82,6 +119,9 @@ func resolve(ctx context.Context, o Options, transport http.RoundTripper) ([]Doc
 			path += ".json"
 		}
 		f, err := os.Open(path)
+		if err != nil && mode.skipMissing && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +149,13 @@ func resolve(ctx context.Context, o Options, transport http.RoundTripper) ([]Doc
 		}
 		return nil
 	}}
+	for _, d := range mode.remote {
+		docs = append(docs, Document{Name: d.Name, Data: d.Data})
+	}
 	for i, raw := range o.URLs {
+		if mode.remote != nil {
+			break
+		}
 		name := fmt.Sprintf("URL #%d", i+1)
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
@@ -143,6 +189,9 @@ func resolve(ctx context.Context, o Options, transport http.RoundTripper) ([]Doc
 		docs = append(docs, Document{Name: name, Data: data})
 	}
 	if len(docs) == 0 {
+		if mode.allowEmpty {
+			return nil, nil
+		}
 		return nil, errors.New("no flow documents")
 	}
 	sources := make([]api.ProgramSource, 0, len(docs))

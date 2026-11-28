@@ -420,3 +420,50 @@ func TestProcessCrashRecovery(t *testing.T) {
 		})
 	}
 }
+
+// TestUntrackStopsCountingBacklog: a durable queue counts its backlog as
+// queued work only while a consumer tracks it; a delivery in flight keeps its
+// accounting until it is settled.
+func TestUntrackStopsCountingBacklog(t *testing.T) {
+	r := openTest(t, diskConfig(t.TempDir()))
+	q := r.Queue("jobs")
+	tracked := 0
+	track := func() func() { tracked++; return func() { tracked-- } }
+	enqueue(t, q, 1)
+	q.TrackRecovered(track)
+	q.TrackRecovered(track) // a competing consumer
+	if tracked != 1 {
+		t.Fatalf("recovered backlog: %d tracked", tracked)
+	}
+	inFlight := take(t, q)
+	enqueue(t, q, 2)
+	q.Untrack()
+	if tracked != 2 {
+		t.Fatalf("one consumer remains: %d tracked", tracked)
+	}
+	q.Untrack()
+	if tracked != 1 {
+		t.Fatalf("no consumer remains: %d tracked, want only the delivery in flight", tracked)
+	}
+	// A later enqueue is safe on disk and no queued work, also when its
+	// producer brings its own accounting.
+	released := 0
+	if err := q.Enqueue(context.Background(), Entry{Message: message.New(3), Release: func() { released++ }}, Policy{}); err != nil {
+		t.Fatal(err)
+	}
+	if tracked != 1 || released != 1 {
+		t.Fatalf("enqueue without a consumer: %d tracked, %d released", tracked, released)
+	}
+	// The delivery in flight is retried: it waits again, without a consumer.
+	if err := q.Complete(inFlight.ID, errors.New("failed")); err != nil {
+		t.Fatal(err)
+	}
+	if tracked != 0 {
+		t.Fatalf("retry without a consumer: %d tracked", tracked)
+	}
+	q.Untrack() // one too many is harmless
+	q.TrackRecovered(track)
+	if tracked != 3 {
+		t.Fatalf("a new consumer tracks the backlog again: %d tracked", tracked)
+	}
+}

@@ -142,6 +142,9 @@ func (s queueSource) RunDelivery(ctx context.Context, emit stepdef.EmitDelivery,
 		return s.RunReady(ctx, func(m message.Message, reply func(message.Message, error)) error { return emit(m, reply, nil) }, ready)
 	}
 	s.q.core.TrackRecovered(func() func() { return stepdef.TrackWork(ctx, true) })
+	// Without its consumer the backlog must not count as queued work, or a
+	// later drain would wait for messages that nothing takes.
+	defer s.q.core.Untrack()
 	release, err := s.q.core.AcquireConsumer(false)
 	if err != nil {
 		return err

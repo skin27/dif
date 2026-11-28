@@ -2,6 +2,10 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: dif-flows-v1
+# Immutable and versioned: a change is a new ConfigMap and a rollout. To reload
+# changed flows in the running pod instead, remove this line, add --watch to
+# the arguments below and keep the volume a directory mount (no subPath); see
+# README.md in this directory.
 immutable: true
 data:
   ticker.json: |
@@ -67,6 +71,7 @@ spec:
           args:
             - run
             - --dir=/etc/dif/flows
+            # - --watch  # reload when the (mutable) ConfigMap changes
             - --monitor-address=0.0.0.0:9090
             - --startup-timeout=30s
             - --shutdown-timeout=25s
