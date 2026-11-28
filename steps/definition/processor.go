@@ -225,6 +225,23 @@ type Definition struct {
 	// validated params; see Capability. nil leaves the step undeclared, which a
 	// policy refuses; a function that returns no capabilities declares none.
 	Capabilities func(p Params) []Capability
+
+	// Examples show the step at work for the catalog (dif catalog <step>
+	// --example n, and its documentation page): each a complete DIL text
+	// document, best with a test declaration, so that it runs as it is. The
+	// step's tier (core or extended) is the key tier of its Schema.
+	Examples []Example
+
+	// AliasOf is, for a step registered under another name of a step (such as
+	// flowlink-async for flowlink), the name of that step; "" for the step itself.
+	AliasOf string
+}
+
+// Example is a use-case example of a step: a title a newcomer understands and
+// a complete DIL text document.
+type Example struct {
+	Title string `json:"title"`
+	DIL   string `json:"dil"`
 }
 
 // ConnectionBinding is the node binding under which a loader puts the

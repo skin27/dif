@@ -1,0 +1,20 @@
+# Copy a field of a JSON order into a header
+#
+# setheader sets one header. Later steps, routers and the systems the flow
+# calls can read a header without parsing the body again. The value is a
+# simple expression; jq reads the JSON body. The language constant takes the
+# value as it is.
+
+flow tag-orders {
+  rest(method: "post", path: "/orders") as in
+    -> setheader(name: "customer", language: "simple", value: "${jq('.customer')}") as customer
+    -> setheader(name: "channel", language: "constant", value: "web") as channel
+    -> queue:orders as orders
+}
+
+test "the customer and the channel become headers" {
+  flow: "tag-orders"
+  input: {body: `{"id":"F-1","customer":"C042"}`}
+  mocks: [{step: "orders"}]
+  expect: {headers: {customer: "C042", channel: "web"}}
+}

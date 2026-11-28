@@ -1,0 +1,18 @@
+# Log what comes in
+#
+# log writes a line to the flow's log (logs/<flow>.log, see log <flow> in the
+# shell) and passes the message on unchanged. showBody and showHeaders add the
+# body and the headers; credential headers such as Authorization are shown as
+# ***.
+
+flow inspect {
+  rest(method: "post", path: "/inspect") as in
+    -> log(showBody: true, showHeaders: true) as trace
+    -> setbody(language: "constant", expression: "logged") as answer
+}
+
+test "the message is logged and answered" {
+  flow: "inspect"
+  input: {body: "hello", headers: {Authorization: "Bearer not-a-secret"}}
+  expect: {body: "logged", trailContains: ["trace"]}
+}

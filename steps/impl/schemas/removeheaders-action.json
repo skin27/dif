@@ -3,6 +3,7 @@
 	"$id": "dif:step:removeheaders-action",
 	"title": "removeheaders action",
 	"description": "Removes the headers whose name matches a pattern. The body and metadata are never removed.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"pattern": {

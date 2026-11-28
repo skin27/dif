@@ -3,6 +3,7 @@
 	"$id": "dif:step:setheader-action",
 	"title": "setheader action",
 	"description": "Sets one header of the message by an expression.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"name": {

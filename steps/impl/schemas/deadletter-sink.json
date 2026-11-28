@@ -3,6 +3,7 @@
   "$id": "dif:step:deadletter-sink",
   "title": "deadletter sink",
   "description": "Puts the message on a named dead-letter queue; the channel runtime selects memory or durable storage.",
+  "tier": "core",
   "type": "object",
   "properties": {
     "deadLetterQueue": {

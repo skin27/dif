@@ -5,7 +5,13 @@ package impl
 import (
 	"dif/internal/mapping"
 	"embed"
+	"errors"
 	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
 
 	stepdef "dif/steps/definition"
 	"dif/steps/registry"
@@ -13,6 +19,13 @@ import (
 
 //go:embed schemas/*.json
 var schemas embed.FS
+
+// exampleFiles are the catalog's examples of the built-in steps: the files
+// examples/<name>-<kind>/<n>-<slug>.dil, each a complete DIL text document
+// whose first line, a comment, is its title.
+//
+//go:embed examples
+var exampleFiles embed.FS
 
 // Enterprise Integration Patterns the built-in steps implement.
 const (
@@ -162,6 +175,7 @@ func Register(r *registry.Registry) error {
 		{"smb", stepdef.Sink, "", newRemoteSink(smbProtocol), nil},
 		{"service", stepdef.Sink, pointToPointChannel, newServiceSink, nil},
 	}
+	used := map[string]bool{} // the directories of examples of the steps
 	for _, b := range builtins {
 		// Every built-in step may refer to its flow, and to the stores of its
 		// runtime, in an expression.
@@ -182,11 +196,25 @@ func Register(r *registry.Registry) error {
 		if err != nil {
 			return err
 		}
+		examples, err := stepExamples(b.name, b.kind)
+		if err != nil {
+			return err
+		}
+		used[b.name+"-"+b.kind] = true
 		for _, name := range append([]string{b.name}, b.aliases...) {
-			if err := r.Register(stepdef.Definition{Name: name, Kind: b.kind, Schema: schema, Pattern: b.pattern, RuntimeBindings: bindings, Connection: stepConnections[name+"/"+b.kind], New: b.new, Effect: stepEffects[b.name+"/"+b.kind], Exchanges: stepExchanges[b.name+"/"+b.kind], Capabilities: caps}); err != nil {
+			d := stepdef.Definition{Name: name, Kind: b.kind, Schema: schema, Pattern: b.pattern, RuntimeBindings: bindings, Connection: stepConnections[name+"/"+b.kind], New: b.new, Effect: stepEffects[b.name+"/"+b.kind], Exchanges: stepExchanges[b.name+"/"+b.kind], Capabilities: caps}
+			if name == b.name {
+				d.Examples = examples
+			} else {
+				d.AliasOf = b.name // its examples are those of b.name
+			}
+			if err := r.Register(d); err != nil {
 				return err
 			}
 		}
+	}
+	if err := unusedExamples(used); err != nil {
+		return err
 	}
 
 	// smtps is smtp with TLS from the start, so it shares smtp's schema.
@@ -199,6 +227,68 @@ func Register(r *registry.Registry) error {
 		return err
 	}
 	return r.Register(stepdef.Definition{Name: "smtps", Kind: stepdef.Action, Schema: schema, Connection: stepConnections["smtps/"+stepdef.Action], New: newSMTPAction(true), Effect: stepEffects["smtps/"+stepdef.Action], Capabilities: caps})
+}
+
+// stepExamples returns the examples of a built-in step, the files of
+// examples/<name>-<kind>/ in the order of the number their names start with.
+// The first line of a file is "# <title>". Line ends are made "\n", so that an
+// example reads the same whatever a checkout did to them.
+func stepExamples(name, kind string) ([]stepdef.Example, error) {
+	dir := "examples/" + name + "-" + kind
+	entries, err := fs.ReadDir(exampleFiles, dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	type numbered struct {
+		n    int
+		file string
+	}
+	var files []numbered
+	for _, e := range entries {
+		prefix, _, _ := strings.Cut(e.Name(), "-")
+		n, err := strconv.Atoi(prefix)
+		if e.IsDir() || path.Ext(e.Name()) != ".dil" || err != nil || n < 1 {
+			return nil, fmt.Errorf("example %s/%s: want a file <n>-<slug>.dil", dir, e.Name())
+		}
+		files = append(files, numbered{n, e.Name()})
+	}
+	slices.SortFunc(files, func(a, b numbered) int { return a.n - b.n })
+	examples := make([]stepdef.Example, 0, len(files))
+	for i, f := range files {
+		if f.n != i+1 {
+			return nil, fmt.Errorf("examples %s: want them numbered 1, 2, 3, ...; %s is not %d", dir, f.file, i+1)
+		}
+		data, err := exampleFiles.ReadFile(dir + "/" + f.file)
+		if err != nil {
+			return nil, err
+		}
+		text := strings.ReplaceAll(string(data), "\r\n", "\n")
+		first, _, _ := strings.Cut(text, "\n")
+		title, ok := strings.CutPrefix(first, "#")
+		if title = strings.TrimSpace(title); !ok || title == "" {
+			return nil, fmt.Errorf("example %s/%s: its first line must be \"# <title>\"", dir, f.file)
+		}
+		examples = append(examples, stepdef.Example{Title: title, DIL: text})
+	}
+	return examples, nil
+}
+
+// unusedExamples fails for a directory of examples that is not of a built-in
+// step, such as one with a typing error in its name.
+func unusedExamples(used map[string]bool) error {
+	entries, err := fs.ReadDir(exampleFiles, "examples")
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !used[e.Name()] {
+			return fmt.Errorf("examples/%s: no built-in step <name>-<kind> has that name", e.Name())
+		}
+	}
+	return nil
 }
 
 // declaredCapabilities returns the capabilities of a built-in step; every

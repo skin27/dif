@@ -1,0 +1,25 @@
+# Ask a partner's API for an exchange rate
+#
+# A REST request asks for a quote; the https action calls the partner's API,
+# whose address is the typed connection rates, and the response becomes the
+# reply. With headers: "scoped" the call does not pass on what the caller sent
+# (its Authorization header, cookies, ...), only what the flow set. The test
+# mocks the call.
+
+connection rates {
+  type: "https"
+  url: "https://rates.example/api"
+}
+
+flow quote(headers: "scoped") {
+  rest(method: "post", path: "/quotes") as in
+    -> setheader(name: "X-Currency", language: "simple", value: "${jq('.currency')}") as currency
+    -> https:/rates(connection: "rates", httpMethod: "POST") as rate
+}
+
+test "the partner's rate becomes the reply" {
+  flow: "quote"
+  input: {body: `{"currency":"USD"}`}
+  mocks: [{step: "rate", body: `{"currency":"USD","rate":1.08}`, headers: {"http.status": 200}, called: 1}]
+  expect: {status: "ok", body: {currency: "USD", rate: 1.08}, headers: {"X-Currency": "USD"}}
+}

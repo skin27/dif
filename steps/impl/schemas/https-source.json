@@ -3,6 +3,7 @@
 	"$id": "dif:step:https-source",
 	"title": "https source",
 	"description": "Receives HTTPS requests and replies with the flow's outcome (request-reply). Flows on the same host:port share one listener.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"path": {

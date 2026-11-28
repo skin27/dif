@@ -1,0 +1,17 @@
+# Serve a small REST API that greets by name
+#
+# The rest source serves POST /greetings on the REST address (0.0.0.0:9002 by
+# default) and replies with the message the flow ends with; produces sets the
+# reply's Content-Type. To run it for real it needs a server identity
+# (security/server-identity.p12 and DIF_SERVER_IDENTITY_PASSWORD).
+
+flow greetings {
+  rest(method: "post", path: "/greetings", produces: "text/plain") as in
+    -> setbody(language: "simple", expression: "Hello ${body}, welcome!") as greet
+}
+
+test "a name is greeted" {
+  flow: "greetings"
+  input: {body: "Ada"}
+  expect: {body: "Hello Ada, welcome!"}
+}

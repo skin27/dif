@@ -118,7 +118,7 @@ func TestRun(t *testing.T) {
 			"> resume\nError: missing flow argument\n\nUsage:\n  resume <flow>\n",
 			"> start hello extra\nError: unexpected argument 'extra'\n\nUsage:\n  start <flow>\n",
 			"> stats a b\nError: unexpected argument 'b'\n\nUsage:\n  stats [flow]\n",
-			"> catalog a b\nError: unexpected argument 'b'\n\nUsage:\n  catalog [step]\n",
+			"> catalog a b\nError: unexpected argument 'b'\n\nUsage:\n  catalog [step] [--tier t] [--example [n]] [--docs dir]\n",
 			"> help a b\nError: unexpected argument 'b'\n\nUsage:\n  help [command]\n",
 		}, nil},
 		{"help and unknown", []string{"../testdata/hello.json"}, "help\nhelp stop\nhelp nope\nquit\nexit\n", 0, []string{
@@ -296,7 +296,7 @@ func TestCatalog(t *testing.T) {
 			t.Errorf("catalog has no row for %s (%s):\n%s", s.Name, s.Kind, catalog)
 		}
 	}
-	if want := regexp.MustCompile(`\ncontent +ROUTER +Content-Based Router +\S`); !want.MatchString(catalog) {
+	if want := regexp.MustCompile(`\ncontent +ROUTER +core +Content-Based Router +\S`); !want.MatchString(catalog) {
 		t.Errorf("catalog has no pattern for content:\n%s", catalog)
 	}
 	if want := fmt.Sprintf("\n%d steps\n", len(api.StepCatalog())); !strings.Contains(catalog, want) {
@@ -304,12 +304,12 @@ func TestCatalog(t *testing.T) {
 	}
 
 	for cmd, wants := range map[string][]string{
-		"catalog timer":   {"STEP: timer\nTYPE: SOURCE\nEXCHANGE: one-way\n\nProduces a message on every tick.", "\nOptions:\n  NAME ", "\n  period        integer   1000      no         Milliseconds between two ticks\n"},
-		"catalog content": {"STEP: content\nTYPE: ROUTER\nPATTERN: Content-Based Router\n\n"},
+		"catalog timer":   {"STEP: timer\nTYPE: SOURCE\nTIER: core\nEXCHANGE: one-way\nCAPABILITIES: none (it touches nothing outside the process)\n\nProduces a message on every tick.", "\nOptions:\n  NAME ", "\n  period        integer   1000      no         >= 1     Milliseconds between two ticks\n", "\nExamples:\n  1. "},
+		"catalog content": {"STEP: content\nTYPE: ROUTER\nPATTERN: Content-Based Router\nTIER: core\n", "\n  1. Route rush orders to their own queue\n  2. "},
 		"catalog file":    {"STEP: file\nTYPE: SINK\n", "STEP: file\nTYPE: SOURCE\n", "\n  path ", " yes "},
-		"catalog rest":    {"STEP: rest\nTYPE: SOURCE\nPATTERN: Request-Reply\nEXCHANGE: request-reply (default), one-way; option exchange\n", "\n  exchange "},
-		"catalog queue": {"STEP: queue\nTYPE: ACTION\nPATTERN: Point-to-Point Channel\nEXCHANGE: one-way (default), request-reply; option exchange\n",
-			"STEP: queue\nTYPE: SOURCE\nPATTERN: Point-to-Point Channel\nEXCHANGE: request-reply, one-way (the sender's choice)\n"},
+		"catalog rest":    {"STEP: rest\nTYPE: SOURCE\nPATTERN: Request-Reply\nTIER: core\nEXCHANGE: request-reply (default), one-way; option exchange\n", "\n  exchange "},
+		"catalog queue": {"STEP: queue\nTYPE: ACTION\nPATTERN: Point-to-Point Channel\nTIER: core\nEXCHANGE: one-way (default), request-reply; option exchange\n",
+			"STEP: queue\nTYPE: SOURCE\nPATTERN: Point-to-Point Channel\nTIER: core\nEXCHANGE: request-reply, one-way (the sender's choice)\n"},
 	} {
 		got := block(t, out, cmd)
 		for _, want := range wants {

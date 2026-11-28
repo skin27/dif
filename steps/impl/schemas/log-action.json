@@ -3,6 +3,7 @@
 	"$id": "dif:step:log-action",
 	"title": "log action",
 	"description": "Logs the message and passes it on unchanged.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"showHeaders": {

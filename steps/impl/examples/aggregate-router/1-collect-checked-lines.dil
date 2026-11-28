@@ -1,0 +1,23 @@
+# Collect checked order lines into one document
+#
+# An order is split into its lines, each line is checked on its own, and the
+# aggregate collects the lines again: the group is complete with the last part
+# of the split (split.complete), and the aggregate, a JSON array of the parts,
+# goes on to the queue checked.
+
+flow check-lines {
+  rest(method: "post", path: "/orders") as in
+    -> split(language: "jsonpath", expression: "$.lines") as lines {
+         split
+           -> setbody(language: "simple", expression: `{"sku":"${jq('.sku')}","checked":true}`) as check
+           -> aggregate(aggregateType: "json") as collect
+           -> queue:checked as checked
+       }
+}
+
+test "the checked lines go on as one document" {
+  flow: "check-lines"
+  input: {body: `{"id":"J-1","lines":[{"sku":"BOOK-1"},{"sku":"PEN-2"}]}`}
+  mocks: [{step: "checked", called: 1}]
+  expect: {status: "ok", trailContains: ["collect", "checked"]}
+}

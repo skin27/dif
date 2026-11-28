@@ -3,6 +3,7 @@
 	"$id": "dif:step:https-action",
 	"title": "https action",
 	"description": "Calls an HTTPS endpoint with the message; the response becomes the message.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"path": {

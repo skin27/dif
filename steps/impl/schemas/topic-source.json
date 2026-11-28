@@ -3,6 +3,7 @@
 	"$id": "dif:step:topic-source",
 	"title": "topic source",
 	"description": "Subscribes to a named in-memory topic while running, with a separate buffer and no replay after stopping.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"path": {

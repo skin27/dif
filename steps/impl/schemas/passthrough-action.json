@@ -3,6 +3,7 @@
 	"$id": "dif:step:passthrough-action",
 	"title": "passthrough action",
 	"description": "Passes the message on unchanged.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"path": {

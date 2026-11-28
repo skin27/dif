@@ -1,0 +1,28 @@
+# Subscribe to price changes
+#
+# Every topic source on the topic prices gets its own copy of what is
+# published there: the flows shop and warehouse each keep their own price
+# list. A publisher, here the flow publish, never waits for them.
+
+flow publish {
+  rest(method: "post", path: "/prices", exchange: "one-way") as in
+    -> topic:prices as prices
+}
+
+flow shop {
+  topic:prices as prices
+    -> setheader(name: "updated", language: "constant", value: "shop") as mark
+    -> log(showBody: true) as done
+}
+
+flow warehouse {
+  topic:prices as prices
+    -> setheader(name: "updated", language: "constant", value: "warehouse") as mark
+    -> log(showBody: true) as done
+}
+
+test "the shop takes a price" {
+  flow: "shop"
+  input: {body: `{"sku":"PEN-2","price":2.5}`}
+  expect: {headers: {updated: "shop"}}
+}

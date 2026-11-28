@@ -1,0 +1,17 @@
+# Build a JSON reply from headers
+#
+# setbody replaces the body. With the language simple, ${...} in the
+# expression is filled in from the message: here the order id the flow took
+# from the request becomes part of a small JSON reply.
+
+flow accept-order {
+  rest(method: "post", path: "/orders") as in
+    -> setheader(name: "orderId", language: "simple", value: "${jq('.id')}") as id
+    -> setbody(language: "simple", expression: `{"order":"${header.orderId}","status":"accepted"}`) as reply
+}
+
+test "the reply names the order" {
+  flow: "accept-order"
+  input: {body: `{"id":"E-5","lines":2}`}
+  expect: {body: {order: "E-5", status: "accepted"}}
+}

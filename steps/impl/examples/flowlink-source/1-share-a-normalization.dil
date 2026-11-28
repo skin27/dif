@@ -1,0 +1,22 @@
+# Share one normalization between flows
+#
+# A flow with a flowlink source is a function other flows of the same process
+# call: here normalize trims an address and writes it in capitals. The flow
+# label calls it with a flowlink action and gets its outcome back.
+
+flow normalize {
+  flowlink as in
+    -> setbody(language: "simple", expression: "${uppercase(${trim(${body})})}") as clean
+}
+
+flow label {
+  rest(method: "post", path: "/labels") as in
+    -> flowlink(targetFlowId: "normalize") as call
+    -> setbody(language: "simple", expression: "SHIP TO: ${body}") as print
+}
+
+test "normalize trims and capitalizes" {
+  flow: "normalize"
+  input: {body: "  12 main street  "}
+  expect: {body: "12 MAIN STREET"}
+}

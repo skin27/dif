@@ -1,0 +1,20 @@
+# Split an order into its lines
+#
+# The splitter sends each part of the body along the branch split, with the
+# headers split.index, split.size and split.complete. jsonpath $.lines
+# selects the array of lines, so each line becomes a message of its own that
+# goes to the picking queue.
+
+flow pick-lines {
+  rest(method: "post", path: "/orders") as in
+    -> split(language: "jsonpath", expression: "$.lines") as lines {
+         split -> queue:picking as picking
+       }
+}
+
+test "every line goes to picking" {
+  flow: "pick-lines"
+  input: {body: `{"id":"I-1","lines":[{"sku":"BOOK-1"},{"sku":"PEN-2"},{"sku":"MUG-3"}]}`}
+  mocks: [{step: "picking", called: 3}]
+  expect: {status: "ok"}
+}

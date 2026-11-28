@@ -7,6 +7,8 @@
 | `*_test.go` beside the code | Unit tests. They are compiled with their package and use what it does not export. Most tests are here. |
 | `test/<package>/` | Tests of a package that use only its exported API (package `<name>_test`). |
 | `test/dil/` | Builds every DIL flow in `testdata/`, and checks that the fixtures hold no credentials. |
+| `test/api/catalog_test.go` | Runs every example of the step catalog (`steps/impl/examples/`): it compiles, validates without errors or warnings, and its `test` declarations pass; every core step has one. |
+| `cli/catalog_test.go` | The `catalog` command, and `TestStepDocsUpToDate`: regenerates `docs/steps/` and fails when the checked-in pages differ (`go run ./cmd/dif catalog --docs docs/steps` fixes it). |
 | `testdata/` | The fixtures, see below. |
 | `internal/sanitize/`, `cmd/sanitize/` | The tool that replaces credentials in the fixtures with dummies. |
 

@@ -1,0 +1,25 @@
+# Drop test orders
+#
+# The filter passes a message on when its condition holds and stops it
+# otherwise. Here orders that a shop marks as tests (the header test is true)
+# never reach the queue orders.
+
+flow real-orders {
+  rest(method: "post", path: "/orders") as in
+    -> filter(expression: "${header.test} != 'true'") as no-tests
+    -> queue:orders as orders
+}
+
+test "a real order passes" {
+  flow: "real-orders"
+  input: {body: `{"id":"H-1"}`}
+  mocks: [{step: "orders", called: 1}]
+  expect: {status: "ok"}
+}
+
+test "a test order stops at the filter" {
+  flow: "real-orders"
+  input: {body: `{"id":"H-2"}`, headers: {test: "true"}}
+  mocks: [{step: "orders", called: 0}]
+  expect: {status: "ok"}
+}

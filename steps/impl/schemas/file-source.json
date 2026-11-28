@@ -3,6 +3,7 @@
 	"$id": "dif:step:file-source",
 	"title": "file source",
 	"description": "Polls a directory and produces a message for every file. The body is the file content; the header file.name is the file's path relative to the directory. A consumed file is deleted or moved to the .done subdirectory.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"path": {

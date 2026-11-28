@@ -1,0 +1,18 @@
+# Sketch a flow before its steps exist
+#
+# passthrough passes the message on unchanged. It holds the place of a step
+# you have not written yet, so that the shape of a flow can be run and tested
+# from the start; replace each one when its step is ready.
+
+flow onboarding {
+  rest(method: "post", path: "/customers") as in
+    -> passthrough as check-credit
+    -> passthrough as create-account
+    -> setbody(language: "constant", expression: "welcome") as answer
+}
+
+test "the sketch runs from end to end" {
+  flow: "onboarding"
+  input: {body: `{"name":"Ada"}`}
+  expect: {body: "welcome", trailContains: ["check-credit", "create-account"]}
+}

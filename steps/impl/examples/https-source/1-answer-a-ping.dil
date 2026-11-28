@@ -1,0 +1,17 @@
+# Answer a health check over HTTPS
+#
+# The https source listens on 127.0.0.1:9443 and replies to every request on
+# /ping with the message the flow ends with. To run it for real it needs a
+# server identity (security/server-identity.p12 and
+# DIF_SERVER_IDENTITY_PASSWORD); a test bypasses the listener.
+
+flow ping {
+  "https://127.0.0.1:9443/ping" as in
+    -> setbody(language: "constant", expression: "pong") as answer
+}
+
+test "a ping is answered with pong" {
+  flow: "ping"
+  input: {body: ""}
+  expect: {status: "ok", body: "pong"}
+}

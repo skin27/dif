@@ -1,0 +1,26 @@
+# Route rush orders to their own queue
+#
+# Orders come in over REST. The content router reads the header type: a rush
+# order goes to the queue rush, any other order to the queue standard.
+
+flow route-orders {
+  rest(method: "post", path: "/orders") as in
+    -> content as by-type {
+         when simple "${header.type} == 'rush'" -> queue:rush as rush
+         otherwise -> queue:standard as standard
+       }
+}
+
+test "a rush order goes to the rush queue" {
+  flow: "route-orders"
+  input: {body: `{"id":"A-1"}`, headers: {type: "rush"}}
+  mocks: [{step: "rush", called: 1}, {step: "standard", called: 0}]
+  expect: {status: "ok", trailContains: ["rush"]}
+}
+
+test "any other order goes to the standard queue" {
+  flow: "route-orders"
+  input: {body: `{"id":"A-2"}`, headers: {type: "normal"}}
+  mocks: [{step: "rush", called: 0}, {step: "standard", called: 1}]
+  expect: {status: "ok", trailContains: ["standard"]}
+}

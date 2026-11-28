@@ -1,0 +1,27 @@
+# Park orders that keep failing on a dead-letter queue
+#
+# When the call to the ERP system fails, the flow's error handler tries it
+# twice more and then sends the order, with the error.* headers that say what
+# went wrong, to the dead-letter queue orders.failed. Another flow can read
+# that queue with queue:orders.failed.
+
+connection erp {
+  type: "https"
+  url: "https://erp.example/api"
+}
+
+flow send-orders(headers: "scoped") {
+  queue:orders as in
+    -> https:/orders(connection: "erp", httpMethod: "POST") as erp
+
+  on error(maximumRedeliveries: 2, redeliveryDelay: 10) as failed {
+    deadletter(deadLetterQueue: "orders.failed") as park
+  }
+}
+
+test "an order the ERP refuses is parked" {
+  flow: "send-orders"
+  input: {body: `{"id":"S-1"}`}
+  mocks: [{step: "erp", error: "erp unavailable", called: 3}]
+  expect: {status: "handled", errorContains: "erp unavailable", trailContains: ["park"]}
+}

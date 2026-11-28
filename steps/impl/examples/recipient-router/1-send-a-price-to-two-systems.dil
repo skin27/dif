@@ -1,0 +1,19 @@
+# Send every price change to two systems
+#
+# The recipient list sends a copy of the message along each branch, in order:
+# here the web shop and the warehouse both get the new price.
+
+flow price-changes {
+  queue:prices as in
+    -> recipient as both {
+         _ -> queue:webshop as webshop
+         _ -> queue:warehouse as warehouse
+       }
+}
+
+test "both systems get the price" {
+  flow: "price-changes"
+  input: {body: `{"sku":"BOOK-1","price":19.95}`}
+  mocks: [{step: "webshop", called: 1}, {step: "warehouse", called: 1}]
+  expect: {status: "ok", trailContains: ["webshop", "warehouse"]}
+}

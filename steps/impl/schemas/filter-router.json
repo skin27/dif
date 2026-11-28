@@ -3,6 +3,7 @@
 	"$id": "dif:step:filter-router",
 	"title": "filter router",
 	"description": "Passes the message on when the condition holds and stops it otherwise. In DIL it is an action.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"language": {

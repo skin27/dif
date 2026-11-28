@@ -418,6 +418,10 @@ link, `type` of a flow, extra fields of a header) and the link ids. An error
 step for one step is written as that step's `catch` (see [Error
 handlers](#error-handlers)). Comments in text are not kept in JSON. `init <name>.dil` creates a starter flow as text.
 
+`dif catalog <step> --example [n]` prints a complete `.dil` document that uses
+the step, with its own `test` declarations; the core steps of the catalog all
+have one ([docs/steps](steps/index.md)). Save it and run `dif test` on it.
+
 From Go, `internal/dilsyntax` has `Compile` (text to JSON), `Print` (JSON to
 text), `Parse` and `Lower`; `CompileWithMap` and `LowerWithMap` also return the
 source map (`SourceMap`: `Flow`, `Step`, `Option` and `Declaration` give a

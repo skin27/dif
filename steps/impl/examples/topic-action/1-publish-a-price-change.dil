@@ -1,0 +1,23 @@
+# Publish a price change to whoever listens
+#
+# The topic action publishes a copy of the message to every flow subscribed to
+# the topic prices, and goes on without waiting for them. A publisher does
+# not know its subscribers: add a flow with topic:prices as its source and it
+# gets the next price too.
+
+flow publish-prices {
+  rest(method: "post", path: "/prices") as in
+    -> topic:prices as publish
+    -> setbody(language: "constant", expression: "published") as answer
+}
+
+flow price-log {
+  topic:prices as prices
+    -> log(showBody: true) as done
+}
+
+test "a price is published and answered" {
+  flow: "publish-prices"
+  input: {body: `{"sku":"MUG-3","price":7}`}
+  expect: {status: "ok", body: "published", trailContains: ["publish"]}
+}

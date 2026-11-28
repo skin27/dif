@@ -3,6 +3,7 @@
 	"$id": "dif:step:split-router",
 	"title": "split router",
 	"description": "Splits the body into parts and sends each part along the outbound link with rule split; the message itself continues on the other link.",
+	"tier": "core",
 	"type": "object",
 	"properties": {
 		"language": {
