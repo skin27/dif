@@ -162,12 +162,17 @@ type Outcome struct {
 	Err     error
 }
 
-// Link describes an outbound link of a router, as the flow defines it: the
-// rule that names its role (such as "wiretap" or "split") and, for a
-// condition, its language and expression. A router gets its links, in the
-// order of its outbound links, as Params[Links]; Route.Next indexes them.
+// Link describes an outbound link of a step, as the flow defines it: for a
+// router, the rule that names its role (such as "wiretap" or "split") and, for
+// a condition, its language and expression; for any step, an optional format
+// contract (built-in family or named dil.core.formats format). A router gets
+// its links, in the order of its outbound links, as Params[Links]; Route.Next
+// indexes them.
 type Link struct {
 	Rule, Language, Expression string
+	Format                     string // declared format name (built-in family or dil.core.formats name); "" if none
+	FormatFamily               string // body family of Format (FamilyJSON, FamilyXML, ...); "" if none
+	FormatIdentity             string // canonical identity of a named format (matching BodyType.Format); "" for built-ins
 }
 
 // Links is the Params key under which a router processor gets its []Link.

@@ -260,7 +260,7 @@ func (p *printer) flow(indent int, x any) error {
 	p.line(indent, head+" {")
 	g.catches = catches(g)
 	if g.source != nil {
-		if err := p.chain(g, g.source, indent+2, true, false); err != nil {
+		if err := p.chain(g, g.source, indent+2, true, false, ""); err != nil {
 			return fmt.Errorf("flow %q: %w", id, err)
 		}
 	}
@@ -295,16 +295,24 @@ func (p *printer) handler(g *graph, h *gstep, indent int) error {
 		return nil
 	}
 	p.line(indent, line+" {")
-	if err := p.chain(g, h.outs[0].target, indent+2, false, false); err != nil {
+	if err := p.chain(g, h.outs[0].target, indent+2, false, false, ""); err != nil {
 		return err
 	}
 	p.line(indent, "}")
 	return nil
 }
 
+func linkArrow(format string) string {
+	if format == "" {
+		return "-> "
+	}
+	return "-[" + name(format) + "]-> "
+}
+
 // chain prints the steps from s on. The first step of a branch is written
-// after '->' as the others are; main is true for the chain from the source.
-func (p *printer) chain(g *graph, s *gstep, indent int, main, branch bool) error {
+// after '->' (or '-[format]->') as the others are; main is true for the chain
+// from the source.
+func (p *printer) chain(g *graph, s *gstep, indent int, main, branch bool, inFormat string) error {
 	for i := 0; ; i++ {
 		if g.seen[s] {
 			return fmt.Errorf("step %q is reached twice: the flow is not a tree", s.id)
@@ -313,7 +321,7 @@ func (p *printer) chain(g *graph, s *gstep, indent int, main, branch bool) error
 		block := s.typ == "router" || len(s.outs) > 1 || len(s.outs) == 1 && s.outs[0].hasCondition()
 		head, at := "", indent
 		if branch || i > 0 {
-			head = "-> "
+			head = linkArrow(inFormat)
 			if !branch {
 				at = indent + 2
 			}
@@ -337,6 +345,7 @@ func (p *printer) chain(g *graph, s *gstep, indent int, main, branch bool) error
 			if len(s.outs) == 0 {
 				return nil
 			}
+			inFormat = s.outs[0].format
 			s = s.outs[0].target
 			continue
 		}
@@ -366,7 +375,7 @@ func (p *printer) chain(g *graph, s *gstep, indent int, main, branch bool) error
 				rule += " " + quote(l.expression)
 			}
 			p.line(at+2, rule)
-			if err := p.chain(g, l.target, at+4, false, true); err != nil {
+			if err := p.chain(g, l.target, at+4, false, true, l.format); err != nil {
 				return err
 			}
 		}
@@ -380,6 +389,11 @@ func (p *printer) chain(g *graph, s *gstep, indent int, main, branch bool) error
 func catchIndent(indent int, head string) int {
 	if strings.HasPrefix(head, "-> ") {
 		return indent + 5
+	}
+	if strings.HasPrefix(head, "-[") {
+		if i := strings.Index(head, "]-> "); i >= 0 {
+			return indent + i + 6
+		}
 	}
 	return indent + 2
 }
@@ -406,7 +420,7 @@ func (p *printer) catch(g *graph, h *gstep, indent int, block bool) error {
 		return nil
 	}
 	p.line(indent, line+" {")
-	if err := p.chain(g, h.outs[0].target, indent+2, false, false); err != nil {
+	if err := p.chain(g, h.outs[0].target, indent+2, false, false, ""); err != nil {
 		return err
 	}
 	p.line(indent, "}"+after)
@@ -646,8 +660,8 @@ type gstep struct {
 }
 
 type glink struct {
-	rule, language, expression string
-	target                     *gstep
+	rule, language, expression, format string
+	target                             *gstep
 }
 
 func (l *glink) hasCondition() bool { return l.rule != "" || l.language != "" || l.expression != "" }
@@ -656,6 +670,7 @@ func newGraph(f object, integration bool) (*graph, error) {
 	g := &graph{seen: map[*gstep]bool{}}
 	list, _ := f.obj("steps").get("step")
 	byIn := map[string]*gstep{}
+	inFormat := map[string]string{}
 	type pending struct {
 		from *gstep
 		id   string
@@ -702,11 +717,15 @@ func newGraph(f object, integration bool) (*graph, error) {
 				}
 				s.hasIn = true
 				byIn[id] = s
+				if f, ok := l.str("format"); ok && f != "" {
+					inFormat[id] = f
+				}
 			case "out":
 				gl := &glink{}
 				gl.rule, _ = l.str("rule")
 				gl.language, _ = l.str("language")
 				gl.expression, _ = l.str("expression")
+				gl.format, _ = l.str("format")
 				s.outs = append(s.outs, gl)
 				outs = append(outs, pending{s, id, gl})
 			default:
@@ -741,6 +760,9 @@ func newGraph(f object, integration bool) (*graph, error) {
 		o.link.target = byIn[o.id]
 		if o.link.target == nil {
 			return nil, fmt.Errorf("step %q: outbound link %q has no target", o.from.id, o.id)
+		}
+		if f := inFormat[o.id]; f != "" && o.link.format == "" {
+			o.link.format = f
 		}
 	}
 	if !integration && g.source == nil && len(g.steps) > 0 {

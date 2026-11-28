@@ -69,10 +69,10 @@ func getPartitionKeyCompiler() PartitionKeyCompiler {
 // Parse converts a DIL JSON document holding exactly one flow into the flow model.
 // newProcessor creates the processor for each node.
 func Parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
-	return parse(data, newProcessor, nil, nil, nil, nil, nil, nil, nil, nil)
+	return parse(data, newProcessor, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 }
 
-func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, error), plans map[string]*mapping.Plan, services map[string]*mapping.ServiceBinding, scopes map[string]*mapping.Functions, templates map[string]ProcessorInfo, stores map[string]stepdef.Store, stepConns map[string]*stepdef.Connection, stepStores map[string]map[string]stepdef.Store, preResolved map[string]bool) (*flowdef.Flow, error) {
+func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, error), plans map[string]*mapping.Plan, services map[string]*mapping.ServiceBinding, scopes map[string]*mapping.Functions, templates map[string]ProcessorInfo, stores map[string]stepdef.Store, stepConns map[string]*stepdef.Connection, stepStores map[string]map[string]stepdef.Store, preResolved map[string]bool, linkFormats map[string]*linkFormatSpec) (*flowdef.Flow, error) {
 	var doc dilDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("parse dil: %w", err)
@@ -122,6 +122,10 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 		df, scopes, templates, plans, services = exp.flow, exp.scopes, exp.templates, exp.plans, exp.services
 		stepConns, stepStores, preResolved = exp.stepConns, exp.stepStores, exp.preResolved
 		stores = d.storeBindings()
+		var errLF error
+		if linkFormats, _, errLF = d.resolveFlowLinkFormats(df); errLF != nil {
+			return nil, fmt.Errorf("flow %s: %w", df.ID, errLF)
+		}
 	}
 	processor := func(n *flowdef.Node) (stepdef.Processor, error) {
 		conn := n.Bindings[stepdef.ConnectionBinding]
@@ -209,7 +213,7 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 		core.connections[c.ID] = c
 	}
 
-	f, err := buildResolved(df, group, core, processor, templates, stepConns, preResolved)
+	f, err := buildResolved(df, group, core, processor, templates, stepConns, preResolved, linkFormats)
 	if err != nil {
 		return nil, fmt.Errorf("flow %s: %w", df.ID, err)
 	}
@@ -231,13 +235,14 @@ type coreRefs struct {
 }
 
 func build(df dilFlow, core coreRefs, newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
-	return buildResolved(df, "", core, newProcessor, nil, nil, nil)
+	return buildResolved(df, "", core, newProcessor, nil, nil, nil, nil)
 }
-func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor func(*flowdef.Node) (stepdef.Processor, error), resolved map[string]ProcessorInfo, stepConns map[string]*stepdef.Connection, preResolved map[string]bool) (*flowdef.Flow, error) {
+func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor func(*flowdef.Node) (stepdef.Processor, error), resolved map[string]ProcessorInfo, stepConns map[string]*stepdef.Connection, preResolved map[string]bool, linkFormats map[string]*linkFormatSpec) (*flowdef.Flow, error) {
 	var (
 		source     *flowdef.Node
 		nodes      []*flowdef.Node
 		byInLink   = map[string]*flowdef.Node{}         // inbound link id -> node
+		inFormat   = map[string]string{}                // inbound link id -> declared format on inbound link
 		outLinks   = map[*flowdef.Node][]dilLink{}      // node -> outbound links
 		afterLinks = map[*flowdef.Node][]string{}       // node -> detached after observer inbound link ids
 		errorLinks = map[*flowdef.Node][]string{}       // node -> detached onError observer inbound link ids
@@ -337,12 +342,12 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 			n.Options["path"] = df.ID
 		}
 
-		var ins []string
+		var ins []dilLink
 		var outs []dilLink
 		for _, l := range s.Links.Link {
 			switch l.Bound {
 			case "in":
-				ins = append(ins, l.ID)
+				ins = append(ins, l)
 			case "out":
 				outs = append(outs, l)
 			default:
@@ -375,11 +380,14 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 			}
 			source = n
 		}
-		for _, id := range ins {
-			if _, dup := byInLink[id]; dup {
-				return nil, fmt.Errorf("step %s: inbound link %s is used by more than one step", s.ID, id)
+		for _, l := range ins {
+			if _, dup := byInLink[l.ID]; dup {
+				return nil, fmt.Errorf("step %s: inbound link %s is used by more than one step", s.ID, l.ID)
 			}
-			byInLink[id] = n
+			byInLink[l.ID] = n
+			if l.Format != "" {
+				inFormat[l.ID] = l.Format
+			}
 		}
 		nodes = append(nodes, n)
 		outLinks[n] = outs
@@ -395,14 +403,53 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 		return nil, fmt.Errorf("flow has no source step")
 	}
 
+	lookupLinkFormat := func(raw string) (*linkFormatSpec, error) {
+		if raw == "" {
+			return nil, nil
+		}
+		if spec := linkFormats[raw]; spec != nil {
+			return spec, nil
+		}
+		if fam := builtinLinkFamily(raw); fam != "" {
+			return builtinLinkFormatSpec(fam), nil
+		}
+		return nil, fmt.Errorf("unknown link format (want json, xml, csv, yaml, text, binary or a declared format)")
+	}
+
 	for _, n := range nodes {
-		for _, l := range outLinks[n] {
+		outs := outLinks[n]
+		for i, l := range outs {
 			target, ok := byInLink[l.ID]
 			if !ok {
 				return nil, fmt.Errorf("step %s: outbound link %s has no target", n.ID, l.ID)
 			}
+			outSpec, err := lookupLinkFormat(l.Format)
+			if err != nil {
+				return nil, fmt.Errorf("step %s: link %s: %w", n.ID, l.ID, err)
+			}
+			inSpec, err := lookupLinkFormat(inFormat[l.ID])
+			if err != nil {
+				return nil, fmt.Errorf("step %s: link %s: %w", target.ID, l.ID, err)
+			}
+			if outSpec != nil && inSpec != nil && outSpec.name != inSpec.name {
+				return nil, fmt.Errorf("step %s: link %s: inbound and outbound link formats disagree", n.ID, l.ID)
+			}
+			spec := outSpec
+			if spec == nil {
+				spec = inSpec
+			}
+			link := stepdef.Link{Rule: l.Rule, Language: l.Language, Expression: l.Expression}
+			if spec != nil {
+				link.Format = spec.name
+				link.FormatFamily = spec.family
+				link.FormatIdentity = spec.identity
+				if n.LinkValidators == nil {
+					n.LinkValidators = make([]func(context.Context, message.Message) error, len(outs))
+				}
+				n.LinkValidators[i] = spec.validate
+			}
 			n.Next = append(n.Next, target)
-			n.Links = append(n.Links, stepdef.Link{Rule: l.Rule, Language: l.Language, Expression: l.Expression})
+			n.Links = append(n.Links, link)
 		}
 		for _, id := range afterLinks[n] {
 			target, ok := byInLink[id]

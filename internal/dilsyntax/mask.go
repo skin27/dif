@@ -82,11 +82,18 @@ func MaskedLine(src []byte, line int) (text string, cols []int, ok bool) {
 				}
 				i += 2
 				continue
+			case strings.HasPrefix(s[i:], "-["):
+				if on {
+					cols = append(cols, out+1, out+2)
+					emit("-[")
+				}
+				i += 2
+				continue
 			case isWordRune(r):
 				j := i
 				for j < len(s) {
 					w, m := utf8.DecodeRuneInString(s[j:])
-					if !isWordRune(w) || strings.HasPrefix(s[j:], "->") {
+					if !isWordRune(w) || strings.HasPrefix(s[j:], "->") || strings.HasPrefix(s[j:], "-[") {
 						break
 					}
 					j += m

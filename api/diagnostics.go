@@ -117,7 +117,10 @@ func locate(ds []Diagnostic, origin string, sm *dilsyntax.SourceMap) {
 		}
 		var at dilsyntax.Span
 		ok := false
-		if d.Option != "" {
+		if d.Code == flowcheck.CodeLinkFormatMismatch && d.Step != "" {
+			at, ok = linkFormatSpan(sm, d.Flow, d.Step, d.LinkIndex)
+		}
+		if !ok && d.Option != "" {
 			at, ok = sm.Option(d.Flow, d.Step, d.Option)
 		}
 		if !ok && d.Step != "" {
@@ -130,6 +133,18 @@ func locate(ds []Diagnostic, origin string, sm *dilsyntax.SourceMap) {
 			d.Line, d.Col, d.Length = at.Line, at.Col, at.Len
 		}
 	}
+}
+
+// linkFormatSpan returns where the format on outbound link index of step is
+// written in the DIL text of sm, falling back to a block call's outbound link.
+func linkFormatSpan(sm *dilsyntax.SourceMap, flow, step string, index int) (dilsyntax.Span, bool) {
+	if at, ok := sm.LinkFormat(flow, step, index); ok {
+		return at, true
+	}
+	if i := strings.LastIndex(step, "/"); i > 0 {
+		return sm.LinkFormat(flow, step[:i], index)
+	}
+	return dilsyntax.Span{}, false
 }
 
 // stepSpan returns where step of flow is written in the DIL text of sm. A step
@@ -167,6 +182,8 @@ var explanations = map[string]string{
 		"Set the Content-Type the step expects, or convert the body first.",
 	flowcheck.CodeFormatMismatch: "the step expects a named format (of a map or service) that differs from the format of the body here.\n" +
 		"Map the body to the format the step expects, or check that both formats describe the same data.",
+	flowcheck.CodeLinkFormatMismatch: "the body leaving a step contradicts the format declared on its outbound link (a different body family or a different named format).\n" +
+		"Convert or map the body before the link, or update the link's format annotation to match.",
 	flowcheck.CodeHeaderNotSet: "an expression reads a header that no step before it sets, so it is empty when the step runs.\n" +
 		"Set the header before the step (setheader), check its spelling, or send it with the message.",
 	flowcheck.CodeVarNotSet: "an expression reads a flow variable that no step before it sets, so it is empty when the step runs.\n" +

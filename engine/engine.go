@@ -166,6 +166,26 @@ func (r *run) flow(ctx context.Context, f *flowdef.Flow, msg message.Message) (*
 			return res, nil
 		}
 	}
+	if n != nil {
+		if lerr := validateLink(ctx, f.Source, 0, msg); lerr != nil {
+			entryErr := &StepError{
+				Step:     f.Source.ID,
+				Message:  msg,
+				Err:      lerr,
+				URI:      f.Source.URI,
+				Attempts: 1,
+			}
+			handled, unhandled, herr := r.handle(ctx, entryErr)
+			if herr != nil {
+				return nil, herr
+			}
+			res := &Result{Message: handled, Trail: r.trail, Duration: time.Since(start), Err: entryErr}
+			if unhandled {
+				return res, entryErr
+			}
+			return res, nil
+		}
+	}
 	return r.finish(ctx, start, n, msg)
 }
 
@@ -223,7 +243,28 @@ func releaseWith(ctx context.Context, f *flowdef.Flow, at *flowdef.Node, msg mes
 	if err != nil {
 		return nil, err
 	}
-	return r.finish(ctx, time.Now(), n, msg)
+	start := time.Now()
+	if n != nil {
+		if lerr := validateLink(ctx, at, 0, msg); lerr != nil {
+			releaseErr := &StepError{
+				Step:     at.ID,
+				Message:  msg,
+				Err:      lerr,
+				URI:      at.URI,
+				Attempts: 1,
+			}
+			handled, unhandled, herr := r.handle(ctx, releaseErr)
+			if herr != nil {
+				return nil, herr
+			}
+			res := &Result{Message: handled, Trail: r.trail, Duration: time.Since(start), Err: releaseErr}
+			if unhandled {
+				return res, releaseErr
+			}
+			return res, nil
+		}
+	}
+	return r.finish(ctx, start, n, msg)
 }
 
 // releasers returns the steps of f whose processors are stepdef.Releasers.
@@ -772,6 +813,18 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 			return nil, fmt.Errorf("step %s: %T is not an action, router or sink processor", n.ID, n.Processor)
 		}
 
+		next, err := nextStep(n)
+		if err != nil {
+			return nil, err
+		}
+		if next != nil {
+			if lerr := validateLink(ctx, n, 0, msg); lerr != nil {
+				elapsed := elapsedSince(timed, start)
+				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, beforeVars, msg, lerr)
+				return r.failStep(ctx, n, msg, lerr, elapsed, 1)
+			}
+		}
+
 		elapsed := elapsedSince(timed, start)
 		if n.Measure {
 			msg[message.StepDuration] = elapsed.Milliseconds()
@@ -792,10 +845,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 			}
 		}
 
-		var err error
-		if n, err = nextStep(n); err != nil {
-			return nil, err
-		}
+		n = next
 	}
 	return msg, nil
 }
@@ -918,7 +968,13 @@ func (r *run) runRoutes(ctx context.Context, n *flowdef.Node, msg message.Messag
 		if rt.Detached {
 			r.detached = true
 		}
-		res, err := r.path(ctx, n.Next[rt.Next], rt.Message)
+		var res message.Message
+		var err error
+		if lerr := validateLink(ctx, n, rt.Next, rt.Message); lerr != nil {
+			err = &StepError{Step: n.ID, Message: rt.Message, Err: lerr, URI: n.URI, Attempts: 1}
+		} else {
+			res, err = r.path(ctx, n.Next[rt.Next], rt.Message)
+		}
 		r.detached = prevDetached
 		switch {
 		case rt.Detached:
@@ -1044,7 +1100,13 @@ func (r *run) runRoutesParallel(ctx context.Context, n *flowdef.Node, msg messag
 				debugMu:   r.debugMu,
 				detached:  r.detached || route.Detached,
 			}
-			out, err := sub.path(branchCtx, n.Next[route.Next], route.Message)
+			var out message.Message
+			var err error
+			if lerr := validateLink(branchCtx, n, route.Next, route.Message); lerr != nil {
+				err = &StepError{Step: n.ID, Message: route.Message, Err: lerr, URI: n.URI, Attempts: 1}
+			} else {
+				out, err = sub.path(branchCtx, n.Next[route.Next], route.Message)
+			}
 			res := branchResult{out: out, err: err, trail: sub.trail}
 			if errors.Is(err, ErrDebugAborted) {
 				failFastMu.Lock()
@@ -1166,4 +1228,17 @@ func nextStep(n *flowdef.Node) (*flowdef.Node, error) {
 		return n.Next[0], nil
 	}
 	return nil, fmt.Errorf("step %s: only a router can have more than one outbound link", n.ID)
+}
+
+// validateLink runs the optional runtime format validator on outbound link idx
+// of node n before the message enters n.Next[idx].
+func validateLink(ctx context.Context, n *flowdef.Node, idx int, msg message.Message) error {
+	if n == nil || idx < 0 || idx >= len(n.LinkValidators) {
+		return nil
+	}
+	fn := n.LinkValidators[idx]
+	if fn == nil {
+		return nil
+	}
+	return fn(ctx, msg)
 }

@@ -11,18 +11,19 @@ import (
 type tokenKind int
 
 const (
-	tokEOF    tokenKind = iota
-	tokWord             // a bare word: a name, a keyword, a URI or a number
-	tokString           // a quoted ("..." or '...') or raw (`...`) string, decoded
-	tokArrow            // ->
-	tokLParen           // (
-	tokRParen           // )
-	tokLBrace           // {
-	tokRBrace           // }
-	tokLBrack           // [
-	tokRBrack           // ]
-	tokComma            // ,
-	tokColon            // :
+	tokEOF      tokenKind = iota
+	tokWord               // a bare word: a name, a keyword, a URI or a number
+	tokString             // a quoted ("..." or '...') or raw (`...`) string, decoded
+	tokArrow              // ->
+	tokLinkOpen           // -[
+	tokLParen             // (
+	tokRParen             // )
+	tokLBrace             // {
+	tokRBrace             // }
+	tokLBrack             // [
+	tokRBrack             // ]
+	tokComma              // ,
+	tokColon              // :
 )
 
 // Pos is a position in DIL text: line and column, both from 1. The column
@@ -47,8 +48,10 @@ func (t token) describe() string {
 		return "a string"
 	case tokArrow:
 		return "'->'"
+	case tokLinkOpen:
+		return "'-['"
 	}
-	return "'" + string("????(){}[],:"[t.kind]) + "'"
+	return "'" + string("?????(){}[],:"[t.kind]) + "'"
 }
 
 // syntaxError is an error at a position of the text.
@@ -143,6 +146,11 @@ func (l *lexer) next() (token, error) {
 		l.advance()
 		return token{kind: tokArrow, pos: pos}, nil
 	}
+	if strings.HasPrefix(l.src[l.off:], "-[") {
+		l.advance()
+		l.advance()
+		return token{kind: tokLinkOpen, pos: pos}, nil
+	}
 	if !isWordRune(r) {
 		if r > ' ' && r < utf8.RuneSelf {
 			return token{}, l.errorf(pos, "unexpected character '%c'", r)
@@ -152,7 +160,7 @@ func (l *lexer) next() (token, error) {
 	start := l.off
 	for {
 		r, _ := l.peekRune()
-		if !isWordRune(r) || strings.HasPrefix(l.src[l.off:], "->") {
+		if !isWordRune(r) || strings.HasPrefix(l.src[l.off:], "->") || strings.HasPrefix(l.src[l.off:], "-[") {
 			break
 		}
 		l.advance()

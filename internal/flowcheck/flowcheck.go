@@ -36,6 +36,7 @@ const (
 	CodeBodyMismatch        = "body-mismatch"           // the step needs a body of another family
 	CodeContentTypeMismatch = "content-type-mismatch"   // the step checks Content-Type, which is set to another media type
 	CodeFormatMismatch      = "format-mismatch"         // the step expects another named format of the same family
+	CodeLinkFormatMismatch  = "link-format-mismatch"    // the body leaving a step contradicts the format declared on its outbound link
 	CodeHeaderNotSet        = "header-not-set"          // an expression reads a header that no step before it sets
 	CodeVarNotSet           = "var-not-set"             // an expression reads a flow variable that no step before it sets
 	CodeNoOtherwise         = "no-otherwise"            // a content router whose links all have a condition
@@ -71,6 +72,9 @@ type Diagnostic struct {
 	Option string `json:"option,omitempty"`
 	// Hint says what probably fixes it, such as "did you mean method?".
 	Hint string `json:"hint,omitempty"`
+	// LinkIndex is the 0-based outbound link index on Step for link diagnostics;
+	// used by source-map location and omitted from JSON output.
+	LinkIndex int `json:"-"`
 }
 
 // String writes the diagnostic on one line: severity, code, flow, step and
@@ -110,7 +114,8 @@ type checker struct {
 	effectOf func(*flowdef.Node) *Effect
 	endpoint func(*flowdef.Node) *stepdef.Endpoint
 	effects  map[*flowdef.Node]*Effect
-	in       map[*flowdef.Node]Type // the type of the message a step gets
+	in       map[*flowdef.Node]Type   // the type of the message a step gets
+	out      map[*flowdef.Node][]Type // the type leaving a step per outbound link, before link narrowing
 	visits   map[*flowdef.Node]int
 	nodes    []*flowdef.Node // in the order they were first reached
 	diags    []Diagnostic
@@ -129,7 +134,7 @@ func CheckSteps(f *flowdef.Flow, s Steps) []Diagnostic {
 	if f == nil || f.Source == nil {
 		return nil
 	}
-	c := &checker{flow: f, effectOf: s.Effect, endpoint: s.Endpoint, effects: map[*flowdef.Node]*Effect{}, in: map[*flowdef.Node]Type{}, visits: map[*flowdef.Node]int{}}
+	c := &checker{flow: f, effectOf: s.Effect, endpoint: s.Endpoint, effects: map[*flowdef.Node]*Effect{}, in: map[*flowdef.Node]Type{}, out: map[*flowdef.Node][]Type{}, visits: map[*flowdef.Node]int{}}
 
 	// A source makes the message: before it there is nothing, and flow-scoped
 	// variables always start empty on flow entry.
@@ -237,12 +242,20 @@ func (c *checker) reach(n *flowdef.Node, t Type) {
 }
 
 // follow sends the message that comes out of step n along its links. For a
-// router with link effects, out is recomputed per link.
+// router with link effects, out is recomputed per link. A link that declares a
+// format narrows the message type downstream along that link.
 func (c *checker) follow(n *flowdef.Node, e *Effect, out Type) {
+	if len(n.Next) > 0 && len(c.out[n]) != len(n.Next) {
+		c.out[n] = make([]Type, len(n.Next))
+	}
 	for i, next := range n.Next {
 		t := out
 		if e != nil && i < len(e.Links) && e.Links[i] != nil {
 			t = apply(e.Links[i], c.in[n], n.ID)
+		}
+		c.out[n][i] = t
+		if i < len(n.Links) && n.Links[i].Format != "" {
+			t = narrowLink(t, n.Links[i], n.ID)
 		}
 		c.reach(next, t)
 	}
@@ -265,6 +278,7 @@ func stepName(n *flowdef.Node) string {
 }
 
 func (c *checker) checkStep(n *flowdef.Node) {
+	c.checkLinks(n)
 	e := c.effect(n)
 	if e == nil {
 		return
@@ -351,12 +365,111 @@ func aLabel(family string) string {
 
 func label(family string) string {
 	switch family {
-	case stepdef.FamilyJSON, stepdef.FamilyXML, stepdef.FamilyCSV:
+	case stepdef.FamilyJSON, stepdef.FamilyXML, stepdef.FamilyCSV, stepdef.FamilyYAML:
 		return strings.ToUpper(family)
 	case stepdef.FamilyBinary:
 		return "binary"
 	}
 	return family
+}
+
+// linkSpec returns the body family and canonical named-format identity for an
+// outbound link with Format set. Built-in families have an empty formatID.
+func linkSpec(l stepdef.Link) (family, formatID string) {
+	family = l.FormatFamily
+	if family == "" {
+		switch strings.ToLower(l.Format) {
+		case stepdef.FamilyJSON, stepdef.FamilyXML, stepdef.FamilyCSV, stepdef.FamilyYAML, stepdef.FamilyText, stepdef.FamilyBinary:
+			family = strings.ToLower(l.Format)
+		}
+	}
+	if l.FormatIdentity != "" {
+		formatID = l.FormatIdentity
+	} else if l.Format != "" && strings.ToLower(l.Format) != family {
+		formatID = l.Format
+	}
+	return family, formatID
+}
+
+// linkFamilyConflict reports whether a message of body family have statically
+// contradicts a link declaring family need.
+func linkFamilyConflict(have, need string) bool {
+	switch {
+	case have == "" || need == "" || have == need:
+		return false
+	case need == stepdef.FamilyBinary:
+		return false // bytes or string satisfies binary
+	case have == stepdef.FamilyText:
+		return false // plain text may be JSON, XML, CSV, or YAML
+	case need == stepdef.FamilyText:
+		return have == stepdef.FamilyBinary
+	default:
+		return true
+	}
+}
+
+// narrowLink narrows t to the format declared on outbound link l of step.
+func narrowLink(t Type, l stepdef.Link, step string) Type {
+	needFamily, needFormat := linkSpec(l)
+	if needFamily != "" {
+		if t.Body.Family != needFamily {
+			t.Body.Family = needFamily
+			t.Body.Format = ""
+			t.familyFrom = step
+		} else if t.familyFrom == "" {
+			t.familyFrom = step
+		}
+	}
+	if needFormat != "" {
+		t.Body.Format = needFormat
+		if t.familyFrom == "" {
+			t.familyFrom = step
+		}
+	}
+	return t
+}
+
+// checkLinks checks each outbound link of n that declares a format against the
+// message type leaving n on that link.
+func (c *checker) checkLinks(n *flowdef.Node) {
+	outs := c.out[n]
+	for i, l := range n.Links {
+		if l.Format == "" || i >= len(outs) || i >= len(n.Next) {
+			continue
+		}
+		t := outs[i]
+		needFamily, needFormat := linkSpec(l)
+		target := n.Next[i].ID
+		if linkFamilyConflict(t.Body.Family, needFamily) {
+			var msg string
+			if strings.EqualFold(l.Format, needFamily) {
+				msg = fmt.Sprintf("outbound link to %s declares format %s, but the body is %s here%s",
+					target, l.Format, label(t.Body.Family), from(t.familyFrom))
+			} else {
+				msg = fmt.Sprintf("outbound link to %s declares format %s (%s), but the body is %s here%s",
+					target, l.Format, label(needFamily), label(t.Body.Family), from(t.familyFrom))
+			}
+			c.diags = append(c.diags, Diagnostic{
+				Flow:      c.flow.ID,
+				Step:      n.ID,
+				Severity:  Error,
+				Code:      CodeLinkFormatMismatch,
+				Message:   msg,
+				LinkIndex: i,
+			})
+			continue
+		}
+		if needFormat != "" && t.Body.Format != "" && needFormat != t.Body.Format {
+			c.diags = append(c.diags, Diagnostic{
+				Flow:      c.flow.ID,
+				Step:      n.ID,
+				Severity:  Error,
+				Code:      CodeLinkFormatMismatch,
+				Message:   fmt.Sprintf("outbound link to %s declares format %s, but the body has format %s here%s", target, l.Format, t.Body.Format, from(t.familyFrom)),
+				LinkIndex: i,
+			})
+		}
+	}
 }
 
 // provided reports whether the engine or the message itself always provides

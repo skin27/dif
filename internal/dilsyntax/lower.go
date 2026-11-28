@@ -364,20 +364,30 @@ func (l *flowLowering) chain(chain []*Step, in string, main bool) {
 		var routes []string
 		in = ""
 		if s.Block {
-			for _, b := range s.Branches {
+			for j, b := range s.Branches {
 				link := l.link()
 				routes = append(routes, link)
 				o := object{{key: "id", val: link}, {key: "bound", val: "out"}}
-				for _, f := range []member{{key: "rule", val: b.Rule}, {key: "language", val: b.Language}, {key: "expression", val: b.Expression}} {
+				for _, f := range []member{{key: "rule", val: b.Rule}, {key: "language", val: b.Language}, {key: "expression", val: b.Expression}, {key: "format", val: b.Format}} {
 					if f.val != "" {
 						o = append(o, f)
 					}
+				}
+				if b.Format != "" && b.FormatPos.Line > 0 {
+					l.sm.addLinkFormat(l.flow, id, j, b.FormatPos, b.Format)
 				}
 				links = append(links, o)
 			}
 		} else if i < len(chain)-1 {
 			in = l.link()
-			links = append(links, object{{key: "id", val: in}, {key: "bound", val: "out"}})
+			o := object{{key: "id", val: in}, {key: "bound", val: "out"}}
+			if s.NextFormat != "" {
+				o = append(o, member{key: "format", val: s.NextFormat})
+				if s.NextFormatPos.Line > 0 {
+					l.sm.addLinkFormat(l.flow, id, 0, s.NextFormatPos, s.NextFormat)
+				}
+			}
+			links = append(links, o)
 		}
 		o := object{{key: "id", val: id}, {key: "type", val: typ}, {key: "uri", val: s.URI}}
 		l.sm.addStep(l.flow, id, s.URIPos, uriScheme(s.URI), s.Options)

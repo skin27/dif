@@ -52,11 +52,11 @@ example written as text.
 | Element | Form |
 |---|---|
 | Comment | `#` to the end of the line, anywhere but in a string |
-| Word | Letters, digits and `_ - . : / @ + * ? = & % ~ ! $`. A word never ends with `:` (in `name: value` the colon separates, so `name:value` is a single word) and stops before `->`. URIs such as `service:orders:PlaceOrder`, `timer:tick` and `https://host:9002/path?a=1` are words. |
+| Word | Letters, digits and `_ - . : / @ + * ? = & % ~ ! $`. A word never ends with `:` (in `name: value` the colon separates, so `name:value` is a single word) and stops before `->` and `-[`. URIs such as `service:orders:PlaceOrder`, `timer:tick` and `https://host:9002/path?a=1` are words. |
 | String | `"..."` or `'...'`, on one line, with the escapes of JSON (`\" \\ \/ \b \f \n \r \t \uXXXX`) and `\'`. `${...}` is plain text. |
 | Raw string | `` `...` `` spans lines and has no escapes; carriage returns are dropped, so CRLF files read the same. It cannot contain a backquote: use a quoted string. |
 | Number | A word with the syntax of a JSON number, in a value position: `5`, `-1.5e3` |
-| Punctuation | `->` `(` `)` `{` `}` `[` `]` `,` `:` |
+| Punctuation | `->` `-[` `(` `)` `{` `}` `[` `]` `,` `:` |
 
 Whitespace and line breaks only separate tokens. Commas between options, fields
 and list elements are optional.
@@ -85,7 +85,8 @@ Integration  = "integration" [ Name ] [ Params ] "{" { Flow } "}" .
 Flow         = "flow" [ Name ] [ Params ] "{" { Chain | Handler } "}" .
                                                           (* at most one Chain *)
 Handler      = "on" "error" [ Params ] [ "as" Name ] [ "{" Chain "}" ] .
-Chain        = Step { "->" Step } .            (* a Step with a Block ends it *)
+Chain        = Step { Link Step } .            (* a Step with a Block ends it *)
+Link         = "->" | "-[" Name "]" "->" .
 Step         = [ StepType ] Name [ Params ] [ "as" Name ] [ Catch ] [ Block ] .
 StepType     = "source" | "action" | "router" | "sink" .
                                    (* only when a word or string follows *)
@@ -93,7 +94,7 @@ Catch        = "catch" [ Params ] [ "as" Name ] [ "{" [ Chain ] "}" ] .
                  (* not on a step of an error route; Params without errorStep;
                     the first "{" after catch is its route, "{}" none *)
 Block        = "{" { Branch } "}" .
-Branch       = ( "_" | Name ) [ [ word ] string ] "->" Chain .
+Branch       = ( "_" | Name ) [ [ word ] string ] Link Chain .
 Params       = "(" { Field [ "," ] } ")" .
 Field        = Name ":" Value .
 Value        = string | number | "true" | "false" | "null" | List | Object .
@@ -120,7 +121,8 @@ collection as an array.
 | `flow F(name: n, o: v ...)` | `{"id": "F", "name": n, "options": {"o": v, ...}, "steps": {"step": [...]}}`: `name` (and `id`) are the flow's own fields, every other parameter one of its `options` (`inputMessage`, `service`, `tenant`, `environment`, `version`, `concurrency`, `partitionBy`, `headers`) |
 | `uri(o: v ...) as S` | a step `{"id": "S", "type": ..., "uri": "uri", "options": {"o": v, ...}}` |
 | `A -> B` | a link from `A` to `B`: an outbound link on `A` and an inbound link with the same generated id on `B` (`l1`, `l2`, ... per flow) |
-| `R { rule lang "expr" -> C ... }` | `R` gets one outbound link per branch, in the order written, with `rule`, `language` and `expression` when not empty; each leads to the first step of its chain `C` |
+| `A -[F]-> B` | the same link, with `"format": "F"` on the outbound link |
+| `R { rule lang "expr" -> C ... }` | `R` gets one outbound link per branch, in the order written, with `rule`, `language`, `expression` and optional `format` (`-[F]->`) when not empty; each leads to the first step of its chain `C` |
 | `on error(o: v ...) as E { C }` | a step `{"id": "E", "type": "error", "uri": "failedexchange", "options": {...}}` whose outbound link leads to the first step of the error route `C` |
 | `S catch(o: v ...) as E { C }` | the same error step, with `"errorStep": "S"` (the id of the step, generated or not) before the options `o` |
 
@@ -197,6 +199,41 @@ The routes run in the order they are written, as in JSON. A router's block
 ends its chain: what follows it is one of its branches, never `-> step` after
 the closing brace. Flows are trees (every step has one inbound link and
 branches never join), so nesting expresses every flow DIF builds.
+
+### Typed link formats
+
+Any link in a chain or router branch may declare the format of the body that
+crosses it with `-[<format>]->`:
+
+```text
+flow orders {
+  rest(method: "post", path: "/orders") as in
+    -[OrderIn]-> content as by-type {
+      when simple "${header.type} == 'rush'" -[json]-> queue:rush as rush
+      otherwise -[common:OrderIn]-> queue:standard as standard
+    }
+}
+```
+
+`<format>` is either a built-in body family (`json`, `xml`, `csv`, `yaml`,
+`text`, `binary`, case-insensitive) or a named `format` declared in
+`dil.core.formats` (local, or qualified by a direct import namespace such as
+`common:OrderIn`). In DIL JSON the field is `"format"` on the outbound link (or
+the matching inbound link; if set on both, they must agree).
+
+- **Static checks (`dif validate`):** when the body leaving a step is known to
+  contradict the link's declared format, `validate` reports a
+  `link-format-mismatch` error pointing at the format name. Along the link, the
+  downstream message type is narrowed to the declared format, so steps after an
+  opaque step still benefit from static checking.
+- **Runtime enforcement:** before the message enters the next step, the engine
+  validates the body against the built-in family or compiled `dil.core.formats`
+  contract (including JSON Schema). A failure raises `*definition.ContractError`
+  (`Kind: "link"`), which `catch` and `on error(errorClass: "*ContractError")`
+  can handle.
+- **Visibility:** `dif describe` and `dif diagram` display the declared format
+  name on links without exposing option values or expressions, and `dif convert`
+  round-trips `-[<format>]->` losslessly.
 
 ### Error handlers
 

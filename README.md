@@ -569,7 +569,12 @@ flow hello(name: "hello") {
 ```
 
 A file ending in `.dil` is DIL text; a name without an extension still means
-`.json`. `dif convert` converts a file between the two forms. The language
+`.json`. `dif convert` converts a file between the two forms. Links may also
+declare a body format contract (`stepA -[json]-> stepB` or `stepA -[OrderIn]->
+stepB`, backed by `"format"` on a link in DIL JSON): `dif validate` checks
+them statically (`link-format-mismatch`) and narrows downstream types, the
+engine enforces them at runtime (raising `*definition.ContractError` on breach),
+and `dif describe` and `dif diagram` display them. The language
 reference, with its grammar and how each construct becomes DIL JSON, is
 [docs/dil-language.md](docs/dil-language.md); the examples are
 `testdata/hello.dil`, `testdata/examples/orders-catch.dil` (a `catch` at a
@@ -2300,6 +2305,7 @@ only with `--strict`. Loading and running a flow are never blocked by them.
 | `body-mismatch` | warning | The same, where the step may still work (a CSV body where JSON is needed), or where it does not fail but cannot do anything useful (`xmlvalidator` reports a body that is no XML as invalid) |
 | `content-type-mismatch` | error | A mapper or `service:` call checks `Content-Type`, and a step before it set it to another media type (`xmltocsv` sets `text/csv`, the map needs `text/plain`) |
 | `format-mismatch` | warning | A mapper or `service:` call expects a named format and the body has another of the same family; they may be compatible |
+| `link-format-mismatch` | error | The body leaving a step contradicts the `format` declared on its outbound link (`-[format]->`), either a different body family or a different named format |
 | `header-not-set` | warning | A simple expression (in a step's options or a router's link condition) reads `${header.x}` (`headers.x`, `header:x`, `header[x]` alike), the flow's source makes its messages itself or is bound to a service contract, and no step on the way there sets `x`. A header a few edits away that is set is suggested: `did you mean "orderId"?` |
 | `no-otherwise` | warning | Every outbound link of a `content` router has a condition, so a message none of them holds for stops there |
 | `unreachable` | warning | Steps follow a `wastebin`, which stops every message |

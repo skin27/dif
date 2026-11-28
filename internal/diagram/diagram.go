@@ -268,7 +268,7 @@ func (c *chart) steps(f *api.FlowInfo, indent int, prefix string) {
 				continue
 			}
 			arrow := " --> "
-			if label := strings.TrimSpace(strings.TrimSpace(l.Rule) + " " + strings.TrimSpace(l.Language)); label != "" {
+			if label := linkLabel(l); label != "" {
 				arrow = " -->|" + quote(label) + "| "
 			}
 			c.line(indent, nodes[s.ID]+arrow+to)
@@ -309,6 +309,21 @@ func (c *chart) step(s api.NodeInfo, indent int, prefix string) string {
 		c.interceptors = append(c.interceptors, id)
 	}
 	return id
+}
+
+// linkLabel formats a step link's label from its rule, language, and optional
+// format name (never expressions or values).
+func linkLabel(l api.LinkInfo) string {
+	base := strings.TrimSpace(strings.TrimSpace(l.Rule) + " " + strings.TrimSpace(l.Language))
+	fmtName := strings.TrimSpace(l.Format)
+	switch {
+	case base != "" && fmtName != "":
+		return base + " · " + fmtName
+	case fmtName != "":
+		return fmtName
+	default:
+		return base
+	}
 }
 
 // catchLabel says how often the step of a catch is tried again and, by name
