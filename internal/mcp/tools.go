@@ -20,6 +20,7 @@ import (
 	"dif/internal/diagram"
 	"dif/internal/dilformat"
 	"dif/internal/suggest"
+	"dif/internal/transpile/camel"
 	"dif/message"
 	stepdef "dif/steps/definition"
 )
@@ -269,6 +270,46 @@ func (s *Server) toolDefinitions() []Tool {
 				"additionalProperties": false,
 			},
 		},
+		{
+			Name:        "dif_export",
+			Description: "Transpile validated DIF flows (.dil, JSON, YAML, or XML, inline or under --root) to portable Apache Camel 4 YAML DSL or Camel XML DSL without constructing processors or decrypting ENC(...) secrets. Sensitive options are emitted as Camel property placeholders with structured warnings.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"source": map[string]any{
+						"type":        "string",
+						"description": "Inline .dil text, DIL JSON, YAML, or XML document content.",
+					},
+					"filename": map[string]any{
+						"type":        "string",
+						"description": "Optional diagnostic filename label for inline source.",
+					},
+					"path": map[string]any{
+						"type":        "string",
+						"description": "Relative or absolute file path inside the configured --root directory.",
+					},
+					"to": map[string]any{
+						"type":        "string",
+						"enum":        []string{camel.FormatYAML, camel.FormatXML},
+						"description": "Target format: camel-yaml (default) or camel-xml.",
+					},
+					"flow": map[string]any{
+						"type":        "string",
+						"description": "Optional flow ID to export when the document defines multiple flows.",
+					},
+					"queueScheme": map[string]any{
+						"type":        "string",
+						"enum":        []string{camel.QueueSchemeSEDA, camel.QueueSchemeJMS, camel.QueueSchemeActiveMQ},
+						"description": "Camel component scheme for queue, topic, and deadletter steps: seda (default), jms, or activemq.",
+					},
+					"strict": map[string]any{
+						"type":        "boolean",
+						"description": "Fail instead of returning partial output when any step has no direct Camel mapping.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -296,6 +337,8 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		payload, err = s.toolTrace(ctx, rawArgs)
 	case "dif_convert":
 		payload, err = s.toolConvert(rawArgs)
+	case "dif_export":
+		payload, err = s.toolExport(ctx, rawArgs)
 	default:
 		return toolErrorResult(fmt.Errorf("unknown tool %q", name))
 	}
@@ -993,6 +1036,63 @@ func (s *Server) toolConvert(raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return convertResponse{Format: string(dstFmt), Content: string(out)}, nil
+}
+
+// --- dif_export ---
+
+type exportArgs struct {
+	Source      string `json:"source"`
+	Filename    string `json:"filename"`
+	Path        string `json:"path"`
+	To          string `json:"to"`
+	Flow        string `json:"flow"`
+	QueueScheme string `json:"queueScheme"`
+	Strict      bool   `json:"strict"`
+}
+
+type exportResponse struct {
+	Format   string          `json:"format"`
+	Output   string          `json:"output"`
+	Warnings []camel.Warning `json:"warnings"`
+}
+
+func (s *Server) toolExport(ctx context.Context, raw json.RawMessage) (any, error) {
+	var args exportArgs
+	if err := decodeArgs(raw, &args); err != nil {
+		return nil, err
+	}
+	sources, fromPath, err := s.resolveInput(args.Source, args.Filename, args.Path)
+	if err != nil {
+		return nil, err
+	}
+	prepared, err := api.PrepareProgram(ctx, sources, api.ProgramLimits{})
+	if err != nil {
+		return nil, err
+	}
+	if fromPath {
+		if err := s.verifyDocumentsWithinRoot(prepared.Info(), sources[0].Name); err != nil {
+			return nil, err
+		}
+	}
+	format := cmp.Or(strings.TrimSpace(args.To), camel.FormatYAML)
+	res, err := camel.ExportProgram(prepared, camel.Options{
+		Format:      format,
+		QueueScheme: strings.TrimSpace(args.QueueScheme),
+		Flow:        strings.TrimSpace(args.Flow),
+		Strict:      args.Strict,
+	})
+	if err != nil {
+		return nil, err
+	}
+	warnings := res.Warnings
+	if warnings == nil {
+		warnings = []camel.Warning{}
+	}
+	return exportResponse{
+		Format:   format,
+		Output:   res.Text,
+		Warnings: warnings,
+	}, nil
 }
 
 // --- Input resolution & --root path confinement ---

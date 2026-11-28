@@ -230,6 +230,7 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `describe <flow.json> [--output text\|json]` | Show steps, links, error handling and configuration requirements, with values omitted, and the capabilities of the steps: the addresses, files and environment variables they can touch |
 | `diagram <file\|dir>... [--level step\|flow] [--flow id] [--format mermaid\|markdown] [--output path]` | Draw the steps of each flow, or with `--level flow` the flows of the program and the links between them, as a Mermaid flowchart, to the screen or to a new file; values, paths and channel names are never shown (also top-level `dif diagram`, see [Diagrams](#diagrams)) |
 | `convert <file> [--to dil\|json\|yaml\|xml] [--output path]` | Convert a flow between DIL text (`.dil`), JSON, YAML and XML, to the screen or to a new file; never overwrite an existing file |
+| `export <file\|dir>... [--to camel-yaml\|camel-xml] [--flow id] [--queue-scheme seda\|jms\|activemq] [--strict] [--output path]` | Transpile validated flows into portable Apache Camel 4 YAML DSL or Camel XML DSL without constructing processors or decrypting `ENC(...)` secrets; sensitive options are emitted as `{{...}}` placeholders with warnings on stderr (also top-level `dif export`, see [Exporting to Apache Camel](#exporting-to-apache-camel)) |
 | `test <file\|dir>... [--output text\|json]` | Run declarative `test` blocks hermetically under an empty capability sandbox: live sources are bypassed, mocked steps never construct real processors, and unmocked external steps fail fast (also top-level `dif test`, see [api/testdata/testing](api/testdata/testing/README.md)) |
 | `trace <flow> [body]` | Trace a loaded flow and show per-step body and header diffs; from the command line, `dif trace <file> [--flow id] [--body text] [--header k=v]... [--output text\|json]` traces a flow file once while bypassing its live source |
 | `msg [body] [--header k=v]... [--clear]` | Inspect or edit the REPL scratch message used by `eval` and `exec` |
@@ -2228,6 +2229,63 @@ Mermaid draws at most 500 links and 50,000 characters by default; above that
 
 The MCP server has the same as the tool `dif_diagram`.
 
+## Exporting to Apache Camel
+
+`dif export <file|dir>... [--to camel-yaml|camel-xml] [--flow id] [--queue-scheme seda|jms|activemq] [--strict] [--output path]`
+transpiles validated DIF flows (in `.dil`, `.json`, `.yaml`/`.yml` or `.xml`) into portable Apache Camel 4 YAML DSL (`--to camel-yaml`, the default) or Camel XML DSL (`--to camel-xml`).
+
+Export runs purely read-only after schema validation, flow-link checking, and static `flowcheck` analysis: it never constructs live processors, opens sockets, reads keystores, creates directories, or decrypts `ENC(...)` values. Sensitive options (`password`, `authPassword`, `accessToken`, `clientSecret`, `refreshToken`, `privateKeyPassphrase`, `trustStorePassword`, `serverIdentityPassword`, `token`, `auth`, URI userinfo, typed connection passwords, and any `ENC(...)` value) are emitted as Camel property placeholders (such as `{{dif.<step>.<option>}}`) with a structured `secret-placeholder` warning on `stderr`, keeping `stdout` clean valid YAML or XML for piping:
+
+```text
+$ dif export testdata/examples/orders-catch.dil > orders.camel.yaml
+$ dif export testdata/examples/orders-catch.dil --to camel-xml --queue-scheme jms --output orders.camel.xml
+```
+
+```yaml
+- onException:
+    id: fallback
+    exception:
+      - java.lang.Exception
+    handled:
+      constant: "true"
+    steps:
+      - to:
+          id: deadletter-1
+          uri: seda:DLQ
+- route:
+    id: orders
+    from:
+      id: in
+      uri: rest:post:/orders
+      steps:
+        - onException:
+            id: catch-1
+            exception:
+              - java.lang.Exception
+            handled:
+              constant: "true"
+            redeliveryPolicy:
+              maximumRedeliveries: 3
+              redeliveryDelay: 500
+            steps:
+              - to:
+                  id: queue-2
+                  uri: seda:failed-charges
+        - to:
+            id: charge
+            uri: https://payments.example/v1/charge?httpMethod=GET&throwExceptionOnFailure=false
+        - to:
+            id: queue-1
+            uri: seda:orders
+```
+
+- `--queue-scheme` chooses `seda` (default), `jms` or `activemq` for `queue`, `topic` and `deadletter` steps.
+- `--flow` exports a single flow from a multi-flow program.
+- `--strict` fails instead of emitting partial output when any step has no direct Camel mapping (`unsupported-step`, such as `mapper`, `store`, `event`, `service`, or `guard`). In non-strict mode, unsupported steps emit a structured warning on `stderr` and a comment at the corresponding point in the generated route.
+- `--output` writes a new file and never overwrites an existing file.
+
+The MCP server exposes the same transpiler as the `dif_export` tool.
+
 ## Packages
 
 | Package            | Role                                                                     |
@@ -2244,6 +2302,7 @@ The MCP server has the same as the tool `dif_diagram`.
 | `internal/dilformat` | Multi-format DIL codec and detector across `.dil`, `.json`, `.yaml`/`.yml`, and `.xml`, lowering all representations to canonical DIL JSON |
 | `internal/flowcheck` | Static checks of a flow: infers the message type on every link from the effects of the steps and reports diagnostics; see [Static flow checking](#static-flow-checking) |
 | `internal/diagram` | Draws the inspected model of a program (`api.ProgramInfo`) as a Mermaid flowchart, at the step or the flow level; see [Diagrams](#diagrams) |
+| `internal/transpile/camel` | Transpiles validated DIF flow graphs into portable Apache Camel 4 YAML DSL and Camel XML DSL without decrypting secrets or constructing processors; see [Exporting to Apache Camel](#exporting-to-apache-camel) |
 | `internal/policy`  | Grants of capabilities: parses them, matches a capability against them and checks a program's capability manifest; see [Capabilities and permissions](#capabilities-and-permissions) |
 | `engine`           | `Run` takes one message through a flow, with redelivery and the error route; `Runner` holds the lifecycle; `Engine` is the registry of flows by id |
 | `api`              | Public entry point: `api.Load(path, onResult)` returns a `Flow` with lifecycle methods and `Send`; `api.NewEngine()` manages several flows; `api.RegisterStep` adds steps |

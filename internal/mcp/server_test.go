@@ -223,7 +223,7 @@ func TestHandshakePingAndFraming(t *testing.T) {
 func TestToolsListAndResources(t *testing.T) {
 	c := startPipeServer(t, Config{Version: "0.1.0"})
 
-	// tools/list must return all 9 tools.
+	// tools/list must return all 10 tools.
 	resp := c.call("tools/list", nil)
 	if resp.Error != nil {
 		t.Fatalf("tools/list error: %+v", resp.Error)
@@ -243,6 +243,7 @@ func TestToolsListAndResources(t *testing.T) {
 		"dif_test",
 		"dif_trace",
 		"dif_convert",
+		"dif_export",
 	}
 	if len(tl.Tools) != len(wantTools) {
 		t.Fatalf("got %d tools, want %d", len(tl.Tools), len(wantTools))
@@ -799,6 +800,102 @@ flow secret-worker {
 		t.Errorf("unexpected diagram of a file: %+v", inside)
 	}
 	if res := cRoot.callTool("dif_diagram", map[string]any{"path": outside}); !res.IsError || !strings.Contains(res.Content[0].Text, "escapes") {
+		t.Errorf("expected outside path rejection, got %+v", res)
+	}
+}
+
+func TestExportTool(t *testing.T) {
+	c := startPipeServer(t, Config{Version: "0.1.0"})
+
+	const secretFlow = `
+flow orders {
+  queue:orders-in as qIn
+    -> https:https://api.example.com/pay(httpMethod: "POST", authMethod: "Basic", authUsername: "u", authPassword: "TOP_SECRET_MCP_PASSWORD") as pay
+    -> queue:orders-out as qOut
+}
+`
+	// Default camel-yaml + secret placeholder redaction.
+	yamlRes := decodeToolJSON[exportResponse](t, c.callTool("dif_export", map[string]any{
+		"source": secretFlow,
+	}))
+	if yamlRes.Format != "camel-yaml" {
+		t.Fatalf("format = %q, want camel-yaml", yamlRes.Format)
+	}
+	if !strings.Contains(yamlRes.Output, "id: orders") || !strings.Contains(yamlRes.Output, "{{dif.pay.authPassword}}") {
+		t.Fatalf("unexpected YAML export:\n%s", yamlRes.Output)
+	}
+	if strings.Contains(yamlRes.Output, "TOP_SECRET_MCP_PASSWORD") {
+		t.Fatalf("secret leaked in MCP export output:\n%s", yamlRes.Output)
+	}
+	foundSecretWarn := false
+	for _, w := range yamlRes.Warnings {
+		if strings.Contains(w.Message, "TOP_SECRET_MCP_PASSWORD") {
+			t.Fatalf("secret leaked in MCP warning: %+v", w)
+		}
+		if w.Code == "secret-placeholder" {
+			foundSecretWarn = true
+		}
+	}
+	if !foundSecretWarn {
+		t.Errorf("expected secret-placeholder warning, got %+v", yamlRes.Warnings)
+	}
+
+	// camel-xml + queueScheme=jms.
+	xmlRes := decodeToolJSON[exportResponse](t, c.callTool("dif_export", map[string]any{
+		"source":      secretFlow,
+		"to":          "camel-xml",
+		"queueScheme": "jms",
+	}))
+	if xmlRes.Format != "camel-xml" {
+		t.Fatalf("format = %q, want camel-xml", xmlRes.Format)
+	}
+	if !strings.Contains(xmlRes.Output, `<routes xmlns="http://camel.apache.org/schema/spring">`) || !strings.Contains(xmlRes.Output, `uri="jms:orders-out"`) {
+		t.Fatalf("unexpected XML export:\n%s", xmlRes.Output)
+	}
+
+	// Strict failure on unsupported step.
+	const unsupFlow = `
+store kv { durable: false }
+flow u {
+  queue:in as q -> store:kv(operation: "get", key: "k") as st -> queue:out as o
+}
+`
+	strictErr := c.callTool("dif_export", map[string]any{
+		"source": unsupFlow,
+		"strict": true,
+	})
+	if !strictErr.IsError || !strings.Contains(strictErr.Content[0].Text, "strict export failed") {
+		t.Fatalf("expected strict export failure, got %+v", strictErr)
+	}
+
+	// Non-strict returns warnings.
+	nonStrict := decodeToolJSON[exportResponse](t, c.callTool("dif_export", map[string]any{
+		"source": unsupFlow,
+		"strict": false,
+	}))
+	if len(nonStrict.Warnings) == 0 || nonStrict.Warnings[0].Code != "unsupported-step" {
+		t.Errorf("expected unsupported-step warning, got %+v", nonStrict.Warnings)
+	}
+
+	// --root path confinement.
+	parent := t.TempDir()
+	rootDir := filepath.Join(parent, "ws")
+	if err := os.MkdirAll(rootDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const okSrc = "flow ok {\n  queue:in as in -> queue:out as out\n}\n"
+	outside := filepath.Join(parent, "outside.dil")
+	for _, p := range []string{filepath.Join(rootDir, "ok.dil"), outside} {
+		if err := os.WriteFile(p, []byte(okSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cRoot := startPipeServer(t, Config{Version: "0.1.0", Root: rootDir})
+	inside := decodeToolJSON[exportResponse](t, cRoot.callTool("dif_export", map[string]any{"path": "ok.dil"}))
+	if !strings.Contains(inside.Output, "id: ok") {
+		t.Errorf("unexpected root file export: %+v", inside)
+	}
+	if res := cRoot.callTool("dif_export", map[string]any{"path": outside}); !res.IsError || !strings.Contains(res.Content[0].Text, "escapes") {
 		t.Errorf("expected outside path rejection, got %+v", res)
 	}
 }
