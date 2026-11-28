@@ -123,21 +123,59 @@ func (p *PreparedProgram) runOneTest(
 	}
 	info := infosByID[te.Test.Flow]
 
+	mocksByStep, failures := buildMocksAndCheckHermeticity(
+		info,
+		te.Test.Mocks,
+		true,
+		fmt.Sprintf("add a mock in test %q", te.Test.Name),
+	)
+	if len(failures) > 0 {
+		return fail(failures...)
+	}
+
+	flow, rt, err := p.buildFlowWithMocks(entry, mocksByStep)
+	if err != nil {
+		return fail(err.Error())
+	}
+	defer rt.Close()
+
+	inMsg := buildTestInput(flow.Input, te.Test.Input)
+	tr := engine.NewTrace()
+	sandboxCtx := engine.WithTrace(WithPolicy(ctx, sandbox), tr)
+	runRes, runErr := engine.Run(sandboxCtx, flow, inMsg)
+	res.Trace = tr.Snapshot()
+	res.Failures = checkExpectations(te.Test, runRes, runErr, mocksByStep)
+	res.Passed = len(res.Failures) == 0
+	res.DurationMs = time.Since(start).Milliseconds()
+	return res
+}
+
+// buildMocksAndCheckHermeticity validates mock targets against info and, when
+// enforceHermetic is true, ensures every non-source, non-mocked step declares
+// zero external capabilities.
+func buildMocksAndCheckHermeticity(
+	info *FlowInfo,
+	mocks []flowimpl.TestMock,
+	enforceHermetic bool,
+	remediation string,
+) (map[string]*mockState, []string) {
 	stepExists := make(map[string]bool, len(info.Steps))
 	for _, s := range info.Steps {
 		stepExists[s.ID] = true
 	}
 
-	mocksByStep := make(map[string]*mockState, len(te.Test.Mocks))
-	for _, m := range te.Test.Mocks {
+	mocksByStep := make(map[string]*mockState, len(mocks))
+	for _, m := range mocks {
 		if !stepExists[m.Step] {
-			return fail(fmt.Sprintf("mock references unknown step %q in flow %q", m.Step, te.Test.Flow))
+			return nil, []string{fmt.Sprintf("mock references unknown step %q in flow %q", m.Step, info.ID)}
 		}
 		mocksByStep[m.Step] = &mockState{spec: m}
 	}
 
-	// Capability-enforced hermeticity: every non-source, non-mocked step must
-	// declare zero external capabilities.
+	if !enforceHermetic {
+		return mocksByStep, nil
+	}
+
 	var capFailures []string
 	for _, s := range info.Steps {
 		if s.Kind == stepdef.Source || s.ID == info.Source {
@@ -147,22 +185,27 @@ func (p *PreparedProgram) runOneTest(
 			continue
 		}
 		if s.CapabilitiesUndeclared {
-			capFailures = append(capFailures, fmt.Sprintf("step %q declares no capabilities — add a mock in test %q", s.ID, te.Test.Name))
+			capFailures = append(capFailures, fmt.Sprintf("step %q declares no capabilities — %s", s.ID, remediation))
 			continue
 		}
 		for _, c := range s.Capabilities {
-			capFailures = append(capFailures, fmt.Sprintf("step %q requires %s — add a mock in test %q", s.ID, c.String(), te.Test.Name))
+			capFailures = append(capFailures, fmt.Sprintf("step %q requires %s — %s", s.ID, c.String(), remediation))
 		}
 	}
-	if len(capFailures) > 0 {
-		return fail(capFailures...)
-	}
+	return mocksByStep, capFailures
+}
 
+// buildFlowWithMocks constructs a flow from entry with its live source bypassed
+// and any mocked steps replaced by mock processors, backed by a fresh isolated
+// in-memory hermetic runtime. The caller must close the returned runtime.
+func (p *PreparedProgram) buildFlowWithMocks(
+	entry program.Entry,
+	mocksByStep map[string]*mockState,
+) (*flowdef.Flow, *Runtime, error) {
 	rt, err := newHermeticRuntime(p)
 	if err != nil {
-		return fail(fmt.Sprintf("hermetic runtime initialization failed: %v", err))
+		return nil, nil, fmt.Errorf("hermetic runtime initialization failed: %w", err)
 	}
-	defer rt.Close()
 
 	flow, err := entry.Plan.Build(func(n *flowdef.Node) (stepdef.Processor, error) {
 		if n.Kind == stepdef.Source {
@@ -180,18 +223,10 @@ func (p *PreparedProgram) runOneTest(
 		})
 	})
 	if err != nil {
-		return fail(fmt.Sprintf("flow %q build failed: %v", te.Test.Flow, err))
+		rt.Close()
+		return nil, nil, fmt.Errorf("flow %q build failed: %w", entry.Plan.ID, err)
 	}
-
-	inMsg := buildTestInput(flow.Input, te.Test.Input)
-	tr := engine.NewTrace()
-	sandboxCtx := engine.WithTrace(WithPolicy(ctx, sandbox), tr)
-	runRes, runErr := engine.Run(sandboxCtx, flow, inMsg)
-	res.Trace = tr.Snapshot()
-	res.Failures = checkExpectations(te.Test, runRes, runErr, mocksByStep)
-	res.Passed = len(res.Failures) == 0
-	res.DurationMs = time.Since(start).Milliseconds()
-	return res
+	return flow, rt, nil
 }
 
 // newHermeticRuntime creates an isolated in-memory Runtime for a single test

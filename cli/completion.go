@@ -60,7 +60,9 @@ func completionSuggestions(line string) ([]string, error) {
 					choices = append(choices, "--tier", "--example", "--docs")
 				}
 			case "trace":
-				choices = append(choices, "--flow", "--body", "--header", "--output")
+				choices = append(choices, "--flow", "--test", "--body", "--header", "--mock", "--mock-error", "--output")
+			case "debug":
+				choices = append(choices, "--flow", "--test", "--break", "--break-on-error", "--body", "--header", "--mock", "--mock-error")
 			case "msg":
 				choices = append(choices, "--header", "--clear")
 			case "convert":
@@ -82,7 +84,7 @@ func completionSuggestions(line string) ([]string, error) {
 			choices = api.DiagnosticCodes()
 		case args[0] == "list" || args[0] == "ps":
 			choices = []string{"started", "paused", "stopped"}
-		case args[0] == "init" || args[0] == "validate" || args[0] == "describe" || args[0] == "convert" || args[0] == "run" || args[0] == "load" || args[0] == "test" || args[0] == "trace":
+		case args[0] == "init" || args[0] == "validate" || args[0] == "describe" || args[0] == "convert" || args[0] == "run" || args[0] == "load" || args[0] == "test" || args[0] == "trace" || args[0] == "debug":
 			dir := filepath.Dir(prefix)
 			entries, err := os.ReadDir(dir)
 			if err != nil {
