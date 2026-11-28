@@ -48,6 +48,7 @@ dif run --dir=/etc/dif/flows --monitor-address=0.0.0.0:9090
 dif run --url=https://gist.githubusercontent.com/USER/ID/raw/REVISION/flow.json
 dif run --config=/etc/dif/service.json
 dif validate --dir=/etc/dif/flows --output=json
+dif explain unknown-option
 dif describe /etc/dif/orders.json
 dif test api/testdata/testing/orders_test.dil
 dif trace api/testdata/testing/orders.dil --flow normalize --body "hello dif"
@@ -109,8 +110,11 @@ in-memory and cannot promise delivery across crashes or forced termination.
 `validate` performs static structure/schema validation with the same input
 resolver, without constructing processors, reading keystores or binding ports.
 `run` additionally checks processor semantics, local channel consumers and
-source startup. Top-level `describe`, `catalog`, `init`, `version` and
-`--version` are also available; existing shell commands retain their behavior.
+source startup. It reports every unknown step and option problem of the
+documents at once and, for DIL text, where each is; `dif explain <code>` says
+what a diagnostic code means. Top-level `describe`, `catalog`, `init`,
+`explain`, `version` and `--version` are also available; existing shell
+commands retain their behavior.
 
 See [container and Kubernetes deployment](deploy/README.md) for the image,
 probes, secrets, termination budgets and replica-safety limitations.
@@ -148,7 +152,8 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `catalog`                | List the steps flows can use: name, type (source, action, router, sink), the Enterprise Integration Pattern it implements and description |
 | `catalog <step>`         | Describe a step, its pattern and its options (type, default, required), from its schema |
 | `init <flow.json> [--template hello\|timer\|file\|http] [--id name]` | Create a starter flow; never overwrite an existing file |
-| `validate <flow.json>... [--output text\|json] [--strict]` | Check structure, graph, references and step option schemas; reject duplicate flow ids across input files. Then check every flow statically (see [Static flow checking](#static-flow-checking)): errors fail validation, warnings only with `--strict` (also `dif validate --strict`). `dif validate` with a policy (`--sandbox`, `--allow-*` or `permissions`) also reports each capability it does not grant as a `not-permitted` error (see [Capabilities and permissions](#capabilities-and-permissions)) |
+| `validate <flow.json>... [--output text\|json] [--strict]` | Check structure, graph, references and step option schemas; reject duplicate flow ids across input files. Then check every flow statically (see [Static flow checking](#static-flow-checking)): errors fail validation, warnings only with `--strict` (also `dif validate --strict`). `dif validate` with a policy (`--sandbox`, `--allow-*` or `permissions`) also reports each capability it does not grant as a `not-permitted` error (see [Capabilities and permissions](#capabilities-and-permissions)). Every unknown step and option problem is reported, not only the first; for a `.dil` file each diagnostic shows `file:line:col`, the line (strings masked) with a caret, and a hint such as `did you mean method?` (see [Diagnostics that point into the source](#diagnostics-that-point-into-the-source)) |
+| `explain [code]` | Say what a diagnostic code of `validate` (such as `unknown-option` or `body-mismatch`) means and what to do; without a code, list the codes (also top-level `dif explain`) |
 | `describe <flow.json> [--output text\|json]` | Show steps, links, error handling and configuration requirements, with values omitted, and the capabilities of the steps: the addresses, files and environment variables they can touch |
 | `convert <file> [--to dil\|json] [--output path]` | Convert a flow between DIL JSON and DIL text (`.dil`), to the screen or to a new file; never overwrite an existing file |
 | `test <file\|dir>... [--output text\|json]` | Run declarative `test` blocks hermetically under an empty capability sandbox: live sources are bypassed, mocked steps never construct real processors, and unmocked external steps fail fast (also top-level `dif test`, see [api/testdata/testing](api/testdata/testing/README.md)) |
@@ -1907,19 +1912,80 @@ What the checks know about a flow's messages:
   `split` link; a loop's link has `loop.index` (and `loop.size`), and nothing
   else is known on it, since a round gets what the round before made.
 
+| `concurrency-hazard` | warning | An `aggregate` without `correlationKey` in a flow with `concurrency` above 1 and no `partitionBy` |
+
 ```text
 > validate orders.json
-orders.json: invalid: the static checks found 1 error, 2 warnings
   error body-mismatch: flow orders, step check: validate needs a JSON body, but the body is XML here (from step to-xml)
   warning header-not-set: flow orders, step route: content reads header "ordrId", which no step before it sets; did you mean "orderId"?
   warning no-otherwise: flow orders, step route: every outbound link has a condition, so a message none of them holds for stops here; add a link without a condition
+orders.json: invalid: the static checks found 1 error, 2 warnings
 Error: the static checks found errors
 ```
 
 With `--output json` every input has its `diagnostics` (`flow`, `step`,
-`severity`, `code`, `message`); `api.Inspect` and `api.InspectProgram` return
-them in `FlowInfo.Diagnostics` and `ProgramInfo.Diagnostics`, and `describe
---output json` shows them too.
+`severity`, `code`, `message`, and when known `file`, `line`, `col`, `length`,
+`option` and `hint`); `api.Inspect` and `api.InspectProgram` return them in
+`FlowInfo.Diagnostics` and `ProgramInfo.Diagnostics`, and `describe --output
+json` shows them too.
+
+### Diagnostics that point into the source
+
+Before the static checks, validation checks every step against the registry:
+the step must exist for its type, and its options must match its schema. It
+reports every such problem of every step of the documents, not only the first,
+each as a diagnostic with a code:
+
+| Code | Reported when |
+|---|---|
+| `syntax-error` | DIL text cannot be parsed |
+| `unknown-step` | No step is registered under the URI's scheme for the step's type; a step a few edits away is suggested |
+| `unknown-option` | The step's schema has no such option; an option a few edits away is suggested |
+| `option-type` | An option's value has the wrong type |
+| `option-enum` | An option's value is not one of its allowed values |
+| `option-range` | An option's number is below its minimum |
+| `missing-option` | A required option is not set |
+
+For a `.dil` file, every diagnostic (these, the static checks' and
+`not-permitted`) has the file, line and column of what it is about: the option,
+else the step's name, else the flow. Validation then prints it as a compiler
+does, with the line of text and a caret under it, and a hint when there is one:
+
+```text
+$ dif validate --file orders.dil
+orders.dil:2:8: error unknown-option: flow orders, step in: rest: unknown option methd
+    2 |   rest(methd: "…", path: "…") as in
+      |        ^^^^^
+   hint: did you mean method?
+orders.dil:3:8: error unknown-step: flow orders, step charge: no step named htps
+    3 |     -> htps:/charge(connection: "…") as charge
+      |        ^^^^
+   hint: did you mean https?
+orders.dil: invalid: 2 errors
+Error: validation found 2 errors
+```
+
+The line of text never shows a credential: the contents of every string
+(quoted or raw), every word with `@` (such as `user:password@host` in a URI) and
+comments are masked as `…`, and messages name steps and options, never values.
+A DIL JSON flow gets the same codes and hints, without positions. A reference
+of an unknown step (such as its `connection`) is not checked: the step is
+reported. Any other error (a missing map, a broken link) still stops validation
+at once, as before.
+
+`dif explain <code>` (and `explain <code>` in the shell) says what a code means
+and what to do; without a code it lists them:
+
+```text
+$ dif explain unknown-option
+unknown-option: a step was given a parameter its schema does not have.
+Run `dif catalog <step>` to list the parameters the step accepts.
+```
+
+From Go, `api.ErrorDiagnostics(err)` returns the diagnostics an error of
+`api.PrepareProgram` carries (a `*api.DiagnosticsError`, whose `Error()` is still
+the text of the first problem, or a syntax error), and `api.ExplainDiagnostic`
+the explanation of a code.
 
 What a step does to a message is data next to its registration
 (`steps/impl/effects.go`): the `Effect` of its `stepdef.Definition`, a function
@@ -2051,9 +2117,9 @@ kind has at least one grant; it is checked when the step runs.
 
 ```text
 $ dif validate testdata/examples/permissions.json --allow-net api.example.com:443 --allow-fs-read inbox
-testdata/examples/permissions.json: invalid: the static checks found 2 errors
   error not-permitted: flow permissions, step in: fs.write inbox is not granted
   error not-permitted: flow permissions, step out: fs.write outbox is not granted
+testdata/examples/permissions.json: invalid: the static checks found 2 errors
 Error: the static checks found errors
 $ dif validate --config testdata/reliable/permissions.json
 testdata/examples/permissions.json: valid (structure and option schemas)

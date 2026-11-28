@@ -132,7 +132,7 @@ func (r *Registry) parametersWithValues(n *flowdef.Node, values bool) (entry, st
 	}
 	e, ok := r.lookup(name, n.Kind)
 	if !ok {
-		return entry{}, nil, fmt.Errorf("no processor for %q (%s)", name, n.Kind)
+		return entry{}, nil, r.unknownStep(name, n.Kind)
 	}
 
 	opts := make(map[string]any, len(n.Options)+1)
@@ -199,7 +199,15 @@ func (r *Registry) Steps() []StepInfo {
 	return steps
 }
 
-func (r *Registry) lookup(name, kind string) (entry, bool) {
+// Has reports whether a node of kind can use a step named name.
+func (r *Registry) Has(name, kind string) bool {
+	_, ok := r.lookup(name, kind)
+	return ok
+}
+
+// usableKinds are the kinds of processors a node of kind may use, in order of
+// preference.
+func usableKinds(kind string) []string {
 	kinds := []string{kind}
 	switch kind {
 	case stepdef.Action:
@@ -207,15 +215,52 @@ func (r *Registry) lookup(name, kind string) (entry, bool) {
 	case stepdef.Sink:
 		kinds = append(kinds, stepdef.Action)
 	}
+	return kinds
+}
 
+func (r *Registry) lookup(name, kind string) (entry, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	for _, k := range kinds {
+	for _, k := range usableKinds(kind) {
 		if e, ok := r.defs[name+"/"+k]; ok {
 			return e, true
 		}
 	}
 	return entry{}, false
+}
+
+// unknownStep is the error of a node of kind whose step name has no processor
+// it can use. It suggests the steps the name probably meant: those of the
+// node's own kind first, then those it can also use, then any.
+func (r *Registry) unknownStep(name, kind string) *UnknownStepError {
+	e := &UnknownStepError{Name: name, Kind: kind}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	byKind := map[string][]string{}
+	var all []string
+	for _, d := range r.defs {
+		byKind[d.def.Kind] = append(byKind[d.def.Kind], d.def.Name)
+		all = append(all, d.def.Name)
+		if d.def.Name == name {
+			e.Kinds = append(e.Kinds, d.def.Kind)
+		}
+	}
+	slices.Sort(e.Kinds)
+	if len(e.Kinds) > 0 {
+		return e
+	}
+	usable := usableKinds(kind)
+	for i := range usable {
+		var names []string
+		for _, k := range usable[:i+1] {
+			names = append(names, byKind[k]...)
+		}
+		if e.Suggestions = closest(name, names); e.Suggestions != nil {
+			return e
+		}
+	}
+	e.Suggestions = closest(name, all)
+	return e
 }
 
 func implements(p stepdef.Processor, kind string) bool {

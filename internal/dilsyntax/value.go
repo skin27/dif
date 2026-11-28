@@ -17,6 +17,7 @@ type member struct {
 	key string
 	val any
 	pos Pos // where the field is written in DIL text; zero for JSON
+	at  Pos // where the text of its name starts (after the quote of a string)
 }
 
 // get returns the value of the field key.

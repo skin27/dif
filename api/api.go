@@ -37,6 +37,7 @@ var steps = func() *registry.Registry {
 		panic(err) // the built-in schemas are embedded, so this is a programming error
 	}
 	flowimpl.SetPartitionKeyCompiler(stepimpl.CompilePartitionKey)
+	flowimpl.SetStepKnown(r.Has)
 	return r
 }()
 

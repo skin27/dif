@@ -72,6 +72,7 @@ func (info *ProgramInfo) CheckPolicy(p *Policy) []Diagnostic {
 			continue
 		}
 		ds := checkFlowPolicy(f.Flow, p)
+		locate(ds, f.Origin, info.sources[f.Origin])
 		f.Flow.Diagnostics = append(f.Flow.Diagnostics, ds...)
 		all = append(all, ds...)
 	}

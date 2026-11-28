@@ -60,12 +60,17 @@ type Result struct {
 	Flows           []Entry
 	Tests           []TestEntry
 	ProcessorChecks []flowimpl.ProcessorCheck
+	// SourceMaps are, by document name (an Entry's Origin), where the flows,
+	// steps and options of a document of DIL text are written; DIL JSON
+	// documents have none.
+	SourceMaps map[string]*dilsyntax.SourceMap
 }
 
 type node struct {
 	key      string
 	name     string
 	doc      *flowimpl.Document
+	sources  *dilsyntax.SourceMap // nil for DIL JSON
 	imports  map[string]*node
 	info     DocumentInfo
 	visiting bool
@@ -149,8 +154,11 @@ func Resolve(ctx context.Context, sources []Source, limits Limits) (*Result, err
 			return nil, err
 		}
 	}
-	result := &Result{Documents: []DocumentInfo{}, Flows: []Entry{}}
+	result := &Result{Documents: []DocumentInfo{}, Flows: []Entry{}, SourceMaps: map[string]*dilsyntax.SourceMap{}}
 	for _, n := range r.order {
+		if n.sources != nil {
+			result.SourceMaps[n.name] = n.sources
+		}
 		imports := map[string]*flowimpl.Document{}
 		for alias, dep := range n.imports {
 			imports[alias] = dep.doc
@@ -323,7 +331,7 @@ func (r *resolver) visit(key string, source Source, depth int) (*node, error) {
 	}
 	// A .dil file, or bytes that are DIL text, are compiled to DIL JSON; errors
 	// name the document.
-	data, err := dilsyntax.Document(source.Name, source.Path, data)
+	data, sources, err := dilsyntax.DocumentWithMap(source.Name, source.Path, data)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +339,7 @@ func (r *resolver) visit(key string, source Source, depth int) (*node, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", source.Name, err)
 	}
-	n := &node{key: key, name: source.Name, doc: doc, imports: map[string]*node{}, visiting: true}
+	n := &node{key: key, name: source.Name, doc: doc, sources: sources, imports: map[string]*node{}, visiting: true}
 	n.info = DocumentInfo{Name: n.name, Imports: []Dependency{}, Integrations: doc.Integrations()}
 	r.nodes[key] = n
 	r.order = append(r.order, n)

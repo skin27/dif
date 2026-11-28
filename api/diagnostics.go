@@ -1,0 +1,181 @@
+package api
+
+import (
+	"errors"
+	"slices"
+	"strings"
+
+	flowdef "dif/flows/definition"
+	"dif/internal/dilsyntax"
+	"dif/internal/flowcheck"
+	names "dif/internal/suggest"
+	"dif/steps/registry"
+)
+
+// Codes of the diagnostics of the validation of a program, besides those of
+// the static checks (flowcheck) and CodeNotPermitted.
+const (
+	CodeSyntaxError   = "syntax-error"   // DIL text that cannot be parsed
+	CodeUnknownStep   = "unknown-step"   // no step is registered under the name for the step's type
+	CodeUnknownOption = "unknown-option" // an option the step's schema does not have
+	CodeOptionType    = "option-type"    // an option value of the wrong type
+	CodeOptionEnum    = "option-enum"    // an option value that is not one of the allowed values
+	CodeOptionRange   = "option-range"   // an option value below the option's minimum
+	CodeMissingOption = "missing-option" // a required option that is not set
+)
+
+// optionCodes are the codes of the kinds of registry.OptionProblem.
+var optionCodes = map[string]string{
+	registry.OptionUnknown: CodeUnknownOption,
+	registry.OptionType:    CodeOptionType,
+	registry.OptionEnum:    CodeOptionEnum,
+	registry.OptionRange:   CodeOptionRange,
+	registry.OptionMissing: CodeMissingOption,
+}
+
+// DiagnosticsError is the error of a program whose steps have problems that
+// validation can report all at once: unknown steps and options that do not
+// match their schemas. Diagnostics are all of them, in the order of the flows
+// and their steps, each with the document it is in and, for DIL text, where.
+// The error itself is that of the first problem, as when validation stops at
+// it, so it reads as it always did.
+type DiagnosticsError struct {
+	Diagnostics []Diagnostic
+	err         error
+}
+
+func (e *DiagnosticsError) Error() string { return e.err.Error() }
+func (e *DiagnosticsError) Unwrap() error { return e.err }
+
+// ErrorDiagnostics returns the diagnostics an error of PrepareProgram (and of
+// what uses it) carries: those of a *DiagnosticsError, or a syntax-error
+// diagnostic for an error in DIL text. It returns nil for any other error.
+func ErrorDiagnostics(err error) []Diagnostic {
+	var de *DiagnosticsError
+	if errors.As(err, &de) {
+		return append([]Diagnostic(nil), de.Diagnostics...)
+	}
+	var se *dilsyntax.Error
+	if errors.As(err, &se) {
+		return []Diagnostic{{Severity: SeverityError, Code: CodeSyntaxError, Message: se.Msg,
+			File: se.Name, Line: se.Pos.Line, Col: se.Pos.Col, Length: 1}}
+	}
+	return nil
+}
+
+// stepDiagnostics turns the error the registry gives for the step of node n of
+// flow into diagnostics: one for an unknown step, one per problem of its
+// options. It returns nil for any other error. Messages name steps and
+// options, never values.
+func stepDiagnostics(flow string, n *flowdef.Node, err error) []Diagnostic {
+	if err == nil {
+		return nil
+	}
+	var unknown *registry.UnknownStepError
+	if errors.As(err, &unknown) {
+		return []Diagnostic{{Flow: flow, Step: n.ID, Severity: SeverityError, Code: CodeUnknownStep,
+			Message: unknown.Problem(), Hint: names.Phrase(unknown.Suggestions)}}
+	}
+	var options *registry.OptionErrors
+	if !errors.As(err, &options) {
+		return nil
+	}
+	name, _, _ := strings.Cut(n.URI, ":")
+	ds := make([]Diagnostic, 0, len(options.Problems))
+	for _, p := range options.Problems {
+		ds = append(ds, Diagnostic{Flow: flow, Step: n.ID, Severity: SeverityError, Code: optionCodes[p.Kind],
+			Message: name + ": " + p.Message, Option: p.Option, Hint: names.Phrase(p.Suggestions)})
+	}
+	return ds
+}
+
+// locate gives the diagnostics of the flows of the document origin their file
+// and, with the document's source map (DIL text), their position: that of the
+// option they are about, else of their step, else of their flow.
+func locate(ds []Diagnostic, origin string, sm *dilsyntax.SourceMap) {
+	for i := range ds {
+		d := &ds[i]
+		if d.File == "" {
+			d.File = origin
+		}
+		if sm == nil || d.Line > 0 {
+			continue
+		}
+		var at dilsyntax.Span
+		ok := false
+		if d.Option != "" {
+			at, ok = sm.Option(d.Flow, d.Step, d.Option)
+		}
+		if !ok && d.Step != "" {
+			at, ok = sm.Step(d.Flow, d.Step)
+		}
+		if !ok {
+			at, ok = sm.Flow(d.Flow)
+		}
+		if ok {
+			d.Line, d.Col, d.Length = at.Line, at.Col, at.Len
+		}
+	}
+}
+
+// explanations explain the diagnostic codes, for dif explain.
+var explanations = map[string]string{
+	CodeSyntaxError: "the DIL text cannot be parsed: a token is missing or out of place where the position points.\n" +
+		"Compare the line with the grammar in docs/dil-language.md; a string must close on its line (use `...` for several lines).",
+	CodeUnknownStep: "no step is registered under this name for the step's type (source, action, router or sink).\n" +
+		"Check the spelling of the URI's scheme; run `dif catalog` to list the steps and their types.",
+	CodeUnknownOption: "a step was given a parameter its schema does not have.\n" +
+		"Run `dif catalog <step>` to list the parameters the step accepts.",
+	CodeOptionType: "an option has a value of the wrong type, such as text where the schema wants an integer.\n" +
+		"Run `dif catalog <step>` to see the type of each option; write numbers and booleans without quotes.",
+	CodeOptionEnum: "an option has a value that is not one of the values its schema allows.\n" +
+		"The message lists the allowed values (case does not matter); `dif catalog <step>` describes them.",
+	CodeOptionRange: "an option has a number below the minimum its schema allows.\n" +
+		"Run `dif catalog <step>` to see the option; use a larger value.",
+	CodeMissingOption: "a step lacks an option its schema requires.\n" +
+		"Add the option to the step (for a URI step, the part after the scheme can be its path); `dif catalog <step>` lists the required ones.",
+	flowcheck.CodeBodyMismatch: "the step needs a body of another kind (JSON, XML, CSV, text or binary) than the steps before it make.\n" +
+		"Convert the body before the step (such as xmltojson or jsontoxml), or move the step to where the body fits.",
+	flowcheck.CodeContentTypeMismatch: "the step checks Content-Type, which a step before it set to another media type.\n" +
+		"Set the Content-Type the step expects, or convert the body first.",
+	flowcheck.CodeFormatMismatch: "the step expects a named format (of a map or service) that differs from the format of the body here.\n" +
+		"Map the body to the format the step expects, or check that both formats describe the same data.",
+	flowcheck.CodeHeaderNotSet: "an expression reads a header that no step before it sets, so it is empty when the step runs.\n" +
+		"Set the header before the step (setheader), check its spelling, or send it with the message.",
+	flowcheck.CodeNoOtherwise: "every outbound link of a content router has a condition, so a message that matches none stops there.\n" +
+		"Add a link without a condition (otherwise) to take the other messages.",
+	flowcheck.CodeUnreachable: "a step stops every message, so the steps after it never run.\n" +
+		"Remove the steps after it, or move them to a branch the message takes.",
+	flowcheck.CodeHandlerMatchesNone: "an error handler's errorStep or errorUri matches no step of the flow, so it never takes a failure.\n" +
+		"Fix the pattern to match a step id (errorStep) or a step's URI scheme (errorUri).",
+	flowcheck.CodeHandlerShadowed: "an error handler has the same match options as one before it, which is tried first, so it is never chosen.\n" +
+		"Give it other match options, or remove it.",
+	flowcheck.CodeReplyMismatch: "the reply a flow ends with cannot have the output format of its service contract.\n" +
+		"Map or convert the body before the end of the flow to the contract's output format.",
+	flowcheck.CodeConcurrencyHazard: "a stateful step without a key (such as aggregate) in a concurrent flow without partitionBy races messages into one group.\n" +
+		"Set the step's correlationKey, or partition the flow with partitionBy.",
+	CodeNotPermitted: "a step can touch something outside the process (an address, file or variable) that the policy does not grant.\n" +
+		"Grant it with an --allow-... option or in the policy file, or remove the step; `dif describe` lists each step's capabilities.",
+}
+
+// ExplainDiagnostic returns what a diagnostic code means and what to do about
+// it, in one or two lines; false for an unknown code.
+func ExplainDiagnostic(code string) (string, bool) {
+	e, ok := explanations[code]
+	return e, ok
+}
+
+// DiagnosticCodes returns the codes ExplainDiagnostic explains, sorted.
+func DiagnosticCodes() []string {
+	codes := make([]string, 0, len(explanations))
+	for c := range explanations {
+		codes = append(codes, c)
+	}
+	slices.Sort(codes)
+	return codes
+}
+
+// SuggestDiagnosticCodes returns the codes that code probably meant.
+func SuggestDiagnosticCodes(code string) []string {
+	return names.Matching(code, DiagnosticCodes(), 3)
+}

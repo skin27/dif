@@ -35,6 +35,30 @@ func SetPartitionKeyCompiler(fn PartitionKeyCompiler) {
 	partitionCompilerMu.Unlock()
 }
 
+var (
+	stepKnownMu sync.RWMutex
+	stepKnown   func(name, kind string) bool
+)
+
+// SetStepKnown registers what tells whether a step name has a processor for a
+// step type. A step whose name has none has its references (connection,
+// ref:, message:) left unresolved, so that the error of the step is that it is
+// unknown rather than what it refers to. Registered by api so flows/impl stays
+// independent of the registry.
+func SetStepKnown(fn func(name, kind string) bool) {
+	stepKnownMu.Lock()
+	stepKnown = fn
+	stepKnownMu.Unlock()
+}
+
+func isUnknownStep(uri, kind string) bool {
+	stepKnownMu.RLock()
+	fn := stepKnown
+	stepKnownMu.RUnlock()
+	name, _, _ := strings.Cut(uri, ":")
+	return fn != nil && !fn(name, kind)
+}
+
 func getPartitionKeyCompiler() PartitionKeyCompiler {
 	partitionCompilerMu.RLock()
 	fn := partitionCompiler
@@ -263,6 +287,10 @@ func buildResolved(df dilFlow, core coreRefs, newProcessor func(*flowdef.Node) (
 			opts, uri, err = resolveRefs(s, core)
 			if err == nil {
 				opts, conn, err = resolveConnection(uri, opts, core)
+			}
+			if err != nil && isUnknownStep(knownURI(s), s.Type) {
+				// The processor reports the unknown step; what it refers to is moot.
+				opts, uri, conn, err = s.Options, knownURI(s), nil, nil
 			}
 		}
 		if err != nil {

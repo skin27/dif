@@ -66,6 +66,7 @@ type Step struct {
 	Pos        Pos
 	Kind       string // source, action, router or sink; empty when inferred
 	URI        string
+	URIPos     Pos // where the text of the URI starts (after the quote of a string)
 	Options    object
 	HasOptions bool
 	ID         string
@@ -381,7 +382,7 @@ func (p *parser) step() (*Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.URI = uri.text
+	s.URI, s.URIPos = uri.text, textPos(uri)
 	if p.peek().kind == tokLParen {
 		if s.Options, err = p.params("option"); err != nil {
 			return nil, err
@@ -532,7 +533,16 @@ func (p *parser) field(what string) (member, error) {
 	if err != nil {
 		return member{}, err
 	}
-	return member{key: key.text, val: v, pos: key.pos}, nil
+	return member{key: key.text, val: v, pos: key.pos, at: textPos(key)}, nil
+}
+
+// textPos is where the text of a word or string token starts: after the
+// opening quote of a string.
+func textPos(t token) Pos {
+	if t.kind == tokString {
+		return Pos{t.pos.Line, t.pos.Col + 1}
+	}
+	return t.pos
 }
 
 // value reads a string, number, true, false, null, list or object.

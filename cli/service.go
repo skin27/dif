@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"time"
 
 	"dif/internal/service"
@@ -39,6 +40,17 @@ func runServiceCommand(args []string, stdout, stderr io.Writer, validation bool)
 		ctx, cancel := context.WithTimeout(ctx, d)
 		defer cancel()
 		docs, err := service.Resolve(ctx, o)
+		if err != nil {
+			files := make([]string, len(o.Files))
+			for i, f := range o.Files {
+				if files[i] = f; filepath.Ext(f) == "" {
+					files[i] += ".json" // as service.Resolve names it
+				}
+			}
+			if writeFailure(stdout, stderr, err, o.Output, files) {
+				return 1
+			}
+		}
 		if err != nil {
 			fmt.Fprintln(stderr, "Error:", err)
 			if o.Output == "json" {

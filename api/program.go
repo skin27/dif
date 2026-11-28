@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"dif/engine"
 	flowdef "dif/flows/definition"
 	flowimpl "dif/flows/impl"
+	"dif/internal/dilsyntax"
 	"dif/internal/mapping"
 	"dif/internal/program"
 	stepdef "dif/steps/definition"
@@ -33,6 +35,8 @@ type ProgramInfo struct {
 	Flows     []ProgramFlowInfo     `json:"flows"`
 	// Diagnostics are those of all flows, in the order of the flows.
 	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
+
+	sources map[string]*dilsyntax.SourceMap // by origin, to locate diagnostics added later
 }
 
 const serviceBindingPrefix = "service\x00"
@@ -72,29 +76,68 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 		serviceNames:     map[string]string{},
 		serviceCalls:     map[string][]serviceTarget{},
 	}
+	// Unknown steps and options that do not match their schemas are collected
+	// over all steps of all flows; any other error stops validation. With
+	// problems, the error is a *DiagnosticsError that reads as the first.
+	var problems []Diagnostic
+	var first error
+	fail := func(err error) (*PreparedProgram, error) {
+		if problems != nil {
+			return nil, &DiagnosticsError{Diagnostics: problems, err: first}
+		}
+		return nil, err
+	}
+	validate := func(n *flowdef.Node) (stepdef.Processor, error) { return nil, validatePreparedNode(n) }
 	for _, entry := range r.Flows {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		f, err := entry.Plan.Build(func(n *flowdef.Node) (stepdef.Processor, error) { return nil, validatePreparedNode(n) })
+		var found []Diagnostic
+		f, err := entry.Plan.Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+			err := validatePreparedNode(n)
+			if template, _ := n.Bindings["dif.internal.actionTemplate"].(bool); !template {
+				if ds := stepDiagnostics(entry.Plan.ID, n, err); ds != nil {
+					found = append(found, ds...)
+					return nil, nil
+				}
+			}
+			return nil, err
+		})
+		if found != nil {
+			if first == nil {
+				// The error of the first problem, as a validation that stops there has it.
+				_, plain := entry.Plan.Build(validate)
+				if plain == nil {
+					plain = errors.New(found[0].String())
+				}
+				first = fmt.Errorf("%s: integration %q: %w", entry.Origin, entry.Plan.Integration.ID, plain)
+			}
+			locate(found, entry.Origin, r.SourceMaps[entry.Origin])
+			problems = append(problems, found...)
+			if err != nil {
+				return fail(err)
+			}
+			continue
+		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: integration %q: %w", entry.Origin, entry.Plan.Integration.ID, err)
+			return fail(fmt.Errorf("%s: integration %q: %w", entry.Origin, entry.Plan.Integration.ID, err))
 		}
 		info, err := inspectFlow(f)
 		if err != nil {
-			return nil, fmt.Errorf("%s: flow %q: %w", entry.Origin, f.ID, err)
+			return fail(fmt.Errorf("%s: flow %q: %w", entry.Origin, f.ID, err))
 		}
+		locate(info.Diagnostics, entry.Origin, r.SourceMaps[entry.Origin])
 		p.infos = append(p.infos, info)
 		p.bindings[f.ID] = f.Source.URI == "flowlink" || f.Source.URI == "flowlink-async"
 		if p.bindings[f.ID] {
 			if id, ok := f.Source.Options["flowId"].(string); ok && id != "" && id != f.ID {
-				return nil, fmt.Errorf("flow %q: flowlink source flowId must match its flow id", f.ID)
+				return fail(fmt.Errorf("flow %q: flowlink source flowId must match its flow id", f.ID))
 			}
 		}
 		if f.Source.URI == "service" {
 			if sb, ok := f.Source.Bindings[mapping.ServiceBindingKey].(*mapping.ServiceBinding); ok && sb != nil {
 				if prev, exists := p.serviceProviders[sb.ID]; exists {
-					return nil, fmt.Errorf("duplicate service provider for %q in flows %q and %q", sb.Name, prev, f.ID)
+					return fail(fmt.Errorf("duplicate service provider for %q in flows %q and %q", sb.Name, prev, f.ID))
 				}
 				p.serviceProviders[sb.ID] = f.ID
 				p.serviceNames[sb.ID] = sb.Name
@@ -130,6 +173,9 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 		for _, h := range f.ErrorHandlers() {
 			visit(h.Route)
 		}
+	}
+	if problems != nil {
+		return fail(nil)
 	}
 	return p, nil
 }
@@ -167,7 +213,7 @@ func (p *PreparedProgram) CheckFlowLinks(existing map[string]bool) error {
 
 // Info returns independent metadata without option, expression, or resource values.
 func (p *PreparedProgram) Info() *ProgramInfo {
-	info := &ProgramInfo{Documents: []ProgramDocumentInfo{}, Flows: []ProgramFlowInfo{}}
+	info := &ProgramInfo{Documents: []ProgramDocumentInfo{}, Flows: []ProgramFlowInfo{}, sources: p.resolved.SourceMaps}
 	for _, doc := range p.resolved.Documents {
 		doc.Imports = append([]program.Dependency{}, doc.Imports...)
 		doc.Integrations = append([]IntegrationInfo{}, doc.Integrations...)

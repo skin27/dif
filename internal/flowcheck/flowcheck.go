@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	flowdef "dif/flows/definition"
+	names "dif/internal/suggest"
 	stepdef "dif/steps/definition"
 )
 
@@ -44,21 +45,48 @@ const (
 	CodeConcurrencyHazard   = "concurrency-hazard"      // an unkeyed stateful step (such as aggregate) in a concurrent unpartitioned flow
 )
 
-// Diagnostic is a finding of the check of a flow.
+// Diagnostic is a finding of the check of a flow, or of the validation of its
+// steps. File, Line and Col point into the DIL text the flow was written in;
+// they are empty for a DIL JSON document, which has codes and hints but no
+// positions.
 type Diagnostic struct {
 	Flow     string `json:"flow"`
 	Step     string `json:"step,omitempty"` // the step or error handler it is about; "" for the flow
 	Severity string `json:"severity"`       // Error, Warning or Info
 	Code     string `json:"code"`           // a stable short id, such as body-mismatch
 	Message  string `json:"message"`
+	// File is the document the flow comes from, as it was named.
+	File string `json:"file,omitempty"`
+	// Line and Col are where in File (DIL text) it is, both from 1; Col counts
+	// characters. Length is how many characters it spans on that line.
+	Line   int `json:"line,omitempty"`
+	Col    int `json:"col,omitempty"`
+	Length int `json:"length,omitempty"`
+	// Option is the step option it is about, if any.
+	Option string `json:"option,omitempty"`
+	// Hint says what probably fixes it, such as "did you mean method?".
+	Hint string `json:"hint,omitempty"`
 }
 
+// String writes the diagnostic on one line: severity, code, flow, step and
+// message, after file:line:col when it has a position. The hint is left out.
 func (d Diagnostic) String() string {
-	s := d.Severity + " " + d.Code + ": flow " + d.Flow
-	if d.Step != "" {
-		s += ", step " + d.Step
+	s := ""
+	if d.Line > 0 {
+		if d.File != "" {
+			s = d.File + ":"
+		}
+		s += fmt.Sprintf("%d:%d: ", d.Line, d.Col)
 	}
-	return s + ": " + d.Message
+	s += d.Severity + " " + d.Code + ": "
+	if d.Flow != "" {
+		s += "flow " + d.Flow
+		if d.Step != "" {
+			s += ", step " + d.Step
+		}
+		s += ": "
+	}
+	return s + d.Message
 }
 
 // maxVisits bounds how often the type on the inbound link of a step may grow
@@ -196,7 +224,13 @@ func (c *checker) follow(n *flowdef.Node, e *Effect, out Type) {
 }
 
 func (c *checker) report(step, severity, code, format string, args ...any) {
-	c.diags = append(c.diags, Diagnostic{Flow: c.flow.ID, Step: step, Severity: severity, Code: code, Message: fmt.Sprintf(format, args...)})
+	c.reportOption(step, "", severity, code, format, args...)
+}
+
+// reportOption reports a finding about an option of a step (or, for step "",
+// of the flow).
+func (c *checker) reportOption(step, option, severity, code, format string, args ...any) {
+	c.diags = append(c.diags, Diagnostic{Flow: c.flow.ID, Step: step, Severity: severity, Code: code, Message: fmt.Sprintf(format, args...), Option: option})
 }
 
 // stepName is the name of the step of n, as its URI starts with it.
@@ -338,40 +372,14 @@ func (c *checker) checkReads(n *flowdef.Node, reads [][]string, t Type) {
 
 // suggest returns the known header closest to name, if it is a few edits away.
 func suggest(name string, headers map[string]header) string {
-	lower := strings.ToLower(name)
-	limit := 1 + len(name)/5
-	best, bestDist := "", limit+1
-	for k, h := range headers {
-		if d := distance(lower, k); d < bestDist || d == bestDist && h.name < best {
-			best, bestDist = h.name, d
-		}
+	known := make([]string, 0, len(headers))
+	for _, h := range headers {
+		known = append(known, h.name)
 	}
-	if bestDist > limit {
-		return ""
+	if s := names.Closest(name, known, 1); len(s) > 0 {
+		return s[0]
 	}
-	return best
-}
-
-// distance is the Levenshtein edit distance between a and b, in bytes, as
-// engine/suggest.go has it for flow ids.
-func distance(a, b string) int {
-	prev := make([]int, len(b)+1)
-	cur := make([]int, len(b)+1)
-	for j := range prev {
-		prev[j] = j
-	}
-	for i := 1; i <= len(a); i++ {
-		cur[0] = i
-		for j := 1; j <= len(b); j++ {
-			cost := 1
-			if a[i-1] == b[j-1] {
-				cost = 0
-			}
-			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
-		}
-		prev, cur = cur, prev
-	}
-	return prev[len(b)]
+	return ""
 }
 
 // checkHandlers reports error handlers that can never be chosen.
@@ -393,10 +401,10 @@ func (c *checker) checkHandlers() {
 			continue
 		}
 		if p, ok := h.Patterns["errorStep"]; ok && matchesNone(p, ids) {
-			c.report(h.ID, Warning, CodeHandlerMatchesNone, "its errorStep matches no step of the flow, so it never takes a failure")
+			c.reportOption(h.ID, "errorStep", Warning, CodeHandlerMatchesNone, "its errorStep matches no step of the flow, so it never takes a failure")
 		}
 		if p, ok := h.Patterns["errorUri"]; ok && matchesNone(p, schemes) {
-			c.report(h.ID, Warning, CodeHandlerMatchesNone, "its errorUri matches the URI scheme of no step of the flow, so it never takes a failure")
+			c.reportOption(h.ID, "errorUri", Warning, CodeHandlerMatchesNone, "its errorUri matches the URI scheme of no step of the flow, so it never takes a failure")
 		}
 		for _, before := range c.flow.Handlers[:i] {
 			if equalPatterns(before.Patterns, h.Patterns) {
@@ -505,7 +513,7 @@ func (c *checker) checkPartition(out Type) {
 		if s := suggest(name, out.Headers); s != "" {
 			hint = fmt.Sprintf("; did you mean %q?", s)
 		}
-		c.report("", Warning, CodeHeaderNotSet, "partitionBy reads header %q, which the source does not set%s", name, hint)
+		c.reportOption("", "partitionBy", Warning, CodeHeaderNotSet, "partitionBy reads header %q, which the source does not set%s", name, hint)
 	}
 }
 
