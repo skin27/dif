@@ -6,7 +6,7 @@ import (
 
 	flowdef "dif/flows/definition"
 	flowimpl "dif/flows/impl"
-	"dif/internal/dilsyntax"
+	"dif/internal/dilformat"
 	"dif/internal/mapping"
 	stepdef "dif/steps/definition"
 	stepimpl "dif/steps/impl"
@@ -39,8 +39,8 @@ func validatePreparedNode(n *flowdef.Node) error {
 // parseFlow retains the single-flow API, while preparing new declarations before
 // constructing any processor, including definitions that the flow does not use.
 func parseFlow(data []byte, construct func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
-	// Bytes that are DIL text rather than DIL JSON are compiled first.
-	data, e := dilsyntax.Document("", "", data)
+	// Documents in DIL text, YAML, or XML are converted to DIL JSON first.
+	data, e := dilformat.ToJSON("", "", data)
 	if e != nil {
 		return nil, e
 	}

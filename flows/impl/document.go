@@ -241,6 +241,7 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 		}
 		for _, df := range in.Flows.Flow {
 			inheritIntegration(&df, in)
+			wireImplicitLinks(&df)
 			mergeIntegrationSteps(&df, in)
 			processorRefs := []ReferenceInfo{}
 			for _, s := range df.Steps.Step {

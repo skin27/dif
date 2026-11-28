@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	flowimpl "dif/flows/impl"
+	"dif/internal/dilformat"
 	"dif/internal/dilsyntax"
 	"dif/internal/mapping"
 )
@@ -341,10 +342,10 @@ func (r *resolver) visit(key string, source Source, depth int) (*node, error) {
 	if r.total > r.limits.MaxTotalBytes {
 		return nil, fmt.Errorf("program exceeds total byte limit")
 	}
-	// A .dil file, or bytes that are DIL text, are compiled to DIL JSON; errors
-	// name the document.
+	// Documents in .dil text, YAML, or XML are converted to DIL JSON; .dil files
+	// retain their source map and original text for diagnostics and debugging.
 	raw := data
-	data, sources, err := dilsyntax.DocumentWithMap(source.Name, source.Path, data)
+	data, sources, err := dilformat.ToJSONWithMap(source.Name, source.Path, data)
 	if err != nil {
 		return nil, err
 	}

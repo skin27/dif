@@ -897,6 +897,8 @@ func TestScanInputs(t *testing.T) {
 	for what, change := range map[string]func() error{
 		"edit":           func() error { return os.WriteFile(flow, []byte("{ }"), 0600) },
 		"add":            func() error { return os.WriteFile(filepath.Join(dir, "c.json"), []byte("{}"), 0600) },
+		"add yaml":       func() error { return os.WriteFile(filepath.Join(dir, "d.yaml"), []byte("dil: {}\n"), 0600) },
+		"add xml":        func() error { return os.WriteFile(filepath.Join(dir, "e.xml"), []byte("<dil/>"), 0600) },
 		"delete":         func() error { return os.Remove(filepath.Join(dir, "b.dil")) },
 		"explicit file":  func() error { return os.WriteFile(explicit+".json", []byte("{}"), 0600) },
 		"imported file":  func() error { return os.WriteFile(imported, []byte(""), 0600) },
@@ -904,7 +906,7 @@ func TestScanInputs(t *testing.T) {
 		"other, no-op":   func() error { return os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("xy"), 0600) },
 		"hidden temp":    func() error { return os.WriteFile(filepath.Join(dir, ".a.json.tmp"), []byte("{"), 0600) },
 		"same, no-op":    func() error { return nil },
-		"unrelated file": func() error { return os.WriteFile(filepath.Join(dir, "d.yaml"), []byte(""), 0600) },
+		"unrelated file": func() error { return os.WriteFile(filepath.Join(dir, "d.toml"), []byte(""), 0600) },
 	} {
 		before, _ := scanInputs(o, []string{imported, flow})
 		if err := change(); err != nil {

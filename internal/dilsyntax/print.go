@@ -677,6 +677,10 @@ func newGraph(f object, integration bool) (*graph, error) {
 		link *glink
 	}
 	var outs []pending
+	var allSteps []*gstep
+	var nonErrorSteps []*gstep
+	hasExplicitNonErrorLink := false
+	hasRouter := false
 	for i, x := range many(list) {
 		o, ok := x.(object)
 		if !ok {
@@ -703,7 +707,17 @@ func newGraph(f object, integration bool) (*graph, error) {
 			}
 		}
 		links, _ := o.obj("links").get("link")
-		for _, y := range many(links) {
+		linkItems := many(links)
+		if s.typ != "error" {
+			if len(linkItems) > 0 {
+				hasExplicitNonErrorLink = true
+			}
+			if s.typ == "router" {
+				hasRouter = true
+			}
+			nonErrorSteps = append(nonErrorSteps, s)
+		}
+		for _, y := range linkItems {
 			l, _ := y.(object)
 			id, _ := l.str("id")
 			bound, _ := l.str("bound")
@@ -732,6 +746,52 @@ func newGraph(f object, integration bool) (*graph, error) {
 				return nil, fmt.Errorf("step %q: a link's bound is not in or out", s.id)
 			}
 		}
+		allSteps = append(allSteps, s)
+	}
+	// Apply the same implicit sequential link rule as flows/impl so JSON, YAML,
+	// and XML flows without explicit links convert cleanly to .dil text.
+	if !integration && !hasExplicitNonErrorLink && !hasRouter && len(nonErrorSteps) >= 2 {
+		usedIDs := map[string]bool{}
+		for _, s := range allSteps {
+			if s.id != "" {
+				usedIDs[s.id] = true
+			}
+		}
+		schemeCounts := map[string]int{}
+		for i, s := range nonErrorSteps {
+			if s.id == "" {
+				scheme := uriScheme(s.uri)
+				if scheme == "" {
+					scheme = "step"
+				}
+				for {
+					schemeCounts[scheme]++
+					cand := fmt.Sprintf("%s-%d", scheme, schemeCounts[scheme])
+					if !usedIDs[cand] {
+						s.id = cand
+						usedIDs[cand] = true
+						break
+					}
+				}
+			}
+			if s.typ == "" {
+				switch i {
+				case 0:
+					s.typ = "source"
+				case len(nonErrorSteps) - 1:
+					s.typ = "sink"
+				default:
+					s.typ = "action"
+				}
+			}
+		}
+		for i := 0; i < len(nonErrorSteps)-1; i++ {
+			gl := &glink{target: nonErrorSteps[i+1]}
+			nonErrorSteps[i].outs = append(nonErrorSteps[i].outs, gl)
+			nonErrorSteps[i+1].hasIn = true
+		}
+	}
+	for _, s := range allSteps {
 		switch s.typ {
 		case "error":
 			if s.uri != "failedexchange" {

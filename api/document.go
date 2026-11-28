@@ -3,15 +3,15 @@ package api
 import (
 	"os"
 
-	"dif/internal/dilsyntax"
+	"dif/internal/dilformat"
 )
 
-// readDocument reads a DIL document from path. A .dil file is DIL text, which
-// is compiled to DIL JSON; errors in it name the file, line and column.
+// readDocument reads a DIL document from path in JSON, .dil text, YAML, or XML
+// and lowers it to DIL JSON.
 func readDocument(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return dilsyntax.Document(path, path, data)
+	return dilformat.ToJSON(path, path, data)
 }

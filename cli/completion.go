@@ -34,7 +34,7 @@ func completionSuggestions(line string) ([]string, error) {
 		case previous == "--output" && args[0] != "convert" && args[0] != "diagram":
 			choices = []string{"text", "json"}
 		case previous == "--to":
-			choices = []string{"dil", "json"}
+			choices = []string{"dil", "json", "yaml", "xml"}
 		case previous == "--template":
 			choices = []string{"hello", "timer", "file", "http"}
 		case previous == "--level":

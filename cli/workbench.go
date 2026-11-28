@@ -15,7 +15,7 @@ import (
 
 	"dif/api"
 	"dif/engine"
-	"dif/internal/dilsyntax"
+	"dif/internal/dilformat"
 	"dif/message"
 )
 
@@ -227,7 +227,7 @@ func resolveTestSources(paths []string) ([]api.ProgramSource, error) {
 			}
 			added := 0
 			for _, e := range entries {
-				if ext := filepath.Ext(e.Name()); strings.HasPrefix(e.Name(), ".") || ext != ".json" && ext != dilsyntax.Ext {
+				if !dilformat.IsFlowFile(e.Name()) {
 					continue
 				}
 				full := filepath.Join(raw, e.Name())
@@ -241,7 +241,7 @@ func resolveTestSources(paths []string) ([]api.ProgramSource, error) {
 				}
 			}
 			if added == 0 {
-				return nil, fmt.Errorf("directory %q contains no visible .json or .dil files", raw)
+				return nil, fmt.Errorf("directory %q contains no visible .json, .dil, .yaml, .yml or .xml files", raw)
 			}
 			continue
 		}

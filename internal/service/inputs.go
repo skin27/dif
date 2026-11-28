@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"dif/api"
-	"dif/internal/dilsyntax"
+	"dif/internal/dilformat"
 )
 
 type Document struct {
@@ -71,10 +71,9 @@ type resolveMode struct {
 }
 
 // visibleFlowFile reports whether a directory entry with this name is loaded
-// as a flow document: a visible .json or .dil file.
+// as a flow document: a visible .json, .dil, .yaml, .yml, or .xml file.
 func visibleFlowFile(name string) bool {
-	ext := filepath.Ext(name)
-	return !strings.HasPrefix(name, ".") && (ext == ".json" || ext == dilsyntax.Ext)
+	return dilformat.IsFlowFile(name)
 }
 
 func resolveInputs(ctx context.Context, o Options, transport http.RoundTripper, mode resolveMode) ([]Document, error) {
@@ -107,7 +106,7 @@ func resolveInputs(ctx context.Context, o Options, transport http.RoundTripper, 
 			}
 		}
 		if len(paths) == n && !mode.allowEmpty {
-			return nil, fmt.Errorf("flow directory %q contains no visible .json or .dil files", dir)
+			return nil, fmt.Errorf("flow directory %q contains no visible .json, .dil, .yaml, .yml or .xml files", dir)
 		}
 	}
 	var docs []Document

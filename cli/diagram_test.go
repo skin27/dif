@@ -46,7 +46,7 @@ func TestDiagramCommand(t *testing.T) {
 		{[]string{"diagram", catch, "--level"}, 2, "--level needs a value"},
 		{[]string{"diagram", catch, "--unknown"}, 2, "flag provided but not defined"},
 		{[]string{"diagram", "missing.dil"}, 1, "missing.dil"},
-		{[]string{"diagram", t.TempDir()}, 1, "contains no visible .json or .dil files"},
+		{[]string{"diagram", t.TempDir()}, 1, "contains no visible .json, .dil, .yaml, .yml or .xml files"},
 		{[]string{"diagram", orders, "--flow", "nope"}, 1, `flow "nope" not found; the flows are: submit-order,`},
 	} {
 		t.Run(strings.Join(tc.args[1:], " "), func(t *testing.T) {
