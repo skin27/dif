@@ -448,6 +448,16 @@ handlers](#error-handlers)). Comments in text are not kept in JSON. `init <name>
 the step, with its own `test` declarations; the core steps of the catalog all
 have one ([docs/steps](steps/index.md)). Save it and run `dif test` on it.
 
+`dif diagram <file|dir>... [--level step|flow] [--flow id] [--format
+mermaid|markdown] [--output path]` (also in the shell) draws what the text
+says as a Mermaid flowchart: at the step level the chain of a flow, with a
+shape per step type, the `when` and `otherwise` of a router on its links, a
+dashed link from a step to the route of its `catch` and a node per `on error`;
+at the flow level the flows, in a box per `integration`, with the flowlinks,
+service calls, event sources, queues and topics between them. It shows ids and names only,
+never an option value, an expression, a URI path or a channel name; see
+[Diagrams](../README.md#diagrams).
+
 From Go, `internal/dilsyntax` has `Compile` (text to JSON), `Print` (JSON to
 text), `Parse` and `Lower`; `CompileWithMap` and `LowerWithMap` also return the
 source map (`SourceMap`: `Flow`, `Step`, `Option` and `Declaration` give a

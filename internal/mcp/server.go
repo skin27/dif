@@ -217,7 +217,7 @@ func (s *Server) handleRequest(ctx context.Context, req *Request) (Response, boo
 				Name:    "dif",
 				Version: s.version,
 			},
-			Instructions: "DIF compiler-backed MCP server. Discover steps via dif_catalog_list/dif_catalog_get or dif://catalog/core and dif://step/<name>, read dif://language/dil for syntax, validate with dif_validate, explain codes with dif_explain, and verify hermetically with dif_test and dif_trace.",
+			Instructions: "DIF compiler-backed MCP server. Discover steps via dif_catalog_list/dif_catalog_get or dif://catalog/core and dif://step/<name>, read dif://language/dil for syntax, validate with dif_validate, explain codes with dif_explain, draw a program as a Mermaid flowchart with dif_diagram, and verify hermetically with dif_test and dif_trace.",
 		})
 
 	case "ping":

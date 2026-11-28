@@ -116,8 +116,8 @@ resolver, without constructing processors, reading keystores or binding ports.
 `run` additionally checks processor semantics, local channel consumers and
 source startup. It reports every unknown step and option problem of the
 documents at once and, for DIL text, where each is; `dif explain <code>` says
-what a diagnostic code means. Top-level `describe`, `catalog`, `init`,
-`explain`, `version` and `--version` are also available; existing shell
+what a diagnostic code means. Top-level `describe`, `diagram`, `catalog`,
+`init`, `explain`, `version` and `--version` are also available; existing shell
 commands retain their behavior.
 
 See [container and Kubernetes deployment](deploy/README.md) for the image,
@@ -162,6 +162,7 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `validate <flow.json>... [--output text\|json] [--strict]` | Check structure, graph, references and step option schemas; reject duplicate flow ids across input files. Then check every flow statically (see [Static flow checking](#static-flow-checking)): errors fail validation, warnings only with `--strict` (also `dif validate --strict`). `dif validate` with a policy (`--sandbox`, `--allow-*` or `permissions`) also reports each capability it does not grant as a `not-permitted` error (see [Capabilities and permissions](#capabilities-and-permissions)). Every unknown step and option problem is reported, not only the first; for a `.dil` file each diagnostic shows `file:line:col`, the line (strings masked) with a caret, and a hint such as `did you mean method?` (see [Diagnostics that point into the source](#diagnostics-that-point-into-the-source)) |
 | `explain [code]` | Say what a diagnostic code of `validate` (such as `unknown-option` or `body-mismatch`) means and what to do; without a code, list the codes (also top-level `dif explain`) |
 | `describe <flow.json> [--output text\|json]` | Show steps, links, error handling and configuration requirements, with values omitted, and the capabilities of the steps: the addresses, files and environment variables they can touch |
+| `diagram <file\|dir>... [--level step\|flow] [--flow id] [--format mermaid\|markdown] [--output path]` | Draw the steps of each flow, or with `--level flow` the flows of the program and the links between them, as a Mermaid flowchart, to the screen or to a new file; values, paths and channel names are never shown (also top-level `dif diagram`, see [Diagrams](#diagrams)) |
 | `convert <file> [--to dil\|json] [--output path]` | Convert a flow between DIL JSON and DIL text (`.dil`), to the screen or to a new file; never overwrite an existing file |
 | `test <file\|dir>... [--output text\|json]` | Run declarative `test` blocks hermetically under an empty capability sandbox: live sources are bypassed, mocked steps never construct real processors, and unmocked external steps fail fast (also top-level `dif test`, see [api/testdata/testing](api/testdata/testing/README.md)) |
 | `trace <flow> [body]` | Trace a loaded flow and show per-step body and header diffs; from the command line, `dif trace <file> [--flow id] [--body text] [--header k=v]... [--output text\|json]` traces a flow file once while bypassing its live source |
@@ -473,7 +474,10 @@ Existing `Load`, `LoadBytes`, `Inspect`, and `InspectBytes` remain single-flow A
 they reject multiple flows and imports, and preserve historical duplicate-core
 handling. Group validation intentionally rejects those ambiguous duplicates.
 Single-flow `describe` output retains its existing shape; group output adds document,
-import, integration, and reference metadata.
+import, integration, and reference metadata, and in JSON the `links` between the
+flows of the group: each flowlink, service call and event source that goes from
+one of its flows to another, and each queue or topic one flow writes to and
+another reads from, by kind and without its name.
 
 ## DIL text (`.dil` files)
 
@@ -770,7 +774,8 @@ has:
 `testdata/examples/errorHandlers.json` refuses an order without a numeric
 `orderId` (unhandled, logged) and answers `payload refused` for a poisoned
 body (handled). `describe` lists every handler and what it matches on, never
-the patterns.
+the patterns. In JSON a handler that takes the failures of exactly one step or
+block, as a `catch` does, names it in `step`; a handler with a pattern has none.
 
 In DIL text, the handler of one step is written at that step, with `catch`
 (see [Error handlers](docs/dil-language.md#error-handlers)):
@@ -2082,12 +2087,76 @@ client, in the options or the environment (see `oauth2token`). The flows
 `testdata/hello.json` and `testdata/timer.json` are DIF's own, used by the tests
 and the examples in this README.
 
+## Diagrams
+
+`dif diagram <file|dir>... [--level step|flow] [--flow id] [--format mermaid|markdown] [--output path]`
+draws a program as a [Mermaid](https://mermaid.js.org) flowchart: text that
+GitHub, GitLab and most Markdown viewers render. It is the visual form of the
+model `describe` lists, at two of DIL's levels:
+
+- `--level step` (the default) draws the steps of a flow. The shape tells the
+  kind of a step: a source is rounded, an action a rectangle, a router a
+  diamond and a sink a rectangle with double sides. A link carries its rule
+  (`when`, `otherwise`, `wiretap`) and the language of its condition. A `catch`
+  is a dashed link from its step to its error route, with the number of
+  redeliveries; any other error handler is a hexagon with a dashed link to its
+  route. The steps of a [block](#typed-functions-and-reusable-actions) are in a
+  box named after the call and its processor, and the steps an
+  [interceptor](#interceptors) added have a dashed border. A program of several
+  flows is one chart with a box per flow; `--flow id` draws one of them.
+- `--level flow` draws the flows of a program: a box per integration, a node
+  per flow, and a link per `flowlink`, `service` call (with the name of the
+  service) or `event` source between two flows, and from a flow that writes to
+  a queue or topic to each flow that reads from it. Such a link says the kind
+  of the channel and never its name: `queue`, `topic`, `deadletter`, `request`
+  (the queue a `request` step sends to) or `reply` (the flow that gets the
+  replies to those requests). A flow that only calls others is `inbound`, one
+  that is only called is `outbound`, one that does both is `mediation`.
+
+```text
+$ dif diagram testdata/examples/orders-catch.dil
+```
+
+```mermaid
+flowchart LR
+  s_in(["in<br/>rest"])
+  s_charge["charge<br/>https"]
+  s_queue_1[["queue-1<br/>queue"]]
+  s_queue_2[["queue-2<br/>queue"]]
+  s_deadletter_1[["deadletter-1<br/>deadletter"]]
+  e_fallback{{"on error<br/>fallback"}}
+  s_in --> s_charge
+  s_charge --> s_queue_1
+  s_charge -.->|"catch: 3 redeliveries"| s_queue_2
+  e_fallback -.-> s_deadletter_1
+```
+
+`--format mermaid` writes one chart. `--format markdown` writes a `##` heading
+and a `mermaid` code block per flow (one block at the flow level), a page to
+keep beside the flows: `dif diagram flows/ --format markdown --output
+docs/flows.md`. `--output` writes a new file and never overwrites one. Several
+files and directories are read as one program, as `dif test` reads them, and
+the program must be valid, as for `describe`.
+
+A chart shows names only: the ids of steps, flows, integrations and error
+handlers, the names of steps, processors, maps and services, the rule and
+language of a link, the number of redeliveries and the names of the options
+that restrict a handler. It never shows an option value, an expression or
+condition, a URI path, the address of a connection, the name of a queue or
+topic, or a file path. A label is always quoted and escaped, and node ids are
+made from the ids of the flow with a prefix (`s_` step, `e_` error handler,
+`b_` block, `f_` flow, `g_` integration), so no id of a flow can break a chart.
+Mermaid draws at most 500 links and 50,000 characters by default; above that
+`diagram` still writes the whole chart and warns on the error output.
+
+The MCP server has the same as the tool `dif_diagram`.
+
 ## Packages
 
 | Package            | Role                                                                     |
 |--------------------|--------------------------------------------------------------------------|
 | `message`          | `Message`: one map with the body, headers and `metadata.*` headers        |
-| `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`) and `Definition` |
+| `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`) and `Definition` (with the optional `Channels`: the queues and topics a step reads from and writes to, known from its options) |
 | `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links; the step catalog (`Steps`: tiers, options, capabilities, effects, examples) |
 | `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate), their schemas and their catalog examples (`examples/`); the simple language, XPath 2.0 and the jsonpath subset |
 | `keystore`         | Reads PKCS#12 keystores: server identity and trust store                 |
@@ -2096,6 +2165,7 @@ and the examples in this README.
 | `flows/impl`       | Parses DIL JSON, validates links, builds the flow model                  |
 | `internal/dilsyntax` | DIL text (`.dil`): lexer, parser, lowering to DIL JSON and the printer back to text; see [docs/dil-language.md](docs/dil-language.md) |
 | `internal/flowcheck` | Static checks of a flow: infers the message type on every link from the effects of the steps and reports diagnostics; see [Static flow checking](#static-flow-checking) |
+| `internal/diagram` | Draws the inspected model of a program (`api.ProgramInfo`) as a Mermaid flowchart, at the step or the flow level; see [Diagrams](#diagrams) |
 | `internal/policy`  | Grants of capabilities: parses them, matches a capability against them and checks a program's capability manifest; see [Capabilities and permissions](#capabilities-and-permissions) |
 | `engine`           | `Run` takes one message through a flow, with redelivery and the error route; `Runner` holds the lifecycle; `Engine` is the registry of flows by id |
 | `api`              | Public entry point: `api.Load(path, onResult)` returns a `Flow` with lifecycle methods and `Send`; `api.NewEngine()` manages several flows; `api.RegisterStep` adds steps |

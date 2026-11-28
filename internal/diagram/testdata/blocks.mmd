@@ -1,0 +1,14 @@
+flowchart LR
+  s_in(["in<br/>rest"])
+  subgraph b_intake["intake<br/>processor intake-order"]
+    s_intake_check["intake/check<br/>jsonvalidator"]
+    s_intake_stamp["intake/stamp<br/>setheader"]
+    s_intake_shape["intake/shape<br/>mapper ConfirmOrder"]
+  end
+  s_enqueue[["enqueue<br/>queue"]]
+  s_park[["park<br/>deadletter"]]
+  s_in --> s_intake_check
+  s_intake_check --> s_intake_stamp
+  s_intake_stamp --> s_intake_shape
+  s_intake_shape --> s_enqueue
+  b_intake -.->|"catch: 2 redeliveries"| s_park

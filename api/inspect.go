@@ -77,6 +77,10 @@ type ErrorInfo struct {
 	Matches         []string `json:"matches,omitempty"`         // the options that restrict which errors it takes, never their values
 	Unhandled       bool     `json:"unhandled,omitempty"`       // the message still fails after the error route
 	FromIntegration bool     `json:"fromIntegration,omitempty"` // inherited from the enclosing integration
+	// Step is the step whose failures the handler takes (a catch): set only when
+	// its errorStep is exactly the id of one step, or of one block, of the tree
+	// from the source, never a pattern and never a step of an error route.
+	Step string `json:"step,omitempty"`
 }
 
 // ConfigurationInfo identifies required options and optional environment
@@ -135,6 +139,7 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 		info.Service = cloneServiceInfo(sb.Plan.Info())
 	}
 	ids := map[string]bool{}
+	tree := treeSteps(f.Source)
 	for _, e := range f.ErrorHandlers() {
 		if e.ID == "" || ids[e.ID] {
 			return nil, fmt.Errorf("error step id %q is empty or duplicated", e.ID)
@@ -142,6 +147,9 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 		ids[e.ID] = true
 		ei := ErrorInfo{ID: e.ID, Redeliveries: e.Redeliveries, DelayMillis: e.RedeliveryDelay.Milliseconds(),
 			Matches: append([]string(nil), e.Matches...), Unhandled: e.Unhandled, FromIntegration: e.FromIntegration}
+		if step := e.Patterns["errorStep"]; tree[step] && !strings.ContainsAny(step, "*?") {
+			ei.Step = step
+		}
 		if e.Route != nil {
 			ei.Target = e.Route.ID
 		}
@@ -235,6 +243,31 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 	})
 	info.Diagnostics = checkFlow(f)
 	return info, nil
+}
+
+// treeSteps returns the ids of the steps of the tree from source along its
+// links, and those of their blocks: the steps a catch can belong to. The steps
+// of error routes and of observer chains are not among them.
+func treeSteps(source *flowdef.Node) map[string]bool {
+	ids := map[string]bool{}
+	seen := map[*flowdef.Node]bool{}
+	var walk func(*flowdef.Node)
+	walk = func(n *flowdef.Node) {
+		if n == nil || seen[n] {
+			return
+		}
+		seen[n] = true
+		ids[n.ID] = true
+		if n.Block != "" {
+			ids[n.Block] = true
+		}
+		for _, next := range n.Next {
+			walk(next)
+		}
+	}
+	walk(source)
+	delete(ids, "")
+	return ids
 }
 
 // Use the registry's same kind fallback order when describing options.
