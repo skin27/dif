@@ -22,9 +22,16 @@
 			"type": "boolean",
 			"default": false
 		},
+		"exchange": {
+			"title": "Exchange",
+			"description": "request-reply (the default) replies with the message the flow ends with; one-way replies at once with the request and the flow goes on without the caller",
+			"type": "string",
+			"enum": ["request-reply", "one-way"],
+			"default": "request-reply"
+		},
 		"exchangePattern": {
 			"title": "Exchange pattern",
-			"description": "InOut replies with the message the flow ends with; InOnly replies at once with the request and the flow goes on without the caller",
+			"description": "The designer's spelling of exchange: InOut is request-reply, InOnly one-way",
 			"type": "string",
 			"enum": ["InOut", "InOnly"],
 			"default": "InOut"

@@ -43,6 +43,11 @@ func (r *Registry) Register(d stepdef.Definition) error {
 	case d.New == nil:
 		return fmt.Errorf("register step %s (%s): New is nil", d.Name, d.Kind)
 	}
+	for i, x := range d.Exchanges {
+		if (x != stepdef.OneWay && x != stepdef.RequestReply) || slices.Contains(d.Exchanges[:i], x) {
+			return fmt.Errorf("register step %s (%s): invalid exchanges %v", d.Name, d.Kind, d.Exchanges)
+		}
+	}
 	s, err := compile(d.Schema)
 	if err != nil {
 		return fmt.Errorf("register step %s (%s): %w", d.Name, d.Kind, err)
@@ -147,6 +152,9 @@ func (r *Registry) parametersWithValues(n *flowdef.Node, values bool) (entry, st
 	if err != nil {
 		return entry{}, nil, fmt.Errorf("%s: %w", name, err)
 	}
+	if p := e.schema.reconcileExchange(opts, params); p != nil {
+		return entry{}, nil, fmt.Errorf("%s: %w", name, &OptionErrors{Problems: []OptionProblem{*p}})
+	}
 
 	if e.def.Kind == stepdef.Router {
 		links := n.Links
@@ -166,6 +174,10 @@ type StepInfo struct {
 	Pattern     string // Enterprise Integration Pattern; "" for none
 	Description string
 	Options     []OptionInfo // sorted by name
+	// Exchanges are the exchanges the step supports as an endpoint, its
+	// default first (see stepdef.Definition.Exchanges); nil when not declared.
+	// The step has a choice when it has the option exchange.
+	Exchanges []string `json:"Exchanges,omitempty"`
 }
 
 // OptionInfo describes one option of a step, from its schema.
@@ -183,7 +195,8 @@ func (r *Registry) Steps() []StepInfo {
 	defer r.mu.RUnlock()
 	steps := make([]StepInfo, 0, len(r.defs))
 	for _, e := range r.defs {
-		info := StepInfo{Name: e.def.Name, Kind: e.def.Kind, Pattern: e.def.Pattern, Description: e.schema.description}
+		info := StepInfo{Name: e.def.Name, Kind: e.def.Kind, Pattern: e.def.Pattern, Description: e.schema.description,
+			Exchanges: append([]string(nil), e.def.Exchanges...)}
 		for _, name := range e.schema.names {
 			p := e.schema.props[name]
 			info.Options = append(info.Options, OptionInfo{

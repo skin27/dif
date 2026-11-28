@@ -44,6 +44,9 @@ const (
 	CodeReplyMismatch       = "reply-mismatch"          // the reply of a contracted flow breaks the contract's output format
 	CodeConcurrencyHazard   = "concurrency-hazard"      // an unkeyed stateful step (such as aggregate) in a concurrent unpartitioned flow
 	CodeHeaderLeak          = "header-leak"             // an open flow sends the headers a wire source took in on to another wire
+	CodeExchangeStep        = "exchange-step"           // setoneway or setrequestreply sets the exchange in the middle of the flow
+	CodeReplyUnused         = "reply-unused"            // a return in a flow whose source is one-way, so nothing receives the reply
+	CodeExchangeMismatch    = "exchange-mismatch"       // a request-reply call into a flow whose source is one-way
 )
 
 // Diagnostic is a finding of the check of a flow, or of the validation of its
@@ -94,9 +97,17 @@ func (d Diagnostic) String() string {
 // before it is taken as unknown, for a graph with a cycle.
 const maxVisits = 8
 
+// Steps tells the checks what is known about the steps of a flow. Either
+// function may be nil, and either may return nil for a step that is unknown.
+type Steps struct {
+	Effect   func(*flowdef.Node) *Effect           // what the step does to a message
+	Endpoint func(*flowdef.Node) *stepdef.Endpoint // the exchange of the step
+}
+
 type checker struct {
 	flow     *flowdef.Flow
 	effectOf func(*flowdef.Node) *Effect
+	endpoint func(*flowdef.Node) *stepdef.Endpoint
 	effects  map[*flowdef.Node]*Effect
 	in       map[*flowdef.Node]Type // the type of the message a step gets
 	visits   map[*flowdef.Node]int
@@ -108,10 +119,16 @@ type checker struct {
 // unknown), and returns its diagnostics in a deterministic order: by the order
 // of the steps in the flow, then by code and message.
 func Check(f *flowdef.Flow, effectOf func(*flowdef.Node) *Effect) []Diagnostic {
+	return CheckSteps(f, Steps{Effect: effectOf})
+}
+
+// CheckSteps checks flow f as Check does, with s telling what each step does
+// and what its exchange is.
+func CheckSteps(f *flowdef.Flow, s Steps) []Diagnostic {
 	if f == nil || f.Source == nil {
 		return nil
 	}
-	c := &checker{flow: f, effectOf: effectOf, effects: map[*flowdef.Node]*Effect{}, in: map[*flowdef.Node]Type{}, visits: map[*flowdef.Node]int{}}
+	c := &checker{flow: f, effectOf: s.Effect, endpoint: s.Endpoint, effects: map[*flowdef.Node]*Effect{}, in: map[*flowdef.Node]Type{}, visits: map[*flowdef.Node]int{}}
 
 	// A source makes the message: before it there is nothing.
 	src := c.effect(f.Source)
@@ -142,6 +159,7 @@ func Check(f *flowdef.Flow, effectOf func(*flowdef.Node) *Effect) []Diagnostic {
 	c.checkHeaderLeak()
 	c.checkHandlers()
 	c.checkReply()
+	c.checkExchange()
 
 	order := map[string]int{"": 0}
 	for i, n := range c.nodes {

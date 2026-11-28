@@ -77,6 +77,15 @@ type Effect struct {
 	// before the end of the flow (return, setoneway, routers).
 	Reply bool
 
+	// Returns: the step fixes the reply to the sender of the exchange (return),
+	// which is of use only when a sender waits for it.
+	Returns bool
+
+	// Exchange is the exchange (OneWay or RequestReply) the step sets on the
+	// message in the middle of the flow (setoneway, setrequestreply); "" for
+	// none.
+	Exchange string
+
 	// ReplyNeeds is, for a source, the body the reply of the flow must have, as
 	// a service contract checks it; "" where there is no such check.
 	ReplyNeeds BodyType

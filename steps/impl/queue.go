@@ -50,11 +50,11 @@ func newQueueAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	}
 	wait := p["delivery"] != "enqueue"
 	if !wait && p["exchangePattern"] == message.InOut {
-		return nil, fmt.Errorf("delivery enqueue does not support exchangePattern InOut")
+		return nil, fmt.Errorf("delivery enqueue does not support exchange request-reply (exchangePattern InOut)")
 	}
 	q := channelRuntime(p).queue(id)
 	if q.core.Durable() && wait {
-		return nil, fmt.Errorf("durable queues require delivery enqueue and exchangePattern InOnly")
+		return nil, fmt.Errorf("durable queues require delivery enqueue and exchange one-way (exchangePattern InOnly)")
 	}
 	policy, err := admissionPolicy(p)
 	if err != nil {
@@ -72,16 +72,18 @@ func newQueueAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 
 // queueSource emits the messages of a configured queue, such as a dead
 // letter queue, as they arrive. Messages keep their headers and trace id; a
-// sender that waits for the outcome gets it.
+// sender that waits for the outcome gets it, unless the source is one-way:
+// then it gets its message back as soon as the flow has taken it.
 type queueSource struct {
-	q *memQueue
+	q      *memQueue
+	oneWay bool
 }
 
 func newQueueSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if p["path"] == "" {
 		return nil, fmt.Errorf("option path: empty queue name")
 	}
-	return queueSource{channelRuntime(p).queue(p["path"].(string))}, nil
+	return queueSource{q: channelRuntime(p).queue(p["path"].(string))}, nil
 }
 
 func (s queueSource) Run(ctx context.Context, emit stepdef.Emit) error {
@@ -105,9 +107,16 @@ func (s queueSource) run(ctx context.Context, emit stepdef.Emit) error {
 			}
 			return err
 		}
-		if emit(e.m, e.reply) != nil {
+		reply, ack := e.reply, message.Message(nil)
+		if s.oneWay && reply != nil {
+			reply, ack = nil, e.m.Copy() // the sender gets its message, as the request of a one-way https source
+		}
+		if emit(e.m, reply) != nil {
 			s.q.putBack(e) // the flow is stopping and did not take it
 			return nil
+		}
+		if ack != nil {
+			e.reply(ack, nil)
 		}
 		if e.release != nil {
 			e.release()

@@ -64,6 +64,7 @@ within a header list fail preparation, even when no flow references the service.
 |---|---|---|
 | `name` | required | Service name in its document; imported as `<namespace>:<name>` |
 | `exchangePattern` | `"InOut"` | `"InOut"` or `"InOnly"`, case-insensitive |
+| `exchange` | `"request-reply"` | `"request-reply"` or `"one-way"`, case-insensitive: the same as `exchangePattern` `"InOut"` or `"InOnly"`; when both are set they must agree |
 | `input` | bodyless | Named `dil.core.formats` contract for the request/event body |
 | `output` | bodyless | Named `dil.core.formats` contract for the normal `InOut` reply body |
 | `error` | unstructured | Named `dil.core.formats` contract for explicit `return(status=error)` fault payloads |
@@ -161,9 +162,10 @@ Preparation verifies that the source's exchange pattern matches the contract:
 - `InOut` contracts require a request-reply source (`https`/`rest` with `InOut`, `flowlink`,
   `queue`, or `message`). One-way sources (`timer`, `repeater`, `counter`, `quartz`, `file`,
   `ftp`/`ftps`/`sftp`, `smb`, `imaps`, `topic`, `event`, `reply`, or `https`/`rest` with
-  `exchangePattern: "InOnly"`) are rejected for `InOut` contracts.
-- `https` and `rest` sources with `exchangePattern: "InOut"` are rejected for `InOnly` contracts;
-  set `exchangePattern: "InOnly"` on the HTTP source to bind an `InOnly` contract.
+  `exchange: "one-way"`, or `exchangePattern: "InOnly"`) are rejected for `InOut` contracts.
+- `https` and `rest` sources that are request-reply (the default) are rejected for `InOnly`
+  contracts; set `exchange: "one-way"` (or `exchangePattern: "InOnly"`) on the HTTP source to
+  bind an `InOnly` contract.
 
 ## Runtime gates and structured faults
 

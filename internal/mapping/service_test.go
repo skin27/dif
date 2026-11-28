@@ -242,3 +242,29 @@ func TestServicePlanRuntimeValidation(t *testing.T) {
 		t.Fatalf("expected bodyless rejection, got %v", err)
 	}
 }
+
+// TestServiceExchangeField checks the exchange field of a service contract:
+// one-way or request-reply, the same as exchangePattern InOnly or InOut; both
+// fields may be set when they agree.
+func TestServiceExchangeField(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		d    ServiceDefinition
+		want string // "": an error
+	}{
+		{ServiceDefinition{Name: "S", Exchange: "one-way"}, "InOnly"},
+		{ServiceDefinition{Name: "S", Exchange: "Request-Reply"}, "InOut"},
+		{ServiceDefinition{Name: "S", Exchange: "one-way", ExchangePattern: "InOnly"}, "InOnly"},
+		{ServiceDefinition{Name: "S", Exchange: "request-reply", ExchangePattern: "inout"}, "InOut"},
+		{ServiceDefinition{Name: "S", Exchange: "one-way", ExchangePattern: "InOut"}, ""},
+		{ServiceDefinition{Name: "S", Exchange: "InOnly"}, ""},
+	} {
+		p, err := CompileService(ctx, tc.d, ServiceFormats{}, "s.json", Limits{})
+		switch {
+		case tc.want == "" && err == nil:
+			t.Errorf("%+v: no error", tc.d)
+		case tc.want != "" && (err != nil || p.ExchangePattern() != tc.want):
+			t.Errorf("%+v: %v, %v; want %s", tc.d, p, err, tc.want)
+		}
+	}
+}

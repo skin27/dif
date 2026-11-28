@@ -153,7 +153,7 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `status`                 | Show the number of flows and the message counts on one line             |
 | `errors [flow] [--last n] [--output text\|json]` | Table of the last failures, oldest first: time, flow, step, error class, the error handler that took it, how often the step was tried, the outcome (`handled` or `failed`) and the message id; `--output json` adds the error text and the full ids (see [Error registry](#error-registry)) |
 | `catalog`                | List the steps flows can use: name, type (source, action, router, sink), the Enterprise Integration Pattern it implements and description |
-| `catalog <step>`         | Describe a step, its pattern and its options (type, default, required), from its schema |
+| `catalog <step>`         | Describe a step, its pattern, the exchanges it supports as an endpoint (see [Exchange patterns](#exchange-patterns)) and its options (type, default, required), from its schema |
 | `init <flow.json> [--template hello\|timer\|file\|http] [--id name]` | Create a starter flow; never overwrite an existing file |
 | `validate <flow.json>... [--output text\|json] [--strict]` | Check structure, graph, references and step option schemas; reject duplicate flow ids across input files. Then check every flow statically (see [Static flow checking](#static-flow-checking)): errors fail validation, warnings only with `--strict` (also `dif validate --strict`). `dif validate` with a policy (`--sandbox`, `--allow-*` or `permissions`) also reports each capability it does not grant as a `not-permitted` error (see [Capabilities and permissions](#capabilities-and-permissions)). Every unknown step and option problem is reported, not only the first; for a `.dil` file each diagnostic shows `file:line:col`, the line (strings masked) with a caret, and a hint such as `did you mean method?` (see [Diagnostics that point into the source](#diagnostics-that-point-into-the-source)) |
 | `explain [code]` | Say what a diagnostic code of `validate` (such as `unknown-option` or `body-mismatch`) means and what to do; without a code, list the codes (also top-level `dif explain`) |
@@ -259,6 +259,7 @@ Use 'list' to see loaded flows.
 
 STEP: timer
 TYPE: SOURCE
+EXCHANGE: one-way
 
 Produces a message on every tick. The body is the tick counter (1, 2, 3, ...).
 
@@ -855,15 +856,15 @@ using anything else fails registration.
 | `message:<name>` | source | – | Produces nothing; messages are sent to the flow (`send`) |
 | `queue[:<name>]` | source | `transport` (activemq, no effect) | Emits the messages of the in-memory queue `<name>`, by default the one named after its flow id, as they arrive (headers and trace id kept); see [Queues](#queues) |
 | `deadletter` | sink | `deadLetterQueue` (DLQ), `connectionFactory` (no effect) | Puts a copy of the message on the in-memory queue `deadLetterQueue`; for error routes |
-| `flowlink` | source | `flowId` (the parser fills in the flow's id), `transport` (no effect) | Emits the messages other flows send to this flow (also called `flowlink-async`); see [Flow links](#flow-links) |
-| `flowlink` | action | `targetFlowId` (required), `transport` sync\|direct\|vm\|async\|seda\|activemq (sync; the last two act as async), `exchangePattern` InOnly\|InOut (InOut), `requestTimeout` ms (20000; also written `requestTimout`) | Sends a copy of the message to the flow `targetFlowId`; the step is also called `flowlink-async`, see [Flow links](#flow-links) |
+| `flowlink` | source | `flowId` (the parser fills in the flow's id), `transport` (no effect), `exchange` request-reply\|one-way (request-reply: a sender that waits gets the outcome; one-way: it gets its message back at once) | Emits the messages other flows send to this flow (also called `flowlink-async`); see [Flow links](#flow-links) |
+| `flowlink` | action | `targetFlowId` (required), `transport` sync\|direct\|vm\|async\|seda\|activemq (sync; the last two act as async), `exchange` request-reply\|one-way (request-reply; also written `exchangePattern` InOut\|InOnly), `requestTimeout` ms (20000; also written `requestTimout`) | Sends a copy of the message to the flow `targetFlowId`; the step is also called `flowlink-async`, see [Flow links](#flow-links) |
 | `service:<name>` | source | – | Implements the named `dil.core.services` capability (at most one provider per canonical service across a program/runtime); see [First-class service contracts](#first-class-service-contracts) |
 | `service:<name>` | action or sink | `delivery` processed\|enqueue (processed; `InOnly` only), `requestTimeout` ms (20000), `overflow` fail\|block (fail), `enqueueTimeout` ms (0) | Invokes the named service capability (`InOut` requires `action` and `processed`; `InOnly` supports `action` or `sink`); pre-validates input before channel admission |
-| `queue[:<name>]` | action | `targetQueueId` (alternative to URI name), `delivery` processed\|enqueue (processed), `exchangePattern` InOnly\|InOut (InOnly), `requestTimeout` ms (20000; the designer writes `requestTimout`, which wins), `transport` (activemq, no effect) | Sends a copy to a logical queue; processed waits for the consumer, enqueue returns after buffering; see [Queues](#queues) |
+| `queue[:<name>]` | action | `targetQueueId` (alternative to URI name), `delivery` processed\|enqueue (processed), `exchange` one-way\|request-reply (one-way; also written `exchangePattern` InOnly\|InOut), `requestTimeout` ms (20000; the designer writes `requestTimout`, which wins), `transport` (activemq, no effect) | Sends a copy to a logical queue; processed waits for the consumer, enqueue returns after buffering; see [Queues](#queues) |
 | `topic:<name>` | source | — | Creates an independent subscription while running; paused subscriptions buffer messages; see [Topics](#topics) |
 | `topic:<name>` | action | — | Publishes a copy to every active subscription without waiting for processing; see [Topics](#topics) |
 | `event:<type>` | source | `flowId` ("": every flow) | Receives the events of the flows of the process: `flow.started`, `flow.paused`, `flow.resumed`, `flow.stopped`, `source.failed`, `exchange.completed`, `exchange.handled`, `exchange.failed`, `step.completed`, `step.failed`, or `*` for all; see [Events](#events) |
-| `https://<host>:<port>/<path>` | source | `matchPrefix` or `matchOnUriPrefix` (false), `exchangePattern` InOut\|InOnly (InOut), `preserveHttpHeaders` (false), `exposeErrors` (false: a failed flow is answered with 500 and only its `Message-Id`), `authenticationPreemptive` (no effect), `serverIdentityFile` (`security/server-identity.p12`), `serverIdentityPassword` | Receives HTTPS requests and replies with the flow's outcome, see [HTTPS](#https) |
+| `https://<host>:<port>/<path>` | source | `matchPrefix` or `matchOnUriPrefix` (false), `exchange` request-reply\|one-way (request-reply; also written `exchangePattern` InOut\|InOnly), `preserveHttpHeaders` (false), `exposeErrors` (false: a failed flow is answered with 500 and only its `Message-Id`), `authenticationPreemptive` (no effect), `serverIdentityFile` (`security/server-identity.p12`), `serverIdentityPassword` | Receives HTTPS requests and replies with the flow's outcome, see [HTTPS](#https) |
 | `https://<host>[:<port>]/<path>` | action | `httpMethod` GET\|POST\|PUT\|PATCH\|DELETE\|HEAD\|OPTIONS\|TRACE (GET), `authMethod` None\|Basic (None) with `authUsername` and `authPassword`, `trustStoreFile` (`security/outbound-truststore.p12`), `trustStorePassword`, `connectTimeout` ms (30000), `socketTimeout` ms (30000), `retryRequests` (false) with `retryAttempts` (5) and `retryInterval` ms (30000), `excludeHeaders` (regular expression), `forwardHeaders` ("": with `headers: "scoped"`, the request headers to send on unchanged, see [Headers at the endpoint boundary](#headers-at-the-endpoint-boundary)), `throwExceptionOnFailure` or `useErrorRoute` (false); no effect: `authenticationPreemptive`, `maxTotalConnections`, `connectionsPerRoute`, `useCustomDateHeader`, `sslContextParameters` | Calls the endpoint, written `https://host/path` or, as DIL has it, `https:https://host/path`; the address may hold `${…}` parts, which are evaluated for each message. The response becomes the message, see [HTTPS](#https) |
 | `rest` | action | `method` (post), `host` (`https://localhost:9002`), `path` (required), `produces` ("": Content-Type of the request when the message sets none), `consumes` ("": its Accept header), `forwardHeaders` (""), `trustStoreFile`, `trustStorePassword`, `socketTimeout` ms (30000), `throwExceptionOnFailure` (true) | Calls `host`/`path` as the https action does |
 | `graphql` | action | `url` (or `graphql:<url>`), `query` ("": the body), `variables` (a JSON object), `accessToken` (bearer), `trustStoreFile` ("": the system's roots), `socketTimeout` ms (30000) | Posts the query as JSON and replaces the body with the response; an error status fails the message |
@@ -875,10 +876,10 @@ using anything else fails registration.
 | `setbodyasstring` | action | – | Makes the body a string: bytes become their text, a decoded JSON body its JSON |
 | `repeater[:<name>]` | source | `period` ms (10000), `repeatCount` (0 or less = unlimited) | The timer source with Camel's repeater defaults |
 | `quartz:<name>` | source | `cron` (required), `timeZone` (local) | Emits a message without a body, with header `quartz.firetime` (RFC 3339), at every time the Quartz cron expression matches: `seconds minutes hours day-of-month month day-of-week [year]`, e.g. `0 0 3 * * ?` (03:00 daily). Supports `*`, `?`, values, ranges, steps, lists and names (`JAN`, `MON`; day-of-week 1–7 is SUN–SAT); not `L`, `W`, `#` or a year other than `*`. Times missed while the flow is busy or paused are skipped. Daylight saving time: a time that does not exist that day is skipped (as in Quartz), and a fixed time fires once when the clocks go back |
-| `rest` | source | `method` get, post, put, delete, patch, head, … (get), `path` (required), `produces` (""), `consumes` (no effect), `exchangePattern` InOut or InOnly (InOut), `address` (0.0.0.0:9002), `exposeErrors` (false), `serverIdentityFile`, `serverIdentityPassword` | Receives HTTPS requests with one method on a path of the REST address and replies with the flow's outcome; `produces` is the reply's Content-Type when the message sets none. See [HTTPS](#https) |
+| `rest` | source | `method` get, post, put, delete, patch, head, … (get), `path` (required), `produces` (""), `consumes` (no effect), `exchange` request-reply or one-way (request-reply; also written `exchangePattern` InOut or InOnly), `address` (0.0.0.0:9002), `exposeErrors` (false), `serverIdentityFile`, `serverIdentityPassword` | Receives HTTPS requests with one method on a path of the REST address and replies with the flow's outcome; `produces` is the reply's Content-Type when the message sets none. See [HTTPS](#https) |
 | `counter[:<name>]` | source | `start` (1), `numbers` (1; 0 or less = unlimited), `period` ms (10000) | Emits `start`, `start`+1, … as body every period, with `Content-Type` text/plain |
-| `setoneway`, `setfireandforget` | action | – | Makes the exchange one-way: a waiting sender gets its reply now; see [Exchange patterns](#exchange-patterns) |
-| `setrequestreply`, `settwoways`, `setrequestandreply` | action | – | Keeps the exchange request-reply (the default) |
+| `setoneway`, `setfireandforget` | action | – | Kept for compatibility: makes the exchange one-way, a waiting sender gets its reply now. Set `exchange: "one-way"` on the source, or use `return(detach: true)`; see [Exchange patterns](#exchange-patterns) |
+| `setrequestreply`, `settwoways`, `setrequestandreply` | action | – | Kept for compatibility: keeps the exchange request-reply, the default, so it can be removed |
 | `return` | action | `language` simple\|constant (simple), `expression` ("": the message as it is), `status` success\|error (success), `detach` (false) | Chooses the reply of the exchange: the message, or with the body of `expression`. The message itself passes on unchanged. By default the reply is fixed here and the sender gets it when the flow is done; with `detach` the sender gets it now and the flow goes on without it. With `status` error the reply is a failure whose text is the reply's body (an https source answers 500). See [Exchange patterns](#exchange-patterns) |
 | `removeheaders` | action | `pattern` (required), `excludePattern` ("") | Removes the headers matching `pattern` but not `excludePattern`: an exact name, a prefix ending with `*` or a regular expression, case-insensitive. Never removes the body or `metadata.*` |
 | `replace` | action | `regex` (required), `replaceWith` (""), `flags` (`i`, `m`, `s`, comma-separated), `group` (0) | Replaces every match in the body; `$1` in `replaceWith` inserts a group. With `group` > 0 only that group of each match is replaced |
@@ -1002,18 +1003,72 @@ How a sender and a flow communicate:
 
 | Pattern | In DIF |
 |---|---|
-| One-way (fire and forget) | `send`, `Flow.Send`, timer, file and quartz sources, the https source with `exchangePattern` InOnly (it replies at once with the request), `deadletter`, `flowlink` with `exchangePattern` InOnly |
-| Request-reply | `request`, `Flow.Request`, the https source, `flowlink` and `queue` with InOut: the sender gets the message the flow ends with, or the error |
+| One-way (fire and forget) | `send`, `Flow.Send`, timer, file and quartz sources, the https and rest sources with `exchange: "one-way"` (they reply at once with the request), `deadletter`, `flowlink` and `queue` with `exchange: "one-way"` |
+| Request-reply | `request`, `Flow.Request`, the https and rest sources, `flowlink` and `queue` with `exchange: "request-reply"`: the sender gets the message the flow ends with, or the error |
 | Scatter-gather | `enrich`, `splitandaggregate` |
 
-A flow can make its exchange one-way part way. When a message reaches
+**The exchange belongs to the endpoint.** It is written once, as the option
+`exchange` (`one-way` or `request-reply`), on the endpoint that has a choice,
+and nowhere else:
+
+```text
+flow intake {
+  rest(method: "post", path: "/orders", exchange: "one-way") as in
+    -> queue:orders
+}
+```
+
+(`testdata/examples/exchange-one-way.dil`.) The client gets its request back at
+once, and the flow goes on without it. The designer's spelling,
+`exchangePattern` `InOnly` or `InOut`, means the same and stays accepted; a step
+may have both when they agree, and both with different exchanges is an
+`option-enum` error at `exchange`. `dif catalog <step>` says which exchanges an
+endpoint supports, its default first:
+
+```text
+> catalog rest
+STEP: rest
+TYPE: SOURCE
+PATTERN: Request-Reply
+EXCHANGE: request-reply (default), one-way; option exchange
+...
+> catalog timer
+STEP: timer
+TYPE: SOURCE
+EXCHANGE: one-way
+```
+
+With `--output json` a step has `Exchanges`, its default first.
+
+| Endpoint | Exchanges |
+|---|---|
+| `https`, `rest`, `flowlink` sources | request-reply (default) or one-way, by the option `exchange` |
+| `flowlink` action | request-reply (default) or one-way, by the option `exchange` |
+| `queue` action | one-way (default) or request-reply, by the option `exchange` |
+| `queue` and `message` sources | the sender's choice: a sender that waits (`request`, a request-reply `queue` action) gets the reply |
+| `as2` source | request-reply: the MDN follows the flow |
+| `timer`, `repeater`, `quartz`, `counter`, `file`, `ftp`, `ftps`, `sftp`, `smb`, `googledrive`, `imaps`, `topic`, `event`, `reply` sources | one-way: nobody waits for the flow |
+| `service` source and steps | their service contract's `exchangePattern` (or `exchange`) |
+
+A custom step registered with `api.RegisterStep` declares its exchanges in
+`StepDefinition.Exchanges` (`stepdef.OneWay`, `stepdef.RequestReply`, the
+default first); with a choice, its schema has the option `exchange`.
+`validate` uses the declarations: see `exchange-step`, `reply-unused` and
+`exchange-mismatch` in [Static flow checking](#static-flow-checking).
+
+`setoneway` and `setrequestreply` are kept for compatibility; they work as
+before, and `validate` notes them (`exchange-step`). A flow can make its
+exchange one-way part way. When a message reaches
 `setoneway` (or `setfireandforget`), a sender that waits for a reply gets the
 message as it is then. The flow goes on without the sender. A step that fails
 after that no longer reaches the sender; it goes to the error route and the
 log. `setrequestreply` (or `settwoways`, `setrequestandreply`) keeps the
-default, InOut. It cannot take back a reply that `setoneway` already sent. In
+default, InOut. It cannot take back a reply that `setoneway` already sent, so
+it never changes the reply and can be removed. In
 `testdata/examples/setOneWay.json` the https caller gets `1234`, the body at
-`setoneway`; in `setRequestReply.json` it gets `last step`.
+`setoneway`; in `setRequestReply.json` it gets `last step`. Instead of
+`setoneway` right after the source, set `exchange: "one-way"` on the source;
+further on, `return(detach: true)` replies at that point the same way.
 
 The `return` step chooses what the sender gets, instead of the message as it is
 at that point. Its reply is a copy of the message, with the body of its
@@ -1034,7 +1089,11 @@ cannot change it. The message itself passes on unchanged.
   reply, and `Result.Err` still says what was handled. Without it a handled
   error is a success for the sender, as before.
 - The first reply wins, whether it comes from `return` or `setoneway`. A
-  `setoneway` after a fixed reply gives the sender that reply now. Where nobody
+  `setoneway` after a fixed reply gives the sender that reply now; a
+  `return(detach: true)` after it does nothing, as the first `return` won.
+  That, and the metadata `metadata.exchangepattern` that `setoneway` leaves on
+  the message, are the only differences between `setoneway` and
+  `return(detach: true)` without an expression on the main path of a flow. Where nobody
   waits for a reply (a timer, `send`) the step does nothing. A `return` in a
   branch of a router, or in an `enrich` or `splitandaggregate` route, answers
   for the whole exchange, as `setoneway` does there.
@@ -1130,12 +1189,12 @@ Dequeue order is FIFO, but competing flows can finish in a different order.
 The action's `delivery` option selects the handoff:
 
 - `processed` (default) preserves existing behavior: wait for consumer
-  processing, up to `requestTimeout` milliseconds. With `exchangePattern`
-  `InOut`, the consumer's response replaces the message; with `InOnly`, the
-  original continues. A consumer using `setoneway` can reply early. A timed-out
+  processing, up to `requestTimeout` milliseconds. With `exchange`
+  `request-reply` (`exchangePattern` `InOut`), the consumer's response replaces
+  the message; with `one-way` (`InOnly`, the default), the original continues. A consumer using `setoneway` can reply early. A timed-out
   message is discarded if it has not been taken yet, as with synchronous flow links.
 - `enqueue` copies the message into the queue and immediately continues with
-  the original. It works without a running consumer. Only `InOnly` is supported;
+  the original. It works without a running consumer. Only `one-way` is supported;
   success means buffered, not processed. `requestTimeout` has no effect in this mode.
 
 The legacy `targetQueueId` option remains an alternative to the URI name;
@@ -1236,7 +1295,7 @@ Use finite timeouts even when flows form cycles. Reserved deliveries are outside
 the waiting limit; returning/retrying them can temporarily exceed that limit,
 which prevents new admission until space becomes available.
 
-Durable queues accept only `delivery: "enqueue"` with `exchangePattern: "InOnly"`.
+Durable queues accept only `delivery: "enqueue"` with `exchange: "one-way"` (`exchangePattern: "InOnly"`).
 Acceptance means the message is journaled and synced, not processed. Their sources
 acknowledge only after processing and the error route finish; `setoneway` does
 not acknowledge early. A successful error route is terminal success. Unhandled
@@ -1626,11 +1685,17 @@ process: its endpoint is an in-memory queue named after its flow id, so a
 message sent before it starts waits until it does. The `flowlink` step sends a
 copy of the message to it:
 
-| `transport` | `exchangePattern` | The sender |
+| `transport` | `exchange` (`exchangePattern`) | The sender |
 |---|---|---|
-| async, seda | InOnly | does not wait: the message goes on at once |
-| sync, direct, vm | InOnly | waits until the target flow has processed the copy; the message goes on unchanged, or fails if the target failed |
-| any | InOut | waits for the target flow's outcome, which replaces the message |
+| async, seda | one-way (InOnly) | does not wait: the message goes on at once |
+| sync, direct, vm | one-way (InOnly) | waits until the target flow has processed the copy; the message goes on unchanged, or fails if the target failed |
+| any | request-reply (InOut, the default) | waits for the target flow's outcome, which replaces the message |
+
+The `flowlink` source takes `exchange` too. With `one-way` a sender that waits
+gets its own message back as soon as the flow has taken it, and the flow goes on
+without it, as an https source with `exchange: "one-way"` does. A request-reply
+`flowlink` into such a flow gets nothing of the target's outcome: `validate`
+warns `exchange-mismatch` at the step.
 
 Waiting ends after `requestTimeout` (`flow x did not reply within 20s`); a copy
 the target has not taken by then is dropped, so it is never processed late.
@@ -2037,7 +2102,34 @@ only with `--strict`. Loading and running a flow are never blocked by them.
 | `handler-shadowed` | warning | An error handler has the same match options as one before it, which is always chosen first |
 | `reply-mismatch` | error or warning | A flow bound to an `InOut` service contract with an `output` format is one chain of steps to its end (no router, no `return` or `setoneway`), and its body there is known to be of another family or `Content-Type` than the output format |
 | `concurrency-hazard` | warning | An `aggregate` without `correlationKey` in a flow with `concurrency` above 1 and no `partitionBy` |
+| `exchange-step` | info | A `setoneway` or `setrequestreply` step (or an alias) sets the exchange in the middle of the flow. The hint depends on the source: a source that is always one-way (timer, file, ...) makes the step pointless (remove it); for a source with a choice, set `exchange: "one-way"` on it when the step comes right after it, or reply at the step with `return(detach: true)`; `setrequestreply` never changes the reply (remove it) |
+| `reply-unused` | warning | A `return` in a flow whose source is one-way: one that never has a waiting sender (`timer`, `repeater`, `quartz`, `counter`, `file`, `ftp`, `ftps`, `sftp`, `smb`, `googledrive`, `imaps`, `topic`, `event`, `reply`), or one set to `exchange: "one-way"`, which has replied already. Sources a sender may wait on are never reported: those with a choice left at request-reply, `flowlink` (the target of request-reply flowlinks), `queue` and `message` (the sender's choice), `service` (its contract), unknown ones. A `request` by hand from the shell or `Flow.Request` can wait on any flow; that is a test and does not count |
+| `exchange-mismatch` | warning | A request-reply `flowlink` step (the default) with a literal `targetFlowId` whose flow, in the same program, has a source set to `exchange: "one-way"`: the step gets its own message back, not the flow's outcome. Reported at the step, by the program's validation (it crosses flows). `service:` calls are not reported: caller and provider take their exchange from one contract, which `validate` already checks against a bound source |
 | `header-leak` | warning | A flow whose headers are open (the default) has a source that takes headers from the wire (`https`, `rest`) and an outbound step that sends message headers (`https`, `rest` action), and the message gets there over steps known to keep its headers with no `removeheaders` step on the way: the caller's credentials go on. Add `headers: "scoped"` to the flow, or a `removeheaders` step; see [Headers at the endpoint boundary](#headers-at-the-endpoint-boundary) |
+
+```text
+$ dif validate --file nightly.dil
+nightly.dil:3:8: info exchange-step: flow nightly, step setoneway-1: the exchange is set in the middle of the flow
+    3 |     -> setoneway
+      |        ^^^^^^^^^
+   hint: a timer source is always one-way; remove this step
+nightly.dil:5:8: warning reply-unused: flow nightly, step return-1: the timer source is one-way, so nothing receives this reply
+    5 |     -> return(expression: "…")
+      |        ^^^^^^
+   hint: remove this step: nobody waits for the reply of a timer source
+nightly.dil: valid (structure and option schemas); the static checks found 1 warning, 1 note
+```
+
+for
+
+```text
+flow nightly {
+  timer:nightly(period: 86400000) as tick
+    -> setoneway
+    -> https:/report(connection: "erp") as send
+    -> return(expression: "done")
+}
+```
 
 What the checks know about a flow's messages:
 
@@ -2136,8 +2228,10 @@ the explanation of a code.
 What a step does to a message is data next to its registration
 (`steps/impl/effects.go`): the `Effect` of its `stepdef.Definition`, a function
 of its validated options that returns a `stepdef.Effect` (the body it needs and
-makes, the headers it reads, sets or may set, its effect per outbound link, and
-whether it stops the message). A step declares only what its implementation
+makes, the headers it reads, sets or may set, its effect per outbound link,
+whether it stops the message, fixes the reply (`Returns`, as `return`) or sets
+the exchange in the middle of the flow (`Exchange`, as `setoneway`)). The
+exchanges an endpoint supports are its definition's `Exchanges`. A step declares only what its implementation
 guarantees. A custom step registered with `api.RegisterStep` without an `Effect`
 is unknown to the checks; to take part, it sets one:
 
@@ -2367,7 +2461,7 @@ before. See the [language reference](docs/connections.md) and the
 ## First-class service contracts
 
 Declare named capabilities in `dil.core.services.service` with `exchangePattern` (`InOut` or
-`InOnly`), `dil.core.formats` contracts for `input`, `output`, and structured `error` faults
+`InOnly`; or `exchange`, `request-reply` or `one-way`, which means the same), `dil.core.formats` contracts for `input`, `output`, and structured `error` faults
 (including `text/plain` alongside JSON, XML, and CSV), and typed `inputHeaders` and
 `outputHeaders` (`string`, `number`, `boolean`, `array`, `object`, `any`, nullable `?`,
 `required`, and `default`).

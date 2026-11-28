@@ -10,6 +10,7 @@ import (
 	flowdef "dif/flows/definition"
 	flowimpl "dif/flows/impl"
 	"dif/internal/dilsyntax"
+	"dif/internal/flowcheck"
 	"dif/internal/mapping"
 	"dif/internal/program"
 	stepdef "dif/steps/definition"
@@ -88,6 +89,10 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 		return nil, err
 	}
 	validate := func(n *flowdef.Node) (stepdef.Processor, error) { return nil, validatePreparedNode(n) }
+	var calls []exchangeCall             // request-reply flowlinks, for exchange-mismatch
+	oneWay := map[string]*flowdef.Node{} // the flows whose source is one-way, by id: their source
+	byFlow := map[string]int{}           // the index of a flow's info in p.infos, by id
+	origins := map[string]string{}       // the document of a flow, by id
 	for _, entry := range r.Flows {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -139,6 +144,10 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 			return fail(fmt.Errorf("%s: flow %q: %w", entry.Origin, f.ID, err))
 		}
 		locate(info.Diagnostics, entry.Origin, r.SourceMaps[entry.Origin])
+		byFlow[f.ID], origins[f.ID] = len(p.infos), entry.Origin
+		if flowcheck.OneWay(steps.Endpoint(f.Source)) {
+			oneWay[f.ID] = f.Source
+		}
 		p.infos = append(p.infos, info)
 		p.bindings[f.ID] = f.Source.URI == "flowlink" || f.Source.URI == "flowlink-async"
 		if p.bindings[f.ID] {
@@ -164,6 +173,9 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 			if n.Kind != stepdef.Source && (n.URI == "flowlink" || n.URI == "flowlink-async") {
 				if id, ok := n.Options["targetFlowId"].(string); ok {
 					p.targets[f.ID] = append(p.targets[f.ID], id)
+					if ep := steps.Endpoint(n); ep != nil && ep.Exchange == stepdef.RequestReply {
+						calls = append(calls, exchangeCall{flow: f.ID, step: n.ID, target: id})
+					}
 				}
 			}
 			if n.Kind != stepdef.Source && n.URI == "service" {
@@ -189,7 +201,24 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 	if problems != nil {
 		return fail(nil)
 	}
+	for _, call := range calls {
+		src, ok := oneWay[call.target]
+		if !ok {
+			continue // not one-way, or not of this program (a flow of the host is not known here)
+		}
+		info := p.infos[byFlow[call.flow]]
+		ds := []Diagnostic{{Flow: call.flow, Step: call.step, Severity: SeverityWarning, Code: flowcheck.CodeExchangeMismatch,
+			Message: fmt.Sprintf("flowlink waits for the reply of flow %s, but its source %s is one-way: the step gets its own message back at once, not the outcome of that flow", call.target, src.ID),
+			Hint:    fmt.Sprintf(`set exchange: "one-way" on this step, or make source %s of flow %s request-reply`, src.ID, call.target)}}
+		locate(ds, origins[call.flow], r.SourceMaps[origins[call.flow]])
+		info.Diagnostics = append(info.Diagnostics, ds...)
+	}
 	return p, nil
+}
+
+// exchangeCall is a request-reply flowlink step of a flow to the flow target.
+type exchangeCall struct {
+	flow, step, target string
 }
 
 // CheckFlowLinks validates literal targets against this group and the host's

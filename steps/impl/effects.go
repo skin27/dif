@@ -37,7 +37,7 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"passthrough/action":          fixed(keepAll),
 	"delay/action":                fixed(keepAll),
 	"throttle/action":             fixed(keepAll),
-	"setrequestreply/action":      fixed(keepAll),
+	"setrequestreply/action":      fixed(stepdef.Effect{KeepBody: true, Headers: stepdef.HeadersKeep, Exchange: stepdef.RequestReply}),
 	"removetenantvariable/action": fixed(keepAll),
 	"setcookie/action":            fixed(keepAll),
 	"removecookie/action":         fixed(keepAll),
@@ -52,7 +52,7 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"smb/sink":                    fixed(keepAll),
 	"deadletter/sink":             fixed(keepAll),
 	"oauth2token/sink":            fixed(keepAll),
-	"setoneway/action":            fixed(stepdef.Effect{KeepBody: true, Headers: stepdef.HeadersKeep, Reply: true}),
+	"setoneway/action":            fixed(stepdef.Effect{KeepBody: true, Headers: stepdef.HeadersKeep, Reply: true, Exchange: stepdef.OneWay}),
 	"logger/action":               keepReading("language", "expression", false),
 	"settenantvariable/action":    keepReading("language", "value", false),
 	"simplevalidator/action": func(p stepdef.Params) *stepdef.Effect {
@@ -63,7 +63,7 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"guard/action": keepReading("language", "expression", true),
 	"return/action": func(p stepdef.Params) *stepdef.Effect {
 		e := keepAll
-		e.Reply = true
+		e.Reply, e.Returns = true, true
 		e.Reads = readsIn(optString(p, "language"), optString(p, "expression"), false)
 		return &e
 	},

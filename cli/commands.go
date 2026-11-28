@@ -167,6 +167,9 @@ func stepText(s api.StepInfo) string {
 	if s.Pattern != "" {
 		text += "PATTERN: " + s.Pattern + "\n"
 	}
+	if x := exchangeText(s); x != "" {
+		text += "EXCHANGE: " + x + "\n"
+	}
 	text += "\n" + s.Description + "\n\nOptions:"
 	if len(s.Options) == 0 {
 		return text + " none"
@@ -186,6 +189,25 @@ func stepText(s api.StepInfo) string {
 		rows[i] = []string{o.Name, o.Type, def, req, o.Description}
 	}
 	return text + "\n" + indent(renderTable([]string{"NAME", "TYPE", "DEFAULT", "REQUIRED", "DESCRIPTION"}, rows, nil, nil), "  ")
+}
+
+// exchangeText says which exchanges a step supports as an endpoint: the
+// default first, marked so when the flow chooses one with the option exchange,
+// or the sender's choice when it supports both without it. "" when the step
+// declares none.
+func exchangeText(s api.StepInfo) string {
+	if len(s.Exchanges) == 0 {
+		return ""
+	}
+	if len(s.Exchanges) == 1 {
+		return s.Exchanges[0]
+	}
+	for _, o := range s.Options {
+		if o.Name == "exchange" {
+			return s.Exchanges[0] + " (default), " + strings.Join(s.Exchanges[1:], ", ") + "; option exchange"
+		}
+	}
+	return strings.Join(s.Exchanges, ", ") + " (the sender's choice)"
 }
 
 // codesText returns the diagnostic codes as a table, with the first line of

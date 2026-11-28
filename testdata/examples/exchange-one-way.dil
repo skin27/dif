@@ -1,0 +1,11 @@
+# The exchange belongs to the endpoint. The rest source answers the client at
+# once with its request (202-style intake) and the flow goes on without it:
+# exchange: "one-way" is written once, on the source, which is the endpoint
+# that has the choice. It means the same as exchangePattern: "InOnly", and
+# replaces a setoneway step after the source. `dif catalog rest` shows the
+# exchanges of a step; see "Exchange patterns" in the README.
+
+flow intake {
+  rest(method: "post", path: "/orders", exchange: "one-way") as in
+    -> queue:orders
+}

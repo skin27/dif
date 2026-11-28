@@ -169,6 +169,12 @@ var explanations = map[string]string{
 		"Set the step's correlationKey, or partition the flow with partitionBy.",
 	flowcheck.CodeHeaderLeak: "a flow whose headers are open (the default) sends the headers a source took from the wire, such as an HTTPS request's, on to another system: the caller's Authorization, Cookie and every other header go along.\n" +
 		"Add headers: \"scoped\" to the flow (or its integration), so that only what the flow sets or changes, what forwardHeaders names and Content-Type go on; or put a removeheaders step before the call.",
+	flowcheck.CodeExchangeStep: "setoneway or setrequestreply (or an alias) sets the exchange in the middle of the flow; the exchange belongs to the endpoint.\n" +
+		"Set exchange: \"one-way\" on a source that has the choice (https, rest, flowlink), or reply early with return(detach: true); remove the step where the source decides it anyway. `dif catalog <step>` shows the exchanges of a step.",
+	flowcheck.CodeReplyUnused: "a return step fixes a reply in a flow whose source is one-way (a timer, file or mailbox, or a source set to exchange: \"one-way\"), so nobody receives it.\n" +
+		"Remove the step, or make the source request-reply where it has the choice. A `request` by hand from the shell still gets it.",
+	flowcheck.CodeExchangeMismatch: "a flowlink step waits for the reply (exchange request-reply, the default) of a flow whose source is one-way, so it gets its own message back at once instead of that flow's outcome.\n" +
+		"Set exchange: \"one-way\" on the flowlink step, or set the target flow's flowlink source to request-reply.",
 	CodeNotPermitted: "a step can touch something outside the process (an address, file or variable) that the policy does not grant.\n" +
 		"Grant it with an --allow-... option or in the policy file, or remove the step; `dif describe` lists each step's capabilities.",
 }
