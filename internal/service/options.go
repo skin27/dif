@@ -1,4 +1,5 @@
-// Package service hosts a fixed group of flows as a foreground service.
+// Package service hosts a group of flows as a foreground service: a fixed
+// group, or with Options.Watch the one its files hold at the moment.
 package service
 
 import (
@@ -23,6 +24,9 @@ const Usage = `Usage: dif run [options]
   --config PATH            Strict JSON service configuration
   --sha256 HEX             Expected digest (requires exactly one URL)
   --monitor-address ADDR   Read-only monitoring listener; disabled by default
+  --watch                  Reload the flows when a --file or --dir file is added,
+                           changed or deleted (run only)
+  --watch-interval 1s      How often --watch looks at the files
   --startup-timeout 30s    Total input loading and startup budget
   --shutdown-timeout 25s   Total drain and shutdown budget
   --fetch-timeout 10s      Per-document HTTP timeout
@@ -40,7 +44,10 @@ const Usage = `Usage: dif run [options]
 dif validate accepts these input options and positional filenames.
 Precedence: flags > DIF_* environment > config > defaults; --allow-* flags add
 to the grants of the configuration's permissions.
-Paths are relative to the process working directory. run requires explicit input flags.`
+Paths are relative to the process working directory. run requires explicit input flags.
+With --watch a change is validated first: a program that is not valid, not
+permitted or cannot be built is rejected and the running flows stay as they are;
+a valid one replaces all running flows in the same process. URLs are fetched once.`
 
 type Options struct {
 	MappingLimits   api.MappingLimits  `json:"mappingLimits,omitempty"`
@@ -56,6 +63,12 @@ type Options struct {
 	MaxBytes        int64              `json:"maxBytes"`
 	LogFormat       string             `json:"logFormat"`
 	Output          string             `json:"-"`
+
+	// Watch reloads the program when a file of Files or Dirs (or a document
+	// they import) is added, changed or deleted; WatchInterval is how often
+	// the files are looked at.
+	Watch         bool   `json:"watch"`
+	WatchInterval string `json:"watchInterval"`
 
 	// Permissions are the capabilities granted to the program, by kind; when
 	// present (even empty), or with Sandbox, everything else is denied.
@@ -82,6 +95,10 @@ func (f grantFlag) Set(s string) error {
 var allowFlags = map[string]string{
 	"allow-net": "net.connect", "allow-listen": "net.listen", "allow-fs-read": "fs.read", "allow-fs-write": "fs.write", "allow-env": "env",
 }
+
+// boolFlags are the flags that take no value, so that they do not take the
+// next argument as theirs.
+var boolFlags = map[string]bool{"sandbox": true, "watch": true}
 
 // Policy returns the policy of the permissions and the sandbox; nil when
 // there is neither, so that nothing is enforced.
@@ -123,7 +140,7 @@ func decode(data []byte, dst any) error {
 }
 
 func ParseOptions(args []string, getenv func(string) string, validation bool) (Options, error) {
-	o := Options{StartupTimeout: "30s", ShutdownTimeout: "25s", FetchTimeout: "10s", MaxBytes: 4 << 20, LogFormat: "json", Output: "text"}
+	o := Options{StartupTimeout: "30s", ShutdownTimeout: "25s", FetchTimeout: "10s", MaxBytes: 4 << 20, LogFormat: "json", Output: "text", WatchInterval: "1s"}
 	config := getenv("DIF_CONFIG")
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -135,7 +152,7 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		}
 		if strings.HasPrefix(a, "-") {
 			name, value, equals := strings.Cut(strings.TrimLeft(a, "-"), "=")
-			if name == "sandbox" {
+			if boolFlags[name] {
 				continue
 			}
 			if !equals {
@@ -188,6 +205,18 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		}
 		o.MaxBytes = n
 	}
+	if !validation {
+		if value := getenv("DIF_WATCH"); value != "" {
+			watch, err := strconv.ParseBool(value)
+			if err != nil {
+				return o, errors.New("DIF_WATCH must be true or false")
+			}
+			o.Watch = watch
+		}
+		if value := getenv("DIF_WATCH_INTERVAL"); value != "" {
+			o.WatchInterval = value
+		}
+	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Var(&listFlag{values: &o.Files}, "file", "file")
@@ -203,6 +232,9 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 	fs.StringVar(&o.LogFormat, "log-format", o.LogFormat, "format")
 	if validation {
 		fs.StringVar(&o.Output, "output", o.Output, "format")
+	} else {
+		fs.BoolVar(&o.Watch, "watch", o.Watch, "watch")
+		fs.StringVar(&o.WatchInterval, "watch-interval", o.WatchInterval, "duration")
 	}
 	fs.BoolVar(&o.Sandbox, "sandbox", o.Sandbox, "sandbox")
 	for name, kind := range allowFlags {
@@ -221,7 +253,7 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 				return o, fmt.Errorf("unknown option --%s", name)
 			}
 			flags = append(flags, a)
-			if !strings.Contains(a, "=") && name != "sandbox" {
+			if !strings.Contains(a, "=") && !boolFlags[name] {
 				i++
 				if i == len(args) {
 					return o, fmt.Errorf("--%s needs a value", name)
@@ -270,6 +302,14 @@ func (o Options) Validate() error {
 		d, err := time.ParseDuration(v)
 		if err != nil || d <= 0 {
 			return errors.New("timeouts must be positive Go durations, such as 30s")
+		}
+	}
+	if o.Watch {
+		if len(o.Files)+len(o.Dirs) == 0 {
+			return errors.New("watch requires at least one --file or --dir")
+		}
+		if d, err := time.ParseDuration(o.WatchInterval); err != nil || d <= 0 {
+			return errors.New("watch-interval must be a positive Go duration, such as 1s")
 		}
 	}
 	if o.MaxBytes <= 0 || o.MaxBytes > 64<<20 {

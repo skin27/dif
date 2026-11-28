@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,8 +26,11 @@ type Service struct {
 	options                  Options
 	logger                   *slog.Logger
 	mu                       sync.RWMutex
-	runners                  []*engine.Runner
+	runners                  []*engine.Runner // of the generation that runs
+	inputs                   map[string]bool  // the channels its flows consume
 	ready, started, stopping bool
+	swapping                 bool          // a reload is replacing the generation
+	reload                   *reloadStatus // nil without Watch
 	work                     engine.Work
 	runtime                  *api.Runtime
 	stomp                    *api.STOMPServer
@@ -108,21 +112,29 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	}()
 	// Constructors are user-extensible and may not support cancellation. Bound
 	// the wait without publishing or starting any partially constructed flows.
-	type prepared struct {
-		runners []*engine.Runner
-		err     error
+	preparation := make(chan candidate, 1)
+	var before stamps
+	beforeOK := false
+	if s.options.Watch {
+		before, beforeOK = scanInputs(s.options, nil)
 	}
-	preparation := make(chan prepared, 1)
-	go func() { runners, err := s.prepare(startup); preparation <- prepared{runners, err} }()
+	// A watching service starts with no flows when its directories are empty.
+	go func() {
+		gen, err := s.prepare(startup, resolveMode{allowEmpty: s.options.Watch})
+		preparation <- candidate{gen, err}
+	}()
 	var err error
+	var current *generation
 	select {
 	case result := <-preparation:
 		err = result.err
+		if staged, ok := err.(*stageError); ok {
+			err = staged.err
+		}
 		if err == nil {
-			s.mu.Lock()
-			s.runners = result.runners
-			s.mu.Unlock()
-			err = s.start(startup)
+			current = result.gen
+			s.setGeneration(current)
+			err = s.startRunners(startup, current.runners)
 		}
 	case <-startup.Done():
 		err = startup.Err()
@@ -132,39 +144,26 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		err = s.startSTOMP(stompServer)
 	}
 	if err == nil {
+		var w *watcher
 		s.mu.Lock()
 		s.started = true
 		s.ready = true
+		if s.options.Watch {
+			s.reload = &reloadStatus{Generation: 1, Time: time.Now().UTC().Format(time.RFC3339), Result: reloadOK}
+		}
 		s.mu.Unlock()
-		s.logger.Info("service ready", "flows", len(s.runners))
-		failures := make(chan error, len(s.runners))
-		watchDone := make(chan struct{})
-		for _, r := range s.runners {
-			go func() {
-				select {
-				case <-r.SourceFailed():
-					failures <- fmt.Errorf("flow %q source failed", r.ID())
-				case <-r.SourceDone():
-					if r.SourceError() != nil {
-						failures <- fmt.Errorf("flow %q source failed", r.ID())
-					} else {
-						s.logger.Info("source completed", "flow_id", r.ID())
-					}
-				case <-watchDone:
-				}
-			}()
+		if s.options.Watch {
+			s.logger.Info("service ready", "flows", len(current.runners), "generation", 1)
+			// What the program was built from; when the files changed while it
+			// was, the first stable scan is loaded.
+			after, afterOK := scanInputs(s.options, nil)
+			base, baseOK := scanInputs(s.options, current.documents)
+			w = newWatcher(s.options, s.logger)
+			w.loaded(current.documents, base, beforeOK && afterOK && baseOK && slices.Equal(before, after))
+		} else {
+			s.logger.Info("service ready", "flows", len(s.runners))
 		}
-		select {
-		case <-ctx.Done():
-		case <-runtime.Failed():
-			err = runtime.Err()
-		case err = <-failures:
-		case <-monitorFailure:
-			err = errors.New("monitor listener failed")
-		case <-stompDone:
-			err = fmt.Errorf("STOMP listener failed: %w", stompServer.Err())
-		}
-		close(watchDone)
+		err = s.supervise(ctx, current, runtime, monitorFailure, stompServer, stompDone, w)
 	} else if ctx.Err() != nil {
 		err = nil
 	}
@@ -200,10 +199,55 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	return errors.Join(err, drainErr)
 }
 
-func (s *Service) prepare(ctx context.Context) ([]*engine.Runner, error) {
-	docs, err := Resolve(ctx, s.options)
+// generation is one loaded program: the runners of its flows, built and
+// stopped until startRunners. A watching service replaces it on a reload.
+type generation struct {
+	runners   []*engine.Runner
+	inputs    map[string]bool // the channels its flows consume
+	documents []string        // its local documents, imports too: what a watcher looks at
+	remote    []Document      // its URL documents, used again by a reload
+}
+
+// candidate is the outcome of preparing a generation.
+type candidate struct {
+	gen *generation
+	err error
+}
+
+// stageError is an error of prepare with the stage that failed, and for a
+// refusal by the policy its diagnostics. It reads as the error it wraps.
+type stageError struct {
+	stage       string
+	diagnostics []api.Diagnostic
+	err         error
+}
+
+func (e *stageError) Error() string { return e.err.Error() }
+func (e *stageError) Unwrap() error { return e.err }
+
+// prepare resolves, validates and builds a generation without starting it or
+// touching the one that runs. Its errors are stageErrors.
+func (s *Service) prepare(ctx context.Context, mode resolveMode) (*generation, error) {
+	docs, err := resolveContext(ctx, s.options, mode)
 	if err != nil {
-		return nil, err
+		return nil, &stageError{stage: stageResolve, err: err}
+	}
+	gen := &generation{inputs: map[string]bool{}}
+	if len(docs) == 0 {
+		return gen, ctx.Err() // a watching service without flow files
+	}
+	for _, d := range docs {
+		if d.path == "" {
+			gen.remote = append(gen.remote, Document{Name: d.Name, Data: d.Data})
+		}
+	}
+	if mode.allowEmpty {
+		// Documents without a flow, such as a library whose flows were
+		// deleted: nothing to run, as without flow files.
+		if info := docs[0].Program.Info(); len(info.Flows) == 0 {
+			gen.documents = localDocuments(info, gen.remote)
+			return gen, ctx.Err()
+		}
 	}
 	var runners []*engine.Runner
 	loaded, err := docs[0].Program.Load(ctx, s.runtime, func(id string, res *api.Result, err error) {
@@ -224,7 +268,11 @@ func (s *Service) prepare(ctx context.Context) ([]*engine.Runner, error) {
 		}
 	}, nil)
 	if err != nil {
-		return nil, err
+		staged := &stageError{stage: stageLoad, err: err}
+		if ds := docs[0].Program.Info().CheckPolicy(s.policy); len(ds) > 0 {
+			staged.stage, staged.diagnostics = stagePolicy, ds
+		}
+		return nil, staged
 	}
 	for _, flow := range loaded.Flows {
 		flow.SetLogger(slog.NewLogLogger(s.logger.With("flow_id", flow.ID()).Handler(), slog.LevelInfo))
@@ -251,11 +299,28 @@ func (s *Service) prepare(ctx context.Context) ([]*engine.Runner, error) {
 				if s.runtime != nil && strings.HasPrefix(target, "topic:") && s.runtime.ServedTopic(strings.TrimPrefix(target, "topic:")) {
 					continue
 				}
-				return nil, fmt.Errorf("flow %q requires a local consumer for %q", r.ID(), target)
+				return nil, &stageError{stage: stageConsumers, err: fmt.Errorf("flow %q requires a local consumer for %q", r.ID(), target)}
 			}
 		}
 	}
-	return runners, ctx.Err()
+	gen.runners = runners
+	for channel := range consumers {
+		gen.inputs[channel] = true
+	}
+	gen.documents = localDocuments(loaded.Info, gen.remote)
+	return gen, ctx.Err()
+}
+
+// localDocuments returns the documents of a program that are files: its
+// inputs and what they import, without the URL documents.
+func localDocuments(info *api.ProgramInfo, remote []Document) []string {
+	var paths []string
+	for _, d := range info.Documents {
+		if !slices.ContainsFunc(remote, func(r Document) bool { return r.Name == d.Name }) {
+			paths = append(paths, d.Name)
+		}
+	}
+	return paths
 }
 
 // stompServer prepares the listener of the served channels, or returns nil
@@ -296,15 +361,15 @@ func (s *Service) stompServer(runtime *api.Runtime) (*api.STOMPServer, error) {
 // counts as queued work when a flow consumes its channel; a memory queue that
 // only clients consume holds nothing the drain could finish.
 func (s *Service) startSTOMP(srv *api.STOMPServer) error {
-	inputs := map[string]bool{}
-	for _, r := range s.runners {
-		if input, _ := r.LocalChannels(); input != "" {
-			inputs[input] = true
-		}
-	}
 	tracked := stepdef.WithWorkTracker(context.Background(), &s.work)
 	srv.Track = func(channel string) func() {
-		if strings.HasPrefix(channel, "queue:") && !inputs[channel] {
+		// The generation that runs says which queues a flow consumes. While a
+		// reload replaces it, what arrives waits in its channel for the new
+		// flows and is not work the drain of the old ones could finish.
+		s.mu.RLock()
+		untracked := s.swapping || strings.HasPrefix(channel, "queue:") && !s.inputs[channel]
+		s.mu.RUnlock()
+		if untracked {
 			return func() {}
 		}
 		return stepdef.TrackWork(tracked, true)
@@ -316,22 +381,41 @@ func (s *Service) startSTOMP(srv *api.STOMPServer) error {
 	return nil
 }
 
-func (s *Service) start(ctx context.Context) error {
-	return engine.StartGroup(stepdef.WithWorkTracker(api.WithPolicy(ctx, s.policy), &s.work), s.runners)
+// setGeneration publishes the generation that runs (or is about to).
+func (s *Service) setGeneration(gen *generation) {
+	s.mu.Lock()
+	s.runners, s.inputs = gen.runners, gen.inputs
+	s.mu.Unlock()
 }
+
+func (s *Service) startRunners(ctx context.Context, runners []*engine.Runner) error {
+	return engine.StartGroup(stepdef.WithWorkTracker(api.WithPolicy(ctx, s.policy), &s.work), runners)
+}
+
+// drain stops the generation that runs; see drainRunners.
 func (s *Service) drain(ctx context.Context, started bool) error {
+	s.mu.RLock()
+	runners := s.runners
+	s.mu.RUnlock()
+	return s.drainRunners(ctx, runners, started)
+}
+
+// drainRunners stops runners within ctx: external sources first, then the
+// accepted work drains while internal consumers still run, then everything
+// stops. At the deadline what remains is cancelled. Runners that were never
+// started (started false) are only cancelled; runners that already stopped
+// are left as they are.
+func (s *Service) drainRunners(ctx context.Context, runners []*engine.Runner, started bool) error {
 	if !started {
-		for _, r := range s.runners {
-			r.Cancel()
-		}
+		cancelRunners(runners)
 	} else {
-		for _, r := range s.runners {
+		for _, r := range runners {
 			input, _ := r.LocalChannels()
 			if input == "" {
 				r.StopSource()
 			}
 		}
-		for _, r := range s.runners {
+		for _, r := range runners {
 			input, _ := r.LocalChannels()
 			if input != "" {
 				continue
@@ -339,36 +423,59 @@ func (s *Service) drain(ctx context.Context, started bool) error {
 			select {
 			case <-r.SourceDone():
 			case <-ctx.Done():
-				s.cancelAll()
+				cancelRunners(runners)
 				return ctx.Err()
 			}
 		}
 		if err := s.work.Wait(ctx); err != nil {
-			s.cancelAll()
+			cancelRunners(runners)
 			return err
 		}
 	}
-	results := make(chan error, len(s.runners))
-	for _, r := range s.runners {
+	results := make(chan error, len(runners))
+	for _, r := range runners {
 		go func() { results <- r.StopContext(ctx) }()
 	}
 	var errs []error
-	for range s.runners {
+	for range runners {
 		select {
 		case err := <-results:
 			if err != nil {
 				errs = append(errs, err)
 			}
 		case <-ctx.Done():
-			s.cancelAll()
+			cancelRunners(runners)
 			return ctx.Err()
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (s *Service) cancelAll() {
-	for _, r := range s.runners {
+func cancelRunners(runners []*engine.Runner) {
+	for _, r := range runners {
 		r.Cancel()
 	}
+}
+
+// watchFailures reports a failure of a source of runners on the channel it
+// returns, and logs a source that completes, until stop is called.
+func (s *Service) watchFailures(runners []*engine.Runner) (failures <-chan error, stop func()) {
+	failed := make(chan error, len(runners))
+	watchDone := make(chan struct{})
+	for _, r := range runners {
+		go func() {
+			select {
+			case <-r.SourceFailed():
+				failed <- fmt.Errorf("flow %q source failed", r.ID())
+			case <-r.SourceDone():
+				if r.SourceError() != nil {
+					failed <- fmt.Errorf("flow %q source failed", r.ID())
+				} else {
+					s.logger.Info("source completed", "flow_id", r.ID())
+				}
+			case <-watchDone:
+			}
+		}()
+	}
+	return failed, sync.OnceFunc(func() { close(watchDone) })
 }
