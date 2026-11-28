@@ -109,8 +109,33 @@ func (r *Runner) Trace(ctx context.Context, msg message.Message) (*Result, *Trac
 	if logger != nil {
 		ctx = stepdef.WithLogger(ctx, logger)
 	}
-	tr := NewTrace()
-	res, err := Run(WithTrace(ctx, tr), r.flow, msg)
+	tr := TraceFrom(ctx)
+	if tr == nil {
+		tr = NewTrace()
+		ctx = WithTrace(ctx, tr)
+	}
+	res, err := Run(ctx, r.flow, msg)
+	return res, tr, err
+}
+
+// Debug runs msg once through the flow with an opt-in Debugger and step-diff
+// Trace attached, bypassing the live source processor.
+func (r *Runner) Debug(ctx context.Context, msg message.Message, dbg Debugger) (*Result, *Trace, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	r.mu.Lock()
+	logger := r.logger
+	r.mu.Unlock()
+	if logger != nil {
+		ctx = stepdef.WithLogger(ctx, logger)
+	}
+	tr := TraceFrom(ctx)
+	if tr == nil {
+		tr = NewTrace()
+		ctx = WithTrace(ctx, tr)
+	}
+	res, err := Run(WithDebugger(ctx, dbg), r.flow, msg)
 	return res, tr, err
 }
 

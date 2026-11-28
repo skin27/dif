@@ -64,17 +64,21 @@ type Result struct {
 	// steps and options of a document of DIL text are written; DIL JSON
 	// documents have none.
 	SourceMaps map[string]*dilsyntax.SourceMap
+	// SourceTexts holds the original DIL text bytes by document name for
+	// documents compiled from DIL text; DIL JSON documents have none.
+	SourceTexts map[string][]byte
 }
 
 type node struct {
-	key      string
-	name     string
-	doc      *flowimpl.Document
-	sources  *dilsyntax.SourceMap // nil for DIL JSON
-	imports  map[string]*node
-	info     DocumentInfo
-	visiting bool
-	height   int // longest import path below this document
+	key        string
+	name       string
+	doc        *flowimpl.Document
+	sources    *dilsyntax.SourceMap // nil for DIL JSON
+	sourceText []byte               // original DIL text when sources != nil
+	imports    map[string]*node
+	info       DocumentInfo
+	visiting   bool
+	height     int // longest import path below this document
 }
 type resolver struct {
 	ctx    context.Context
@@ -154,10 +158,18 @@ func Resolve(ctx context.Context, sources []Source, limits Limits) (*Result, err
 			return nil, err
 		}
 	}
-	result := &Result{Documents: []DocumentInfo{}, Flows: []Entry{}, SourceMaps: map[string]*dilsyntax.SourceMap{}}
+	result := &Result{
+		Documents:   []DocumentInfo{},
+		Flows:       []Entry{},
+		SourceMaps:  map[string]*dilsyntax.SourceMap{},
+		SourceTexts: map[string][]byte{},
+	}
 	for _, n := range r.order {
 		if n.sources != nil {
 			result.SourceMaps[n.name] = n.sources
+			if len(n.sourceText) > 0 {
+				result.SourceTexts[n.name] = n.sourceText
+			}
 		}
 		imports := map[string]*flowimpl.Document{}
 		for alias, dep := range n.imports {
@@ -331,15 +343,20 @@ func (r *resolver) visit(key string, source Source, depth int) (*node, error) {
 	}
 	// A .dil file, or bytes that are DIL text, are compiled to DIL JSON; errors
 	// name the document.
+	raw := data
 	data, sources, err := dilsyntax.DocumentWithMap(source.Name, source.Path, data)
 	if err != nil {
 		return nil, err
+	}
+	var sourceText []byte
+	if sources != nil {
+		sourceText = append([]byte(nil), raw...)
 	}
 	doc, err := flowimpl.DecodeDocument(data)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", source.Name, err)
 	}
-	n := &node{key: key, name: source.Name, doc: doc, sources: sources, imports: map[string]*node{}, visiting: true}
+	n := &node{key: key, name: source.Name, doc: doc, sources: sources, sourceText: sourceText, imports: map[string]*node{}, visiting: true}
 	n.info = DocumentInfo{Name: n.name, Imports: []Dependency{}, Integrations: doc.Integrations()}
 	r.nodes[key] = n
 	r.order = append(r.order, n)

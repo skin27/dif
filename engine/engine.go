@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -93,8 +94,14 @@ func executeWith(ctx context.Context, f *flowdef.Flow, msg message.Message, repl
 		ctx = stepdef.WithReturn(ctx, replies.returnReply)
 		replies.ctx = ctx
 	}
+	dbg := DebuggerFrom(ctx)
+	var debugMu *sync.Mutex
+	if dbg != nil {
+		debugMu = &sync.Mutex{}
+	}
 	r := &run{
 		ctx:      ctx,
+		flowID:   f.ID,
 		contract: f.Contract,
 		trail:    []string{f.Source.Kind + ":" + f.Source.ID},
 		errh:     f.Error,
@@ -102,6 +109,8 @@ func executeWith(ctx context.Context, f *flowdef.Flow, msg message.Message, repl
 		replies:  replies,
 		stepObs:  stepObs,
 		trace:    TraceFrom(ctx),
+		debugger: dbg,
+		debugMu:  debugMu,
 	} // the source produced msg
 	res, err := r.flow(ctx, f, msg)
 	if replies != nil {
@@ -183,7 +192,21 @@ func release(ctx context.Context, f *flowdef.Flow, at *flowdef.Node, msg message
 func releaseWith(ctx context.Context, f *flowdef.Flow, at *flowdef.Node, msg message.Message, stepObs *stepObserver) (*Result, error) {
 	msg.EnsureIdentity()
 	delete(msg, message.ExchangePattern) // the sender of the messages it comes from is not waiting for it
-	r := &run{trail: []string{at.Kind + ":" + at.ID}, errh: f.Error, matched: f.Handlers, stepObs: stepObs, trace: TraceFrom(ctx)}
+	dbg := DebuggerFrom(ctx)
+	var debugMu *sync.Mutex
+	if dbg != nil {
+		debugMu = &sync.Mutex{}
+	}
+	r := &run{
+		flowID:   f.ID,
+		trail:    []string{at.Kind + ":" + at.ID},
+		errh:     f.Error,
+		matched:  f.Handlers,
+		stepObs:  stepObs,
+		trace:    TraceFrom(ctx),
+		debugger: dbg,
+		debugMu:  debugMu,
+	}
 	n, err := nextStep(at)
 	if err != nil {
 		return nil, err
@@ -223,15 +246,19 @@ func releasers(f *flowdef.Flow) []*flowdef.Node {
 
 // run is the state of one message execution (or one parallel branch).
 type run struct {
-	ctx      context.Context
-	contract *flowdef.Contract
-	trail    []string
-	errh     *flowdef.ErrorHandler   // the default error handler; nil if none
-	matched  []*flowdef.ErrorHandler // handlers for particular failures, tried before errh
-	replies  *replyState             // shared thread-safe reply coordinator; nil when nobody waits for a reply
-	stepObs  *stepObserver           // step-level event observer; nil when nobody listens
-	trace    *Trace                  // opt-in step-diff tracer; nil when not tracing
-	detached bool                    // true inside detached wiretap, after or onError paths
+	ctx       context.Context
+	flowID    string
+	contract  *flowdef.Contract
+	trail     []string
+	trailBase []string                // read-only prefix inherited by parallel/detached sub-runs when debugging
+	errh      *flowdef.ErrorHandler   // the default error handler; nil if none
+	matched   []*flowdef.ErrorHandler // handlers for particular failures, tried before errh
+	replies   *replyState             // shared thread-safe reply coordinator; nil when nobody waits for a reply
+	stepObs   *stepObserver           // step-level event observer; nil when nobody listens
+	trace     *Trace                  // opt-in step-diff tracer; nil when not tracing
+	debugger  Debugger                // opt-in step-through debugger; nil when not debugging
+	debugMu   *sync.Mutex             // serializes debugger callbacks across parallel branches
+	detached  bool                    // true inside detached wiretap, after or onError paths
 }
 
 // returned is the reply a return step fixed.
@@ -480,12 +507,64 @@ func elapsedSince(timed bool, start time.Time) time.Duration {
 // runDetached runs a detached observer chain (after or onError) on a copy of
 // the message. Failures are logged and never affect the main message or reply.
 func (r *run) runDetached(ctx context.Context, owner *flowdef.Node, hook string, target *flowdef.Node, msg message.Message) {
-	sub := &run{ctx: ctx, trace: r.trace, detached: true}
+	var trailBase []string
+	if r.debugger != nil {
+		trailBase = r.currentTrail()
+	}
+	sub := &run{
+		ctx:       ctx,
+		flowID:    r.flowID,
+		trailBase: trailBase,
+		trace:     r.trace,
+		debugger:  r.debugger,
+		debugMu:   r.debugMu,
+		detached:  true,
+	}
 	_, err := sub.path(ctx, target, msg)
 	r.trail = append(r.trail, sub.trail...)
 	if err != nil {
 		stepdef.Logger(ctx).Printf("step %s: %s observer %s failed: %v", owner.ID, hook, target.ID, err)
 	}
+}
+
+func (r *run) currentTrail() []string {
+	if len(r.trailBase) == 0 {
+		return slices.Clone(r.trail)
+	}
+	out := make([]string, 0, len(r.trailBase)+len(r.trail))
+	out = append(out, r.trailBase...)
+	out = append(out, r.trail...)
+	return out
+}
+
+func (r *run) debugBeforeStep(ctx context.Context, n *flowdef.Node, msg message.Message) DebugAction {
+	r.debugMu.Lock()
+	defer r.debugMu.Unlock()
+	snap, _ := snapshotValue(msg).(message.Message)
+	return r.debugger.BeforeStep(ctx, StepEvent{
+		FlowID:   r.flowID,
+		StepID:   n.ID,
+		Kind:     n.Kind,
+		URI:      n.URI,
+		Message:  snap,
+		Trail:    r.currentTrail(),
+		Detached: r.detached,
+	})
+}
+
+func (r *run) debugOnStepError(ctx context.Context, n *flowdef.Node, msg message.Message, err error, attempts int) DebugAction {
+	r.debugMu.Lock()
+	defer r.debugMu.Unlock()
+	snap, _ := snapshotValue(msg).(message.Message)
+	return r.debugger.OnStepError(ctx, StepErrorEvent{
+		FlowID:   r.flowID,
+		StepID:   n.ID,
+		Kind:     n.Kind,
+		URI:      n.URI,
+		Err:      err,
+		Attempts: attempts,
+		Message:  snap,
+	})
 }
 
 func (r *run) recordTrace(n *flowdef.Node, elapsed time.Duration, beforeBody any, beforeHeaders map[string]any, afterMsg message.Message, stepErr error) {
@@ -518,10 +597,20 @@ func (r *run) recordTrace(n *flowdef.Node, elapsed time.Duration, beforeBody any
 	})
 }
 
-// failStep records a step failure after attempts tries: emits step.failed if
-// observed, invokes any detached OnError observer chains with error and timing
-// metadata, and returns the StepError for flow-level error handling.
+// failStep records a step failure after attempts tries: notifies any attached
+// debugger before handing off to an error route, emits step.failed if observed,
+// invokes any detached OnError observer chains with error and timing metadata,
+// and returns the StepError for flow-level error handling.
 func (r *run) failStep(ctx context.Context, n *flowdef.Node, msg message.Message, err error, elapsed time.Duration, attempts int) (message.Message, error) {
+	if r.debugger != nil && ctx.Err() == nil {
+		act := r.debugOnStepError(ctx, n, msg, err, attempts)
+		if act.Kind == DebugAbort {
+			return nil, fmt.Errorf("step %s: %w", n.ID, debugAbortError{})
+		}
+		if act.Message != nil {
+			msg = act.Message
+		}
+	}
 	se := &StepError{Step: n.ID, Message: msg, Err: err, URI: n.URI, Attempts: attempts}
 	if r.stepObs != nil {
 		r.stepObs.failed(n.ID, n.URI, elapsed, se)
@@ -547,6 +636,15 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 	for n != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("step %s: %w", n.ID, err)
+		}
+		if r.debugger != nil {
+			act := r.debugBeforeStep(ctx, n, msg)
+			if act.Kind == DebugAbort {
+				return nil, fmt.Errorf("step %s: %w", n.ID, debugAbortError{})
+			}
+			if act.Message != nil {
+				msg = act.Message
+			}
 		}
 		enter(msg, n.Kind, n.ID)
 
@@ -760,8 +858,8 @@ func (r *run) runRoutes(ctx context.Context, n *flowdef.Node, msg message.Messag
 				stepdef.Logger(ctx).Printf("step %s: detached route to link %d failed: %v", n.ID, rt.Next, err)
 			}
 		case gather:
-			if err != nil && ctx.Err() != nil {
-				return nil, nil, err // a forced stop is not an outcome
+			if err != nil && (ctx.Err() != nil || errors.Is(err, ErrDebugAborted)) {
+				return nil, nil, err // a forced stop or debug abort is not an outcome
 			}
 			outcomes = append(outcomes, stepdef.Outcome{Message: res, Err: err})
 		case err != nil:
@@ -837,8 +935,13 @@ func (r *run) runRoutesParallel(ctx context.Context, n *flowdef.Node, msg messag
 		wg            sync.WaitGroup
 	)
 
+	var baseTrail []string
+	if r.debugger != nil {
+		baseTrail = r.currentTrail()
+	}
+
 	for i, rt := range parallel {
-		if policy.FailFast && groupCtx.Err() != nil {
+		if (policy.FailFast || r.debugger != nil) && groupCtx.Err() != nil {
 			results[i] = branchResult{err: groupCtx.Err(), cancelledBySibling: ctx.Err() == nil}
 			continue
 		}
@@ -860,17 +963,32 @@ func (r *run) runRoutesParallel(ctx context.Context, n *flowdef.Node, msg messag
 				defer branchCancel()
 			}
 			sub := &run{
-				ctx:      branchCtx,
-				contract: r.contract,
-				errh:     r.errh,
-				matched:  r.matched,
-				replies:  r.replies,
-				stepObs:  r.stepObs,
-				trace:    r.trace,
-				detached: r.detached || route.Detached,
+				ctx:       branchCtx,
+				flowID:    r.flowID,
+				contract:  r.contract,
+				trailBase: baseTrail,
+				errh:      r.errh,
+				matched:   r.matched,
+				replies:   r.replies,
+				stepObs:   r.stepObs,
+				trace:     r.trace,
+				debugger:  r.debugger,
+				debugMu:   r.debugMu,
+				detached:  r.detached || route.Detached,
 			}
 			out, err := sub.path(branchCtx, n.Next[route.Next], route.Message)
 			res := branchResult{out: out, err: err, trail: sub.trail}
+			if errors.Is(err, ErrDebugAborted) {
+				failFastMu.Lock()
+				if !failFastFired {
+					failFastFired = true
+					failFastErr = err
+				}
+				failFastMu.Unlock()
+				groupCancel()
+				results[idx] = res
+				return
+			}
 			if err != nil && !route.Detached && policy.FailFast {
 				siblingCanceled := ctx.Err() == nil && groupCtx.Err() != nil &&
 					!errors.Is(branchCtx.Err(), context.DeadlineExceeded) &&
@@ -903,6 +1021,9 @@ func (r *run) runRoutesParallel(ctx context.Context, n *flowdef.Node, msg messag
 	var firstErr error
 	for i, rt := range parallel {
 		res := results[i]
+		if errors.Is(res.err, ErrDebugAborted) {
+			return nil, nil, res.err
+		}
 		switch {
 		case rt.Detached:
 			if res.err != nil {

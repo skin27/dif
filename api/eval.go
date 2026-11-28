@@ -116,69 +116,12 @@ func ExecInline(ctx context.Context, dilChain string, msg Message) (*Result, *en
 // source processor, and runs one message through it with step tracing enabled.
 // When flowID is empty, the program must contain exactly one flow.
 func (p *PreparedProgram) TraceFlow(ctx context.Context, flowID string, body any, hasBody bool, headers map[string]any) (string, *Result, *engine.Trace, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if p == nil || p.resolved == nil || len(p.resolved.Flows) == 0 {
-		return "", nil, nil, fmt.Errorf("program contains no flows")
-	}
-	var targetIdx = -1
-	if flowID == "" {
-		if len(p.resolved.Flows) > 1 {
-			ids := make([]string, len(p.resolved.Flows))
-			for i, e := range p.resolved.Flows {
-				ids[i] = e.Plan.ID
-			}
-			slices.Sort(ids)
-			return "", nil, nil, fmt.Errorf("multiple flows found (%s); specify one with --flow", strings.Join(ids, ", "))
-		}
-		targetIdx = 0
-	} else {
-		for i, e := range p.resolved.Flows {
-			if e.Plan.ID == flowID {
-				targetIdx = i
-				break
-			}
-		}
-		if targetIdx < 0 {
-			return "", nil, nil, fmt.Errorf("flow %q not found", flowID)
-		}
-	}
-	entry := p.resolved.Flows[targetIdx]
-	rt, err := newHermeticRuntime(p)
-	if err != nil {
-		return entry.Plan.ID, nil, nil, err
-	}
-	defer rt.Close()
-	f, err := entry.Plan.Build(func(n *flowdef.Node) (stepdef.Processor, error) {
-		if n.Kind == stepdef.Source {
-			return noopSourceProcessor{}, nil
-		}
-		return steps.ProcessorWithParams(n, stepdef.Params{
-			stepimpl.ChannelRuntimeKey: rt.channels,
-			stepimpl.FlowRuntimeKey:    n.Flow,
-		})
+	return p.TraceFlowWithOptions(ctx, TraceOptions{
+		FlowID:  flowID,
+		Body:    body,
+		HasBody: hasBody,
+		Headers: headers,
 	})
-	if err != nil {
-		return entry.Plan.ID, nil, nil, fmt.Errorf("flow %q initialization failed: %w", entry.Plan.ID, err)
-	}
-	in := message.New(nil)
-	delete(in, message.CorrelationID)
-	for k, v := range f.Input {
-		if !message.IsMetadata(k) {
-			in[k] = cloneAny(v)
-		}
-	}
-	if hasBody {
-		in[message.Body] = cloneAny(body)
-	}
-	for k, v := range headers {
-		in[k] = cloneAny(v)
-	}
-	in.EnsureIdentity()
-	tr := engine.NewTrace()
-	res, err := engine.Run(engine.WithTrace(ctx, tr), f, in)
-	return entry.Plan.ID, res, tr, err
 }
 
 func valueTypeName(v any) string {

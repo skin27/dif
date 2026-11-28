@@ -96,26 +96,45 @@ func runTestUtility(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// runTraceUtility executes `dif trace <file> [--flow id] [--body text] [--header k=v]... [--output text|json]`.
+// runTraceUtility executes `dif trace <file> [--flow id] [--test name] [--body text] [--header k=v]... [--mock stepId=body]... [--mock-error stepId=msg]... [--output text|json]`.
 func runTraceUtility(args []string, stdout, stderr io.Writer) int {
 	doc, _ := findCommand("trace")
 	fs := flag.NewFlagSet("trace", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprintln(stderr, commandHelp(doc)) }
 	var (
-		flowID  string
-		body    string
-		hasBody bool
-		output  = "text"
-		headers headerFlag
+		flowID   string
+		testName string
+		body     string
+		hasBody  bool
+		output   = "text"
+		headers  headerFlag
+		mocks    []api.DebugMock
 	)
 	fs.StringVar(&flowID, "flow", "", "Flow id to trace when a file defines more than one flow")
+	fs.StringVar(&testName, "test", "", "Declarative test name to load input and mocks from")
 	fs.Func("body", "Override the input message body", func(v string) error {
 		body = v
 		hasBody = true
 		return nil
 	})
 	fs.Var(&headers, "header", "Set an input message header as key=value (repeatable)")
+	fs.Func("mock", "Mock a step response as stepId=body (repeatable)", func(v string) error {
+		m, err := parseMockBodyFlag(v)
+		if err != nil {
+			return err
+		}
+		mocks = append(mocks, m)
+		return nil
+	})
+	fs.Func("mock-error", "Mock a step failure as stepId=message (repeatable)", func(v string) error {
+		m, err := parseMockErrorFlag(v)
+		if err != nil {
+			return err
+		}
+		mocks = append(mocks, m)
+		return nil
+	})
 	fs.StringVar(&output, "output", "text", "Output format: text or json")
 
 	options, positionals, helpShown, code := splitUtilityArgs(args, fs, doc, stdout, stderr)
@@ -143,7 +162,14 @@ func runTraceUtility(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Error:", err)
 		return 1
 	}
-	resolvedID, res, tr, runErr := prepared.TraceFlow(context.Background(), flowID, body, hasBody, headers.values)
+	resolvedID, res, tr, runErr := prepared.TraceFlowWithOptions(context.Background(), api.TraceOptions{
+		FlowID:   flowID,
+		TestName: testName,
+		Body:     body,
+		HasBody:  hasBody,
+		Headers:  headers.values,
+		Mocks:    mocks,
+	})
 	if tr == nil && runErr != nil {
 		fmt.Fprintln(stderr, "Error:", runErr)
 		return 1

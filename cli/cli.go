@@ -36,7 +36,8 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 	scratch := message.New(nil)
 
 	var logsMu sync.Mutex
-	logs := map[string]*flowLog{} // by flow id
+	logs := map[string]*flowLog{}                 // by flow id
+	programs := map[string]*api.PreparedProgram{} // by flow id, for debugger `where` source lookup
 	flowLogOf := func(id string) (*flowLog, error) {
 		logsMu.Lock()
 		defer logsMu.Unlock()
@@ -116,6 +117,7 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 		logsMu.Lock()
 		for id, fl := range groupLogs {
 			logs[id] = fl
+			programs[id] = prepared
 			fl.logger.Printf("flow %s loaded from %s", id, origins[id])
 		}
 		logsMu.Unlock()
@@ -207,6 +209,8 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 				handleShellExec(rest, scratch, con)
 			case "trace":
 				handleShellTrace(rest, eng, flowError, con)
+			case "debug":
+				handleShellDebug(rest, sc, eng, programs, flowError, con)
 			case "load", "run":
 				parsed, err := utilityArguments(rest)
 				if err != nil {
