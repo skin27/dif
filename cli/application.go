@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,7 +15,7 @@ import (
 
 	"dif/api"
 	flowimpl "dif/flows/impl"
-	"dif/internal/dilsyntax"
+	"dif/internal/dilformat"
 )
 
 // Run dispatches foreground service commands, utilities, or the interactive shell.
@@ -47,7 +46,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func startupHelp() string {
-	return "Usage:\n  dif                       Start the interactive shell\n  dif run --file FLOW.json   Start a foreground service\n  dif run --dir DIRECTORY    Start a group of flows\n  dif run --help             Service options\n  dif validate [inputs]      Validate without starting flows\n  dif explain [CODE]         Explain a diagnostic code of validate\n  dif describe FLOW.json     Describe a flow\n  dif diagram FILE|DIR...    Draw flows as a Mermaid flowchart\n  dif convert FILE           Convert a flow between DIL JSON and DIL text (.dil)\n  dif test FILE|DIR...       Run declarative flow tests hermetically\n  dif catalog [STEP]         List the steps (--tier core: those to learn first)\n  dif catalog STEP --example Print an example flow of the step, with its test\n  dif trace FILE [options]   Run a flow once and show step-by-step diffs\n  dif debug FILE [options]   Interactively step-debug a flow hermetically\n  dif mcp [--root DIR]       Start the MCP server over stdio (JSON-RPC 2.0)\n  dif version              Show build information\n  dif help                  Show this help\n\nRun dif.exe (or .\\dif.exe in PowerShell) without arguments for the shell.\nAt the > prompt, type help to explore commands, or help <command> for details."
+	return "Usage:\n  dif                       Start the interactive shell\n  dif run --file FLOW.json   Start a foreground service\n  dif run --dir DIRECTORY    Start a group of flows\n  dif run --help             Service options\n  dif validate [inputs]      Validate without starting flows\n  dif explain [CODE]         Explain a diagnostic code of validate\n  dif describe FLOW.json     Describe a flow\n  dif diagram FILE|DIR...    Draw flows as a Mermaid flowchart\n  dif convert FILE           Convert a flow between DIL formats (.dil, .json, .yaml, .xml)\n  dif test FILE|DIR...       Run declarative flow tests hermetically\n  dif catalog [STEP]         List the steps (--tier core: those to learn first)\n  dif catalog STEP --example Print an example flow of the step, with its test\n  dif trace FILE [options]   Run a flow once and show step-by-step diffs\n  dif debug FILE [options]   Interactively step-debug a flow hermetically\n  dif mcp [--root DIR]       Start the MCP server over stdio (JSON-RPC 2.0)\n  dif version              Show build information\n  dif help                  Show this help\n\nRun dif.exe (or .\\dif.exe in PowerShell) without arguments for the shell.\nAt the > prompt, type help to explore commands, or help <command> for details."
 }
 
 // runUtility executes development commands in the existing shell session.
@@ -102,7 +101,7 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&template, "template", "hello", "Starter template")
 		fs.StringVar(&id, "id", "", "Flow id (defaults to filename)")
 	case "convert":
-		fs.StringVar(&to, "to", "", "Target format: dil or json")
+		fs.StringVar(&to, "to", "", "Target format: dil, json, yaml or xml")
 		fs.StringVar(&target, "output", "", "File to write; refuses to overwrite one")
 	}
 	// Allow flags before or after positional arguments; -- protects dash-prefixed paths.
@@ -366,8 +365,8 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return bad(err.Error())
 		}
-		if dilsyntax.IsTextPath(path) {
-			if data, err = dilsyntax.Print(data); err != nil {
+		if f, ok := dilformat.FormatForExt(path); ok && f != dilformat.FormatJSON {
+			if data, err = dilformat.FromJSON(data, f); err != nil {
 				return fail(err)
 			}
 		}
@@ -376,49 +375,47 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "Created %s (%s template, flow %s)\n", path, template, id)
 	case "convert":
-		// The input is read as every DIL document is: a .dil file, or a file
-		// that is not JSON and starts with a comment or a word, is DIL text.
 		path := positionals[0]
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return fail(err)
 		}
-		text := dilsyntax.IsTextPath(path) || dilsyntax.IsText(data)
+		srcFmt := dilformat.Detect(path, data)
+		var dstFmt dilformat.Format
 		if to == "" {
-			to = "dil"
-			if text {
-				to = "json"
+			if srcFmt == dilformat.FormatDIL {
+				dstFmt = dilformat.FormatJSON
+			} else {
+				dstFmt = dilformat.FormatDIL
+			}
+		} else {
+			var ok bool
+			dstFmt, ok = dilformat.ParseFormat(to)
+			if !ok {
+				return bad("--to must be dil, json, yaml or xml")
 			}
 		}
-		if to != "dil" && to != "json" {
-			return bad("--to must be dil or json")
+		if srcFmt == dstFmt {
+			return fail(fmt.Errorf("%s is DIL %s already", path, dilformat.Label(srcFmt)))
 		}
-		if text == (to == "dil") {
-			return fail(fmt.Errorf("%s is DIL %s already", path, map[bool]string{true: "text", false: "JSON"}[text]))
-		}
-		if data, err = dilsyntax.Document(path, path, data); err != nil {
+		jsonData, err := dilformat.ToJSON(path, path, data)
+		if err != nil {
 			return fail(err)
 		}
-		if to == "dil" {
-			data, err = dilsyntax.Print(data)
-		} else {
-			var b bytes.Buffer
-			err = json.Indent(&b, data, "", "  ")
-			data = append(b.Bytes(), '\n')
-		}
+		outData, err := dilformat.FromJSON(jsonData, dstFmt)
 		if err != nil {
 			return fail(err)
 		}
 		if target == "" {
-			if _, err := stdout.Write(data); err != nil {
+			if _, err := stdout.Write(outData); err != nil {
 				return fail(err)
 			}
 			return 0
 		}
-		if err := createFile(target, data); err != nil {
+		if err := createFile(target, outData); err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(stdout, "Created %s (DIL %s, from %s)\n", target, map[string]string{"dil": "text", "json": "JSON"}[to], path)
+		fmt.Fprintf(stdout, "Created %s (DIL %s, from %s)\n", target, dilformat.Label(dstFmt), path)
 	}
 	return 0
 }

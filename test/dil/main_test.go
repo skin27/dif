@@ -13,6 +13,7 @@ import (
 	"sort"
 	"testing"
 
+	"dif/internal/dilformat"
 	"dif/internal/sanitize"
 	"dif/internal/secret"
 	"dif/keystore"
@@ -101,14 +102,14 @@ func flowFiles(t *testing.T) []string {
 		if rel, _ := filepath.Rel(repoRoot, p); d.IsDir() && notBuilt[filepath.ToSlash(rel)] {
 			return fs.SkipDir
 		}
-		if d.IsDir() || filepath.Ext(p) != ".json" && filepath.Ext(p) != ".dil" {
+		if d.IsDir() || !dilformat.IsFlowFile(d.Name()) {
 			return nil
 		}
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		if filepath.Ext(p) == ".dil" { // DIL text; api.LoadBytes recognises it
+		if f, _ := dilformat.FormatForExt(p); f != dilformat.FormatJSON {
 			rel, _ := filepath.Rel(repoRoot, p)
 			files = append(files, filepath.ToSlash(rel))
 			return nil

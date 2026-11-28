@@ -18,7 +18,7 @@ import (
 	flowimpl "dif/flows/impl"
 	"dif/internal/catalogdocs"
 	"dif/internal/diagram"
-	"dif/internal/dilsyntax"
+	"dif/internal/dilformat"
 	"dif/internal/suggest"
 	"dif/message"
 	stepdef "dif/steps/definition"
@@ -67,17 +67,17 @@ func (s *Server) toolDefinitions() []Tool {
 		},
 		{
 			Name:        "dif_validate",
-			Description: "Validate inline .dil or DIL JSON source (or a file under --root) with schema validation, static flowcheck analysis, link checking, and optional capability policy enforcement.",
+			Description: "Validate inline .dil, DIL JSON, YAML, or XML source (or a file under --root) with schema validation, static flowcheck analysis, link checking, and optional capability policy enforcement.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"source": map[string]any{
 						"type":        "string",
-						"description": "Inline .dil text or DIL JSON document content.",
+						"description": "Inline .dil text, DIL JSON, YAML, or XML document content.",
 					},
 					"filename": map[string]any{
 						"type":        "string",
-						"description": "Optional diagnostic filename label for inline source (e.g. orders.dil).",
+						"description": "Optional diagnostic filename label for inline source (e.g. orders.dil, orders.yaml, orders.xml).",
 					},
 					"path": map[string]any{
 						"type":        "string",
@@ -142,7 +142,7 @@ func (s *Server) toolDefinitions() []Tool {
 				"properties": map[string]any{
 					"source": map[string]any{
 						"type":        "string",
-						"description": "Inline .dil text or DIL JSON document content.",
+						"description": "Inline .dil text, DIL JSON, YAML, or XML document content.",
 					},
 					"filename": map[string]any{
 						"type":        "string",
@@ -164,7 +164,7 @@ func (s *Server) toolDefinitions() []Tool {
 				"properties": map[string]any{
 					"source": map[string]any{
 						"type":        "string",
-						"description": "Inline .dil text or DIL JSON document content.",
+						"description": "Inline .dil text, DIL JSON, YAML, or XML document content.",
 					},
 					"filename": map[string]any{
 						"type":        "string",
@@ -200,7 +200,7 @@ func (s *Server) toolDefinitions() []Tool {
 				"properties": map[string]any{
 					"source": map[string]any{
 						"type":        "string",
-						"description": "Inline .dil text or DIL JSON document containing test declarations.",
+						"description": "Inline .dil text, DIL JSON, YAML, or XML document containing test declarations.",
 					},
 					"filename": map[string]any{
 						"type":        "string",
@@ -222,7 +222,7 @@ func (s *Server) toolDefinitions() []Tool {
 				"properties": map[string]any{
 					"source": map[string]any{
 						"type":        "string",
-						"description": "Inline .dil text or DIL JSON document content.",
+						"description": "Inline .dil text, DIL JSON, YAML, or XML document content.",
 					},
 					"filename": map[string]any{
 						"type":        "string",
@@ -251,18 +251,18 @@ func (s *Server) toolDefinitions() []Tool {
 		},
 		{
 			Name:        "dif_convert",
-			Description: "Convert a DIF document between .dil text and canonical DIL JSON.",
+			Description: "Convert a DIF document between .dil text, canonical DIL JSON, YAML, and XML.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"source": map[string]any{
 						"type":        "string",
-						"description": "DIL text (.dil) or DIL JSON document content.",
+						"description": "DIL text (.dil), DIL JSON, YAML, or XML document content.",
 					},
 					"to": map[string]any{
 						"type":        "string",
-						"enum":        []string{"dil", "json"},
-						"description": "Target format (dil or json). Defaults to the opposite of the detected input format.",
+						"enum":        []string{"dil", "json", "yaml", "xml"},
+						"description": "Target format (dil, json, yaml, or xml). Defaults to json for .dil input and dil for json/yaml/xml input.",
 					},
 				},
 				"required":             []string{"source"},
@@ -964,43 +964,35 @@ func (s *Server) toolConvert(raw json.RawMessage) (any, error) {
 		return nil, errors.New("source is required")
 	}
 	data := []byte(args.Source)
-	isText := dilsyntax.IsText(data)
-	to := strings.ToLower(strings.TrimSpace(args.To))
-	if to == "" {
-		if isText {
-			to = "json"
+	srcFmt := dilformat.Detect("", data)
+	var dstFmt dilformat.Format
+	if strings.TrimSpace(args.To) == "" {
+		if srcFmt == dilformat.FormatDIL {
+			dstFmt = dilformat.FormatJSON
 		} else {
-			to = "dil"
+			dstFmt = dilformat.FormatDIL
+		}
+	} else {
+		var ok bool
+		dstFmt, ok = dilformat.ParseFormat(args.To)
+		if !ok {
+			return nil, fmt.Errorf("to must be \"dil\", \"json\", \"yaml\", or \"xml\", got %q", args.To)
 		}
 	}
-	if to != "dil" && to != "json" {
-		return nil, fmt.Errorf("to must be \"dil\" or \"json\", got %q", args.To)
-	}
-	if isText && to == "dil" {
-		return nil, errors.New("source is already DIL text")
-	}
-	if !isText && to == "json" {
-		return nil, errors.New("source is already DIL JSON")
+	if srcFmt == dstFmt {
+		return nil, fmt.Errorf("source is already DIL %s", dilformat.Label(srcFmt))
 	}
 
-	if to == "json" {
-		compiled, err := dilsyntax.Compile("inline.dil", data)
-		if err != nil {
-			return nil, err
-		}
-		var b bytes.Buffer
-		if err := json.Indent(&b, compiled, "", "  "); err != nil {
-			return nil, err
-		}
-		b.WriteByte('\n')
-		return convertResponse{Format: "json", Content: b.String()}, nil
-	}
-
-	printed, err := dilsyntax.Print(data)
+	inlineName := "inline." + string(srcFmt)
+	compiled, err := dilformat.ToJSON(inlineName, "", data)
 	if err != nil {
 		return nil, err
 	}
-	return convertResponse{Format: "dil", Content: string(printed)}, nil
+	out, err := dilformat.FromJSON(compiled, dstFmt)
+	if err != nil {
+		return nil, err
+	}
+	return convertResponse{Format: string(dstFmt), Content: string(out)}, nil
 }
 
 // --- Input resolution & --root path confinement ---
@@ -1017,9 +1009,14 @@ func (s *Server) resolveInput(source, filename, relPath string) ([]api.ProgramSo
 	if hasSource {
 		name := strings.TrimSpace(filename)
 		if name == "" {
-			if dilsyntax.IsText([]byte(source)) {
+			switch dilformat.Detect("", []byte(source)) {
+			case dilformat.FormatDIL:
 				name = "inline.dil"
-			} else {
+			case dilformat.FormatYAML:
+				name = "inline.yaml"
+			case dilformat.FormatXML:
+				name = "inline.xml"
+			default:
 				name = "inline.json"
 			}
 		}
@@ -1054,7 +1051,7 @@ func (s *Server) checkImportsWithinRoot(realPath string, visited map[string]bool
 	if err != nil || int64(len(data)) > maxScannerTokenBytes {
 		return nil
 	}
-	compiled, err := dilsyntax.Document(realPath, realPath, data)
+	compiled, err := dilformat.ToJSON(realPath, realPath, data)
 	if err != nil {
 		return nil
 	}

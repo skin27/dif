@@ -67,7 +67,8 @@ A `message` source therefore remains idle, and a finite timer completing does
 not terminate the service. Batch/job completion is not implemented.
 
 `--file`, `--dir` and `--url` are repeatable and may be combined. Directories
-load visible `*.json` files in sorted order, without recursion; projected
+load visible `*.json`, `*.dil`, `*.yaml`, `*.yml` and `*.xml` files in sorted
+order, without recursion; projected
 ConfigMap file symlinks are supported. Missing/empty inputs, duplicate flow IDs,
 invalid definitions and missing local channel consumers fail startup. Local
 producer targets include queues, flow links, topics and dead-letter queues.
@@ -228,7 +229,7 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `explain [code]` | Say what a diagnostic code of `validate` (such as `unknown-option` or `body-mismatch`) means and what to do; without a code, list the codes (also top-level `dif explain`) |
 | `describe <flow.json> [--output text\|json]` | Show steps, links, error handling and configuration requirements, with values omitted, and the capabilities of the steps: the addresses, files and environment variables they can touch |
 | `diagram <file\|dir>... [--level step\|flow] [--flow id] [--format mermaid\|markdown] [--output path]` | Draw the steps of each flow, or with `--level flow` the flows of the program and the links between them, as a Mermaid flowchart, to the screen or to a new file; values, paths and channel names are never shown (also top-level `dif diagram`, see [Diagrams](#diagrams)) |
-| `convert <file> [--to dil\|json] [--output path]` | Convert a flow between DIL JSON and DIL text (`.dil`), to the screen or to a new file; never overwrite an existing file |
+| `convert <file> [--to dil\|json\|yaml\|xml] [--output path]` | Convert a flow between DIL text (`.dil`), JSON, YAML and XML, to the screen or to a new file; never overwrite an existing file |
 | `test <file\|dir>... [--output text\|json]` | Run declarative `test` blocks hermetically under an empty capability sandbox: live sources are bypassed, mocked steps never construct real processors, and unmocked external steps fail fast (also top-level `dif test`, see [api/testdata/testing](api/testdata/testing/README.md)) |
 | `trace <flow> [body]` | Trace a loaded flow and show per-step body and header diffs; from the command line, `dif trace <file> [--flow id] [--body text] [--header k=v]... [--output text\|json]` traces a flow file once while bypassing its live source |
 | `msg [body] [--header k=v]... [--clear]` | Inspect or edit the REPL scratch message used by `eval` and `exec` |
@@ -568,13 +569,19 @@ flow hello(name: "hello") {
 }
 ```
 
-A file ending in `.dil` is DIL text; a name without an extension still means
-`.json`. `dif convert` converts a file between the two forms. Links may also
+A file ending in `.dil` is DIL text, `.yaml`/`.yml` is DIL YAML, `.xml` is DIL
+XML, and a name without an extension still means `.json`. `dif convert <file>
+[--to dil|json|yaml|xml]` converts between all four representations (preserving
+typed link formats across round-trips), and a program may freely mix formats
+across `--dir` and `import`. In JSON, YAML, and XML, linear flows without
+routers may omit explicit `links` (and even step `id` and `type`): DIF wires
+their non-error steps sequentially (`source -> action* -> sink`), and XML also
+accepts a concise standalone `<flow>...</flow>` root element. Links may also
 declare a body format contract (`stepA -[json]-> stepB` or `stepA -[OrderIn]->
-stepB`, backed by `"format"` on a link in DIL JSON): `dif validate` checks
-them statically (`link-format-mismatch`) and narrows downstream types, the
-engine enforces them at runtime (raising `*definition.ContractError` on breach),
-and `dif describe` and `dif diagram` display them. The language
+stepB`, backed by `"format"` on a link in DIL JSON/YAML/XML): `dif validate`
+checks them statically (`link-format-mismatch`) and narrows downstream types,
+the engine enforces them at runtime (raising `*definition.ContractError` on
+breach), and `dif describe` and `dif diagram` display them. The language
 reference, with its grammar and how each construct becomes DIL JSON, is
 [docs/dil-language.md](docs/dil-language.md); the examples are
 `testdata/hello.dil`, `testdata/examples/orders-catch.dil` (a `catch` at a
@@ -2234,6 +2241,7 @@ The MCP server has the same as the tool `dif_diagram`.
 | `flows/definition` | Internal flow model (`Flow`, `Node`, `ErrorHandler`), independent of any DSL |
 | `flows/impl`       | Parses DIL JSON, validates links, builds the flow model                  |
 | `internal/dilsyntax` | DIL text (`.dil`): lexer, parser, lowering to DIL JSON and the printer back to text; see [docs/dil-language.md](docs/dil-language.md) |
+| `internal/dilformat` | Multi-format DIL codec and detector across `.dil`, `.json`, `.yaml`/`.yml`, and `.xml`, lowering all representations to canonical DIL JSON |
 | `internal/flowcheck` | Static checks of a flow: infers the message type on every link from the effects of the steps and reports diagnostics; see [Static flow checking](#static-flow-checking) |
 | `internal/diagram` | Draws the inspected model of a program (`api.ProgramInfo`) as a Mermaid flowchart, at the step or the flow level; see [Diagrams](#diagrams) |
 | `internal/policy`  | Grants of capabilities: parses them, matches a capability against them and checks a program's capability manifest; see [Capabilities and permissions](#capabilities-and-permissions) |

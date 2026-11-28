@@ -41,7 +41,7 @@ var commands = []cmdDoc{
 	{"DEVELOPMENT", "explain", "[code]", "Explain a diagnostic code of validate", "Says what a code such as unknown-option or body-mismatch means and what to do about it. Without a code, lists the codes."},
 	{"DEVELOPMENT", "describe", "<flow.json> [--output text|json]", "Describe steps, links, error handling, configuration and capabilities", "Groups include documents, imports, integrations and core references. Option values, URI paths and expression text are omitted to avoid exposing credentials. The capabilities list, per step, the addresses it can connect to or listen on, the files it can read or write and the environment variables it can read."},
 	{"DEVELOPMENT", "diagram", "<file|dir>... [--level step|flow] [--flow id] [--format mermaid|markdown] [--output path]", "Draw flows as a Mermaid flowchart", "Draws the model that describe lists. --level step (the default) draws the steps of each flow: a shape per kind of step (source, action, router, sink), the rules of the links, a dashed link from a step to the error route of its catch, a node per error handler of the flow, and a box around the steps of a block. --level flow draws the flows of the program: a box per integration, a node per flow and a link per flowlink, service call, event source, queue or topic between two flows.\n--flow draws one flow of the step level. --format mermaid writes one chart; markdown writes a heading and a chart per flow, ready for a Markdown page. Writes to the screen, or to a new file with --output: diagram never overwrites a file.\nOption values, expressions, URI paths, queue and topic names and file paths are never shown."},
-	{"DEVELOPMENT", "convert", "<file> [--to dil|json] [--output path]", "Convert a flow between DIL JSON and DIL text", "A .json file becomes DIL text, a .dil file DIL JSON; --to chooses the format. Writes to the screen, or to a new file with --output: convert never overwrites a file. DIL text is described in docs/dil-language.md; its comments are not kept in JSON."},
+	{"DEVELOPMENT", "convert", "<file> [--to dil|json|yaml|xml] [--output path]", "Convert a flow between DIL text, JSON, YAML and XML", "By default, .dil converts to JSON and .json/.yaml/.yml/.xml convert to DIL text; --to chooses the target format (dil, json, yaml or xml). Writes to the screen, or to a new file with --output: convert never overwrites a file. DIL text is described in docs/dil-language.md; its comments are not kept in JSON, YAML or XML."},
 	{"DEVELOPMENT", "test", "<file|dir>... [--output text|json]", "Run declarative flow tests hermetically", "Runs all test declarations in the specified files or directories under an empty capability sandbox. Live sources are bypassed, mocked steps are substituted without constructing real processors, and unmocked external steps are rejected."},
 	{"DEVELOPMENT", "trace", "<flow|file> [body]", "Run a flow and show step-by-step message diffs", "In the shell: trace <flow> [body] traces a loaded flow.\nFrom the command line: dif trace <file> [--flow id] [--test name] [--body text] [--header k=v]... [--mock stepId=body]... [--mock-error stepId=msg]... [--output text|json] runs a flow file once (bypassing its live source) and prints per-step body and header diffs. With --test or --mock/--mock-error, execution runs hermetically under an empty capability sandbox."},
 	{"DEVELOPMENT", "debug", "<flow|file> [options]", "Interactively step-debug a flow", "In the shell: debug <flow> [--break stepId]... [--break-on-error] [body] debugs a loaded flow.\nFrom the command line: dif debug <file> [--flow id] [--test name] [--break stepId]... [--break-on-error] [--body text] [--header k=v]... [--mock stepId=body]... [--mock-error stepId=msg]... runs a flow hermetically under an empty capability sandbox and pauses for interactive commands: next, continue, break, unbreak, breaks, print [body|headers|trail|all], where, eval, set body/header, help, quit."},
@@ -92,7 +92,7 @@ func helpText() string {
 		{"stopped", "Flow is loaded but not running"},
 	}, nil, nil), "  "))
 	b.WriteString("\n\n<flow> is the flow id from the DIL file. Use 'help <command>' for details.")
-	b.WriteString("\nFlow filenames default to .json; the extension can be omitted. A .dil file is DIL text.")
+	b.WriteString("\nFlow filenames default to .json; the extension can be omitted. Explicit extensions are preserved (.dil, .json, .yaml, .yml, .xml).")
 	b.WriteString("\nStart this shell by running dif.exe without arguments (PowerShell: .\\dif.exe).\nTry: init hello.json, validate hello.json, describe hello.json, run hello.json, request hello.")
 	return b.String()
 }
@@ -105,7 +105,7 @@ func commandHelp(c cmdDoc) string {
 	}
 	switch c.name {
 	case "load", "run", "init", "validate", "describe", "diagram", "convert", "test", "trace", "debug":
-		s += "\n\nFlow filenames default to .json: '" + c.name + " hello' uses hello.json. Explicit extensions are preserved; a .dil file is DIL text."
+		s += "\n\nFlow filenames default to .json: '" + c.name + " hello' uses hello.json. Explicit extensions are preserved (.dil, .json, .yaml, .yml, .xml)."
 	}
 	return s
 }

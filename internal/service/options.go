@@ -18,8 +18,8 @@ import (
 )
 
 const Usage = `Usage: dif run [options]
-  --file PATH              DIL file, .json or .dil (repeatable)
-  --dir PATH               Directory of visible *.json and *.dil flows (repeatable)
+  --file PATH              DIL file: .json, .dil, .yaml, .yml or .xml (repeatable)
+  --dir PATH               Directory of visible flow files (*.json, *.dil, *.yaml, *.yml, *.xml) (repeatable)
   --url URL                Raw HTTPS DIL document (repeatable)
   --config PATH            Strict JSON service configuration
   --sha256 HEX             Expected digest (requires exactly one URL)

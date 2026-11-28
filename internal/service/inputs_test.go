@@ -157,3 +157,40 @@ func TestRemoteInputLimitsRedirectsAndDigest(t *testing.T) {
 		t.Fatal("digest mismatch accepted")
 	}
 }
+
+func TestResolveDirectoryYAMLAndXML(t *testing.T) {
+	dir := t.TempDir()
+	yamlDoc := `dil:
+  integrations:
+    integration:
+      - flows:
+          flow:
+            - id: from-yaml
+              steps:
+                step:
+                  - uri: message:y
+                  - uri: passthrough
+`
+	xmlDoc := `<?xml version="1.0" encoding="UTF-8"?>
+<flow id="from-xml">
+  <step uri="message:x"/>
+  <step uri="passthrough"/>
+</flow>
+`
+	if err := os.WriteFile(filepath.Join(dir, "a.yaml"), []byte(yamlDoc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.xml"), []byte(xmlDoc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".hidden.yaml"), []byte("invalid: [yaml"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := Resolve(context.Background(), options(t, "--dir", dir))
+	if err != nil {
+		t.Fatalf("Resolve(--dir with yaml/xml): %v", err)
+	}
+	if len(docs) != 2 || docs[0].Info.ID != "from-yaml" || docs[1].Info.ID != "from-xml" {
+		t.Fatalf("unexpected docs: %+v", docs)
+	}
+}

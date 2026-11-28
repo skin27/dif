@@ -30,22 +30,31 @@ example written as text.
 
 ## Files and loading
 
-- A file whose name ends in `.dil` is DIL text, wherever DIF reads a document:
-  the shell (`load`, `run`, `validate`, `describe`), `dif run` and
-  `dif validate` (`--file`, `--dir`, positional files), the Go API (`api.Load`,
-  `api.Inspect`, `Runtime.Load`, `api.LoadProgram`, `api.InspectProgram`,
-  `api.PrepareProgram`) and imports.
+- A file whose name ends in `.dil` is DIL text, `.yaml`/`.yml` is DIL YAML, and
+  `.xml` is DIL XML, wherever DIF reads a document: the shell (`load`, `run`,
+  `validate`, `describe`), `dif run` and `dif validate` (`--file`, `--dir`,
+  positional files), the Go API (`api.Load`, `api.Inspect`, `Runtime.Load`,
+  `api.LoadProgram`, `api.InspectProgram`, `api.PrepareProgram`), MCP tools,
+  and imports.
 - Any other document, such as bytes that come without a file name
   (`api.LoadBytes`, `api.InspectBytes`, `--url`, a `ProgramSource` without a
-  `Path`), is recognised: it is DIL text when it is not JSON and starts with `#`
-  or a letter. A DIL JSON document starts with `{`; DIL text never does. Every
-  JSON document is read as DIL JSON, exactly as before.
+  `Path`, or inline MCP `source`), is recognised from its content: `{` is JSON,
+  `<` is XML, `---`/`%YAML`/`dil:` (after optional `#` comments) is YAML, and
+  other `#`/word-prefixed non-JSON input is DIL text.
 - A file name without an extension still means `.json` (`run hello` runs
-  `hello.json`); write `.dil` for text. `--dir` takes the visible `*.json` and
-  `*.dil` files of a directory, so keep a flow in one of the two forms there.
-- Imports may name `.dil` or `.json` files; one program can mix them.
+  `hello.json`); write `.dil`, `.yaml`, `.yml`, or `.xml` for the other
+  representations. `--dir` takes the visible `*.json`, `*.dil`, `*.yaml`,
+  `*.yml`, and `*.xml` files of a directory.
+- Imports may name `.dil`, `.json`, `.yaml`, `.yml`, or `.xml` files; one
+  program can mix them freely.
+- In JSON, YAML, and XML, linear flows without routers may omit explicit
+  `links` on all non-error steps (and optionally omit step `id` and `type`);
+  DIF wires them sequentially (`source -> action* -> sink`). XML also supports
+  a standalone `<flow>...</flow>` root shorthand (with `<steps>` or direct
+  `<step>` children) and attributes on `<integration>`, `<flow>`, `<step>`,
+  `<link>`, `<header>`, `<import>`, `<message>`, and `<resource>`.
 - The limits of a program (4 MiB a document, 64 MiB in all by default) apply to
-  the text as read.
+  the source document as read.
 
 ## Lexical structure
 
@@ -468,10 +477,12 @@ no positions.
 
 ## Tools
 
-`dif convert <file> [--to dil|json] [--output path]` (also in the shell):
+`dif convert <file> [--to dil|json|yaml|xml] [--output path]` (also in the shell and `dif_convert` in MCP):
 
-- converts a `.json` file to DIL text and a `.dil` file to DIL JSON; `--to`
-  sets the direction, and a document is not converted to its own form;
+- converts a `.dil` file to DIL JSON by default, and `.json`/`.yaml`/`.yml`/`.xml`
+  files to DIL text by default; `--to` selects any target (`dil`, `json`,
+  `yaml`, or `xml`), and a document is not converted to its own form;
+- preserves typed link formats across all four representations;
 - writes to the screen, or to a new file with `--output`: it never overwrites a
   file.
 

@@ -44,14 +44,14 @@ func TestConvertCommand(t *testing.T) {
 		t.Fatalf("converted JSON: %v\n%s", err, data)
 	}
 	run(0, "validate", back)
-	// A document is not converted to its own format; --to is dil or json.
+	// A document is not converted to its own format; --to is dil, json, yaml or xml.
 	if out := run(1, "convert", text, "--to", "dil"); !strings.Contains(out, "is DIL text already") {
 		t.Fatal(out)
 	}
 	if out := run(1, "convert", back, "--to", "json"); !strings.Contains(out, "is DIL JSON already") {
 		t.Fatal(out)
 	}
-	if out := run(2, "convert", back, "--to", "xml"); !strings.Contains(out, "--to must be dil or json") {
+	if out := run(2, "convert", back, "--to", "toml"); !strings.Contains(out, "--to must be dil, json, yaml or xml") {
 		t.Fatal(out)
 	}
 	// Errors in text name the file, line and column, never a value.
@@ -85,10 +85,118 @@ func TestDILTextCommands(t *testing.T) {
 			t.Fatalf("missing %s: %s", want, out.String())
 		}
 	}
-	for input, want := range map[string]string{"convert x --to ": "dil", "convert --o": "--output", "conv": "convert"} {
+	for input, want := range map[string]string{"convert x --to ": "yaml", "convert --o": "--output", "conv": "convert"} {
 		suggestions, err := completionSuggestions(input)
 		if err != nil || !strings.Contains(strings.Join(suggestions, " "), want) {
 			t.Fatalf("%s: %v %v", input, suggestions, err)
 		}
+	}
+}
+
+func TestMultiFormatYAMLAndXMLCommands(t *testing.T) {
+	dir := t.TempDir()
+	yamlPath := filepath.Join(dir, "hello.yaml")
+	xmlPath := filepath.Join(dir, "hello.xml")
+	dilPath := filepath.Join(dir, "from_xml.dil")
+
+	run := func(want int, args ...string) string {
+		t.Helper()
+		var out, diagnostic bytes.Buffer
+		if code := Run(args, nil, &out, &diagnostic); code != want {
+			t.Fatalf("%v: code %d, want %d: %s%s", args, code, want, out.String(), diagnostic.String())
+		}
+		return out.String() + diagnostic.String()
+	}
+
+	// Convert JSON -> YAML and JSON -> XML.
+	if out := run(0, "convert", "../testdata/hello.json", "--to", "yaml", "--output", yamlPath); !strings.Contains(out, "DIL YAML") {
+		t.Fatal(out)
+	}
+	if out := run(0, "convert", "../testdata/hello.json", "--to", "xml", "--output", xmlPath); !strings.Contains(out, "DIL XML") {
+		t.Fatal(out)
+	}
+	// Refuses same-format conversion.
+	if out := run(1, "convert", yamlPath, "--to", "yaml"); !strings.Contains(out, "is DIL YAML already") {
+		t.Fatal(out)
+	}
+	if out := run(1, "convert", xmlPath, "--to", "xml"); !strings.Contains(out, "is DIL XML already") {
+		t.Fatal(out)
+	}
+	// Default --to for .yaml and .xml is dil.
+	if out := run(0, "convert", yamlPath); !strings.Contains(out, "flow hello(") {
+		t.Fatalf("default convert from yaml:\n%s", out)
+	}
+	if out := run(0, "convert", xmlPath, "--output", dilPath); !strings.Contains(out, "DIL text") {
+		t.Fatal(out)
+	}
+	run(0, "validate", yamlPath)
+	run(0, "validate", xmlPath)
+	run(0, "validate", dilPath)
+	if out := run(0, "describe", yamlPath); !strings.Contains(out, "FLOW: hello") {
+		t.Fatal(out)
+	}
+	if out := run(0, "diagram", xmlPath); !strings.Contains(out, "flowchart") {
+		t.Fatal(out)
+	}
+
+	// Concise standalone <flow> XML shorthand with implicit sequential links.
+	conciseXML := filepath.Join(dir, "concise.xml")
+	xmlSrc := `<?xml version="1.0" encoding="UTF-8"?>
+<flow id="greet" name="Greet">
+  <step uri="message:in"/>
+  <step uri="setbody">
+    <options>
+      <language>simple</language>
+      <expression>Hi ${body}</expression>
+    </options>
+  </step>
+  <step uri="passthrough"/>
+</flow>
+`
+	if err := os.WriteFile(conciseXML, []byte(xmlSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(0, "validate", conciseXML)
+	if out := run(0, "trace", conciseXML, "--body", "DIF"); !strings.Contains(out, "Hi DIF") {
+		t.Fatalf("trace concise XML:\n%s", out)
+	}
+	// Concise XML with implicit links converts cleanly to .dil!
+	if out := run(0, "convert", conciseXML, "--to", "dil"); !strings.Contains(out, "flow greet(") || !strings.Contains(out, "-> setbody") {
+		t.Fatalf("convert concise XML to dil:\n%s", out)
+	}
+
+	// --dir discovers .yaml and .xml files alongside .dil/.json.
+	dirMixed := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dirMixed, "one.xml"), []byte(xmlSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	yamlFlow := `dil:
+  integrations:
+    integration:
+      - flows:
+          flow:
+            - id: yaml-flow
+              steps:
+                step:
+                  - uri: message:in
+                  - uri: passthrough
+`
+	if err := os.WriteFile(filepath.Join(dirMixed, "two.yaml"), []byte(yamlFlow), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(0, "validate", "--dir", dirMixed)
+	if out := run(0, "diagram", dirMixed); !strings.Contains(out, "greet") || !strings.Contains(out, "yaml-flow") {
+		t.Fatalf("diagram mixed dir:\n%s", out)
+	}
+
+	// Shell run + request on .yaml and .xml files.
+	useLogDir(t)
+	var out, diagnostic bytes.Buffer
+	shellIn := "run " + yamlPath + "\nrequest hello\nexit\n"
+	if code := Run(nil, strings.NewReader(shellIn), &out, &diagnostic); code != 0 || strings.Contains(out.String(), "Error:") {
+		t.Fatalf("shell run yaml: %s %s", out.String(), diagnostic.String())
+	}
+	if !strings.Contains(out.String(), "HELLO WORLD") {
+		t.Fatalf("missing HELLO WORLD in shell output:\n%s", out.String())
 	}
 }

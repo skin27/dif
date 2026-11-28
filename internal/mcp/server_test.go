@@ -568,6 +568,36 @@ flow fetch(headers: "scoped") {
 	if !alreadyDIL.IsError {
 		t.Errorf("expected isError when converting .dil to dil")
 	}
+
+	// 10. Multi-format YAML & XML conversion and validation/tracing
+	toYAML := decodeToolJSON[convertResponse](t, c.callTool("dif_convert", map[string]any{
+		"source": validDIL,
+		"to":     "yaml",
+	}))
+	if toYAML.Format != "yaml" || !strings.Contains(toYAML.Content, "dil:") {
+		t.Fatalf("expected YAML output, got %+v", toYAML)
+	}
+	toXML := decodeToolJSON[convertResponse](t, c.callTool("dif_convert", map[string]any{
+		"source": toYAML.Content,
+		"to":     "xml",
+	}))
+	if toXML.Format != "xml" || !strings.Contains(toXML.Content, "<dil>") {
+		t.Fatalf("expected XML output, got %+v", toXML)
+	}
+	valYAML := decodeToolJSON[validateResponse](t, c.callTool("dif_validate", map[string]any{
+		"source": toYAML.Content,
+	}))
+	if !valYAML.Valid {
+		t.Fatalf("expected inline YAML to validate, got %+v", valYAML)
+	}
+	conciseXML := `<flow id="hello"><step uri="message:in"/><step uri="setbody"><options><language>simple</language><expression>Hi ${body}</expression></options></step><step uri="passthrough"/></flow>`
+	trXML := decodeToolJSON[traceResponse](t, c.callTool("dif_trace", map[string]any{
+		"source": conciseXML,
+		"body":   "MCP",
+	}))
+	if trXML.Status != "ok" || trXML.Output == nil || trXML.Output.Body != "Hi MCP" {
+		t.Fatalf("expected concise XML trace to succeed, got %+v", trXML)
+	}
 }
 
 func TestRootPathGuardrails(t *testing.T) {
