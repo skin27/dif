@@ -608,6 +608,14 @@ func TestAS2ReceivesMessagesFromOpenSSL(t *testing.T) {
 
 	signed := filepath.Join(dir, "signed.eml")
 	openssl(t, "smime", "-sign", "-in", payload, "-signer", senderCrt, "-inkey", senderKey, "-md", "sha256", "-binary", "-outform", "SMIME", "-out", signed)
+	// On Windows openssl writes S/MIME through a text-mode stream, which puts a
+	// carriage return before every line feed: its own line ends become CRLF and
+	// the CRLF of the signed content CR CR LF, which no longer matches the
+	// signature. Taking those carriage returns out gives the file as written
+	// elsewhere.
+	if raw, err := os.ReadFile(signed); err == nil && bytes.Contains(raw, []byte("\r\r\n")) {
+		os.WriteFile(signed, bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n")), 0o600)
+	}
 	enc := filepath.Join(dir, "encrypted.der")
 	openssl(t, "cms", "-encrypt", "-in", signed, "-binary", "-aes128", "-outform", "DER", "-out", enc, partnerCrt)
 	encOnly := filepath.Join(dir, "encrypted-only.der")
