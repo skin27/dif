@@ -56,7 +56,32 @@ Business HTTP ports need their own Service and ingress policy when applicable.
 Create a new versioned ConfigMap and update the Deployment reference when
 changing flows. `--dir` follows Kubernetes' visible projected file symlinks,
 skips hidden entries and subdirectories, and takes one snapshot at startup.
-It never watches or reloads files. Restart/roll out the service to load changes.
+Without `--watch` it never watches or reloads files: restart/roll out the
+service to load changes.
+
+With `--watch` (see the [README](../README.md#foreground-service)) the service
+reloads the flows in the same process when the files of `--dir` and `--file`
+change, so an updated ConfigMap rolls out without a restart. For that:
+
+- the ConfigMap must be mutable: the example manifest has `immutable: true`,
+  which fits the versioned ConfigMaps above and has to go for this;
+- mount it as a directory, not with `subPath`: Kubernetes updates a directory
+  mount by pointing its symlinks at the new files, which the watcher sees, and
+  never updates a `subPath` mount;
+- add `--watch` to the arguments (`--watch-interval`, default `1s`; the kubelet
+  itself takes up to a minute or so to project a changed ConfigMap);
+- every replica reloads on its own, when its kubelet has projected the change:
+  for a while replicas run different versions, and readiness is false in each
+  for the moment of its swap;
+- a change that is not valid is rejected and the pod keeps running the flows
+  it has (`reload.result` is `rejected` in `/status`, `reload rejected` in the
+  log, `/readyz` stays 200). That state is in memory only: a pod that restarts
+  with the broken file fails at startup. Run `dif validate --dir` on the files
+  before applying the ConfigMap, and alert on `reload.result`.
+
+All flows restart on a reload, also unchanged ones; queues, topics and stores
+are kept. A rollout of versioned, immutable ConfigMaps remains the choice when
+every replica must run the same reviewed version.
 
 The timer uses `Recreate` to avoid normal rolling-update overlap. A timer, cron
 or shared-directory poller is not automatically safe with multiple replicas;
