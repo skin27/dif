@@ -23,6 +23,7 @@ type Engine struct {
 // run and the number of messages it has processed.
 type FlowStatus struct {
 	ID    string
+	Group string `json:"group,omitempty"`
 	State State
 	Since time.Time // when the current run started; zero when stopped
 
@@ -31,6 +32,31 @@ type FlowStatus struct {
 	Source        string // starting, ready, running, completed, failed or cancelled
 	InFlight      int64
 	DurationNanos int64
+}
+
+// GroupStatus summarizes the flows belonging to a named integration group.
+type GroupStatus struct {
+	Group     string `json:"group"`
+	Flows     int    `json:"flows"`
+	Started   int    `json:"started"`
+	Paused    int    `json:"paused"`
+	Stopped   int    `json:"stopped"`
+	Completed int64  `json:"completed"`
+	Failed    int64  `json:"failed"`
+}
+
+// GroupNotFoundError is returned for an unknown integration group name, with
+// the registered group names that look like it.
+type GroupNotFoundError struct {
+	Group       string
+	Suggestions []string
+}
+
+func (e *GroupNotFoundError) Error() string {
+	if len(e.Suggestions) > 0 {
+		return fmt.Sprintf("integration group %s not found. Do you mean: %s?", e.Group, strings.Join(e.Suggestions, ", "))
+	}
+	return fmt.Sprintf("integration group %s not found", e.Group)
 }
 
 // NotFoundError is returned for an unknown flow id, with the registered ids
@@ -140,6 +166,61 @@ func (e *Engine) Shutdown() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// SummarizeGroups aggregates flow statuses by their non-empty Group name,
+// sorted by group name. Returns nil when no flow belongs to a named group.
+func SummarizeGroups(flows []FlowStatus) []GroupStatus {
+	byGroup := map[string]*GroupStatus{}
+	for _, f := range flows {
+		if f.Group == "" {
+			continue
+		}
+		g := byGroup[f.Group]
+		if g == nil {
+			g = &GroupStatus{Group: f.Group}
+			byGroup[f.Group] = g
+		}
+		g.Flows++
+		switch f.State {
+		case Started:
+			g.Started++
+		case Paused:
+			g.Paused++
+		case Stopped:
+			g.Stopped++
+		}
+		g.Completed += f.Completed
+		g.Failed += f.Failed
+	}
+	if len(byGroup) == 0 {
+		return nil
+	}
+	out := make([]GroupStatus, 0, len(byGroup))
+	for _, g := range byGroup {
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Group < out[j].Group })
+	return out
+}
+
+// ListGroups returns status rollups for every named integration group, sorted
+// by group name. Ungrouped flows (Group == "") are excluded.
+func (e *Engine) ListGroups() []GroupStatus {
+	return SummarizeGroups(e.ListFlows(""))
+}
+
+// GroupFlows returns all registered runners belonging to group, sorted by flow id.
+func (e *Engine) GroupFlows(group string) []*Runner {
+	rs := e.runners()
+	out := []*Runner{}
+	for _, r := range rs {
+		if r.Group() == group {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID() < out[j].ID() })
+	return out
 }
 
 // runners returns a snapshot of the registered flows.

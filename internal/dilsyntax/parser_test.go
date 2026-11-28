@@ -304,7 +304,7 @@ func TestSyntaxErrors(t *testing.T) {
 		{`map m { name: "x" }`, "test.dil:1:1: the map has its name both after 'map' and as a field"},
 		{"message m {\n header a: \"hunter2\"\n headers: {}\n}", "test.dil:2:2: the message has both header lines and a headers field"},
 		{`import "hunter2"`, "test.dil:1:17: expected 'as' and a namespace after the import path, found end of input"},
-		{"integration i { message }", "test.dil:1:17: expected a flow or '}' to end the integration, found a word"},
+		{"integration i { message }", "test.dil:1:17: expected a flow, 'on error' or '}' to end the integration, found a word"},
 		{deep, "nested too deep"},
 	} {
 		_, err := Compile("test.dil", []byte(tc.src))

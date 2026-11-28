@@ -55,12 +55,18 @@ type dilDoc struct {
 }
 
 type dilIntegration struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Type    string `json:"type"`
-	Version any    `json:"version"`
-	Headers any    `json:"headers,omitempty"` // the default of its flows' options.headers
-	Flows   struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Version     any    `json:"version"`
+	Headers     any    `json:"headers,omitempty"`     // the default of its flows' options.headers
+	Concurrency any    `json:"concurrency,omitempty"` // the default of its flows' options.concurrency
+	Tenant      string `json:"tenant,omitempty"`      // the default of its flows' options.tenant
+	Environment string `json:"environment,omitempty"` // the default of its flows' options.environment
+	Steps       struct {
+		Step oneOrMany[dilStep] `json:"step,omitempty"`
+	} `json:"steps,omitempty"`
+	Flows struct {
 		Flow oneOrMany[dilFlow] `json:"flow"`
 	} `json:"flows"`
 }
@@ -91,11 +97,13 @@ type dilStep struct {
 	Links   struct {
 		Link oneOrMany[dilLink] `json:"link"`
 	} `json:"links"`
-	// Internal fields set by interceptor weaving so woven graphs survive FlowPlan serialization.
-	Measure    bool     `json:"measure,omitempty"`
-	AfterLinks []string `json:"afterLinks,omitempty"`
-	ErrorLinks []string `json:"errorLinks,omitempty"`
-	WovenOut   bool     `json:"wovenOut,omitempty"`
+	// Internal fields set by interceptor weaving and integration inheritance so
+	// resolved graphs survive FlowPlan serialization.
+	Measure         bool     `json:"measure,omitempty"`
+	AfterLinks      []string `json:"afterLinks,omitempty"`
+	ErrorLinks      []string `json:"errorLinks,omitempty"`
+	WovenOut        bool     `json:"wovenOut,omitempty"`
+	FromIntegration bool     `json:"fromIntegration,omitempty"`
 }
 
 type dilLink struct {

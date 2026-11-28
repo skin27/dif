@@ -234,7 +234,12 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 	stores := d.storeBindings()
 	plans := []FlowPlan{}
 	for _, in := range d.doc.DIL.Integrations.Integration {
+		if err := validateIntegrationSteps(in); err != nil {
+			return nil, err
+		}
 		for _, df := range in.Flows.Flow {
+			inheritIntegration(&df, in)
+			mergeIntegrationSteps(&df, in)
 			processorRefs := []ReferenceInfo{}
 			for _, s := range df.Steps.Step {
 				if name, ok := strings.CutPrefix(s.URI, "processor:"); ok {
@@ -251,6 +256,7 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 				return nil, fmt.Errorf("integration %q flow %q: %w", in.ID, df.ID, err)
 			}
 			copyIn := in
+			copyIn.Steps.Step = nil // already merged into df
 			copyIn.Flows.Flow = oneOrMany[dilFlow]{df}
 			one := merged
 			one.DIL.Integrations.Integration = oneOrMany[dilIntegration]{copyIn}

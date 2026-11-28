@@ -16,6 +16,7 @@ type Event struct {
 	Time     time.Time
 	FlowID   string
 	FlowName string
+	Group    string
 
 	// For exchange and step events: how long it took and the identity of the
 	// exchange. Step events and failed or handled exchanges also name the step.
@@ -102,7 +103,7 @@ func (r *Runner) notify(e Event) {
 		return
 	}
 	e.Time = time.Now()
-	e.FlowID, e.FlowName = r.flow.ID, r.flow.Name
+	e.FlowID, e.FlowName, e.Group = r.flow.ID, r.flow.Name, r.flow.Integration
 	o.Observe(e)
 }
 

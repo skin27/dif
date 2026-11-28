@@ -169,6 +169,20 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 		con.fail("flow '%s' not found\n\n%s", nf.ID, hint)
 	}
 
+	// groupError reports err, explaining an unknown integration group.
+	groupError := func(err error) {
+		var nf *engine.GroupNotFoundError
+		if !errors.As(err, &nf) {
+			con.fail("%v", err)
+			return
+		}
+		hint := "Use 'group list' to see loaded integration groups."
+		if len(nf.Suggestions) > 0 {
+			hint = "Did you mean: " + strings.Join(nf.Suggestions, ", ") + "?\n" + hint
+		}
+		con.fail("integration group '%s' not found\n\n%s", nf.Group, hint)
+	}
+
 	quit := make(chan struct{})
 	var quitOnce sync.Once
 	exit := func() { quitOnce.Do(func() { close(quit) }) }
@@ -296,6 +310,8 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 				if err := lifecycle(op, fields[0], note); err != nil {
 					flowError(err)
 				}
+			case "group":
+				handleShellGroup(fields, eng, flowLogOf, groupError, con)
 			case "log":
 				id, lines, err := parseLog(fields)
 				if err != nil {
@@ -330,35 +346,61 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 					return
 				}
 			case "list", "ps":
-				if !args(0, 1, "state") {
-					break
-				}
-				state := api.State(id)
-				if state != "" && state != api.Started && state != api.Paused && state != api.Stopped {
-					con.usage(cmd, "unknown state '%s'; use started, paused or stopped", id)
+				state, group, err := parseList(fields)
+				if err != nil {
+					con.usage(cmd, "%v", err)
 					break
 				}
 				if len(eng.ListFlows("")) == 0 {
 					con.block("No flows loaded.")
 					break
 				}
-				con.block(flowsText(eng.ListFlows(state), time.Now(), con.color))
-			case "stats":
-				if !args(0, 1, "flow") {
+				if group != "" && len(eng.GroupFlows(group)) == 0 {
+					groupError(missingGroupError(eng, group))
 					break
 				}
-				if id == "" {
+				flows := eng.ListFlows(state)
+				if group != "" {
+					filtered := make([]api.FlowStatus, 0, len(flows))
+					for _, f := range flows {
+						if f.Group == group {
+							filtered = append(filtered, f)
+						}
+					}
+					flows = filtered
+				}
+				con.block(flowsText(flows, time.Now(), con.color))
+			case "stats":
+				flowID, group, err := parseStats(fields)
+				if err != nil {
+					con.usage(cmd, "%v", err)
+					break
+				}
+				if group != "" {
+					rs := eng.GroupFlows(group)
+					if len(rs) == 0 {
+						groupError(missingGroupError(eng, group))
+						break
+					}
+					statuses := make([]api.FlowStatus, len(rs))
+					for i, r := range rs {
+						statuses[i] = r.Status()
+					}
+					con.block(groupStatsText(group, statuses))
+					break
+				}
+				if flowID == "" {
 					con.block(statsText(eng.ListFlows("")))
 					break
 				}
-				flow, err := eng.GetFlow(id)
+				flow, err := eng.GetFlow(flowID)
 				if err != nil {
 					flowError(err)
 					break
 				}
 				con.block(flowStatsText(flow.Status(), time.Now(), con.color))
 			case "errors":
-				flow, last, output, err := parseErrors(fields)
+				flow, group, last, output, err := parseErrors(fields)
 				if err != nil {
 					con.usage(cmd, "%v", err)
 					break
@@ -369,13 +411,34 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 						break
 					}
 				}
-				records := api.Errors(flow, last)
+				if group != "" && len(eng.GroupFlows(group)) == 0 {
+					groupError(missingGroupError(eng, group))
+					break
+				}
+				var records []api.ErrorRecord
+				switch {
+				case group == "":
+					records = api.Errors(flow, last)
+				case flow == "":
+					records = api.ErrorsByGroup(group, last)
+				default:
+					all := api.ErrorsByGroup(group, 0)
+					records = make([]api.ErrorRecord, 0, len(all))
+					for _, rec := range all {
+						if rec.Flow == flow {
+							records = append(records, rec)
+						}
+					}
+					if last > 0 && len(records) > last {
+						records = records[len(records)-last:]
+					}
+				}
 				if output == "json" {
 					b, _ := json.MarshalIndent(records, "", "  ")
 					con.say("%s", b)
 					break
 				}
-				con.block(errorsText(records, flow))
+				con.block(errorsTextFor(records, flow, group))
 			case "status":
 				flows := eng.ListFlows("")
 				completed, failed := totals(flows)

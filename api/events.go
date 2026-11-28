@@ -87,3 +87,15 @@ func Errors(flow string, last int) []ErrorRecord { return defaultErrors.Errors(f
 // Errors returns the last failures of the flows the runtime loaded, as the
 // package-level Errors does for the flows loaded without one.
 func (r *Runtime) Errors(flow string, last int) []ErrorRecord { return r.errors.Errors(flow, last) }
+
+// ErrorsByGroup returns the last failures of flows belonging to the named
+// integration group ("" means every flow) loaded without a Runtime, oldest first.
+func ErrorsByGroup(group string, last int) []ErrorRecord {
+	return defaultErrors.ErrorsByGroup(group, last)
+}
+
+// ErrorsByGroup returns the last failures of flows belonging to the named
+// integration group loaded by the runtime, oldest first.
+func (r *Runtime) ErrorsByGroup(group string, last int) []ErrorRecord {
+	return r.errors.ErrorsByGroup(group, last)
+}

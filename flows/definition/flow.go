@@ -39,6 +39,7 @@ type Node struct {
 type Flow struct {
 	ID             string
 	Name           string
+	Integration    string // the logical integration group id or name; "" if ungrouped
 	Version        string // the version of the flow; "" if it has none
 	Tenant         string // the tenant the flow belongs to; "" if it has none
 	Environment    string // the environment it runs in, such as test; "" if it has none
@@ -146,6 +147,10 @@ type ErrorHandler struct {
 	// Unhandled: after the error route the message still fails, so the sender
 	// gets the failure. By default the error route's outcome is the message's.
 	Unhandled bool
+
+	// FromIntegration is true when this handler was inherited from the flow's
+	// enclosing integration rather than declared on the flow itself.
+	FromIntegration bool
 
 	// Backoff multiplies the delay of each new try (1 or less: the delay stays),
 	// and MaxDelay, if positive, is the longest delay.

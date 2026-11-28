@@ -16,6 +16,7 @@ type (
 	State          = engine.State
 	Engine         = engine.Engine
 	FlowStatus     = engine.FlowStatus
+	GroupStatus    = engine.GroupStatus
 	StepDefinition = stepdef.Definition
 	StepInfo       = registry.StepInfo
 	OptionInfo     = registry.OptionInfo

@@ -420,13 +420,18 @@ func (c *checker) checkHandlers() {
 		if len(h.Patterns) == 0 {
 			continue
 		}
-		if p, ok := h.Patterns["errorStep"]; ok && matchesNone(p, ids) {
-			c.reportOption(h.ID, "errorStep", Warning, CodeHandlerMatchesNone, "its errorStep matches no step of the flow, so it never takes a failure")
-		}
-		if p, ok := h.Patterns["errorUri"]; ok && matchesNone(p, schemes) {
-			c.reportOption(h.ID, "errorUri", Warning, CodeHandlerMatchesNone, "its errorUri matches the URI scheme of no step of the flow, so it never takes a failure")
+		if !h.FromIntegration {
+			if p, ok := h.Patterns["errorStep"]; ok && matchesNone(p, ids) {
+				c.reportOption(h.ID, "errorStep", Warning, CodeHandlerMatchesNone, "its errorStep matches no step of the flow, so it never takes a failure")
+			}
+			if p, ok := h.Patterns["errorUri"]; ok && matchesNone(p, schemes) {
+				c.reportOption(h.ID, "errorUri", Warning, CodeHandlerMatchesNone, "its errorUri matches the URI scheme of no step of the flow, so it never takes a failure")
+			}
 		}
 		for _, before := range c.flow.Handlers[:i] {
+			if h.FromIntegration && !before.FromIntegration {
+				continue // the flow intentionally overrides the inherited integration default
+			}
 			if equalPatterns(before.Patterns, h.Patterns) {
 				c.report(h.ID, Warning, CodeHandlerShadowed, "it has the same match options as error handler %s, which is tried first, so it is never chosen", before.ID)
 				break

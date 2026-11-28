@@ -121,7 +121,31 @@ func lowerIntegration(in *Integration, sm *SourceMap) (object, error) {
 		if m.key == "flows" {
 			return nil, errorAt(m.pos, "an integration's flows are written inside its braces")
 		}
+		if m.key == "steps" {
+			return nil, errorAt(m.pos, "an integration's error handlers are written inside its braces")
+		}
 		out = append(out, m)
+	}
+	var handlerSM *SourceMap
+	if len(in.Handlers) > 0 {
+		if sm != nil {
+			handlerSM = newSourceMap()
+		}
+		l := &flowLowering{taken: map[string]bool{}, counters: map[string]int{}, steps: []any{}, sm: handlerSM, flow: ""}
+		for _, h := range in.Handlers {
+			if h.HasID {
+				l.taken[h.ID] = true
+			}
+			l.collect(h.Route)
+		}
+		for _, h := range in.Handlers {
+			var options object
+			if h.HasOptions {
+				options = h.Options
+			}
+			l.handler(h, "on", options)
+		}
+		out = append(out, member{key: "steps", val: object{{key: "step", val: l.steps}}})
 	}
 	flows := []any{}
 	for _, f := range in.Flows {
@@ -130,10 +154,12 @@ func lowerIntegration(in *Integration, sm *SourceMap) (object, error) {
 			return nil, err
 		}
 		flows = append(flows, fl)
+		fid := flowID(f)
 		// A field of the integration that is the default of a flow option
-		// (headers) is where a diagnostic about that option of a flow that
-		// does not set it points.
-		sm.addInherited(flowID(f), in.Attrs)
+		// (headers, concurrency, tenant, environment) is where a diagnostic
+		// about that option of a flow that does not set it points.
+		sm.addInherited(fid, in.Attrs)
+		sm.addInheritedSteps(fid, handlerSM)
 	}
 	return append(out, member{key: "flows", val: object{{key: "flow", val: flows}}}), nil
 }
