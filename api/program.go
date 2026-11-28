@@ -321,11 +321,11 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 		if onResult != nil {
 			callback = func(res *Result, err error) { onResult(f.ID, res, err) }
 		}
-		events := defaultEvents
+		events, errs := defaultEvents, defaultErrors
 		if runtime != nil {
-			events = runtime.events
+			events, errs = runtime.events, runtime.errors
 		}
-		loaded.Flows = append(loaded.Flows, newFlow(f, callback, events))
+		loaded.Flows = append(loaded.Flows, newFlow(f, callback, events, errs))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

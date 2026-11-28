@@ -26,6 +26,12 @@ type Event struct {
 	Step          string
 	URI           string
 
+	// For failed and handled exchanges: the id of the error handler that took
+	// the failure ("" if none) and how often the failing step was tried (0
+	// when unknown).
+	Handler  string
+	Attempts int
+
 	// Err is the failure of an exchange, a step, or a source; nil for the other events.
 	Err error
 }
@@ -40,6 +46,44 @@ type Observer interface {
 
 // observerRef lets a Runner hold an Observer in an atomic pointer.
 type observerRef struct{ Observer }
+
+// Observers returns an Observer that passes each event to those of obs that
+// want it, in order; nil members are skipped. A Runner has one observer: this
+// lets several share it.
+func Observers(obs ...Observer) Observer {
+	var list fanOut
+	for _, o := range obs {
+		if o != nil {
+			list = append(list, o)
+		}
+	}
+	switch len(list) {
+	case 0:
+		return nil
+	case 1:
+		return list[0]
+	}
+	return list
+}
+
+type fanOut []Observer
+
+func (f fanOut) Wants(t stepdef.EventType) bool {
+	for _, o := range f {
+		if o.Wants(t) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f fanOut) Observe(e Event) {
+	for _, o := range f {
+		if o.Wants(e.Type) {
+			o.Observe(e)
+		}
+	}
+}
 
 // SetObserver makes o receive the events of the flow; nil stops it. It may be
 // called at any time, and a flow without an observer reports nothing.
@@ -76,7 +120,7 @@ func (r *Runner) exchangeEvent(id exchangeIdentity, duration time.Duration, res 
 	}
 	var se *StepError
 	if errors.As(e.Err, &se) {
-		e.Step = se.Step
+		e.Step, e.Handler, e.Attempts = se.Step, se.Handler, se.Attempts
 	}
 	r.notify(e)
 }

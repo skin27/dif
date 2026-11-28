@@ -27,7 +27,8 @@ func (s *Service) snapshot() (ready, started, stopping bool, flows []engine.Flow
 }
 
 // Handler exposes read-only operational data, never DIL, option values or
-// message bodies. Deploy it on a private monitoring network.
+// message bodies (/errors does show the text of recent errors, which may
+// quote the failing system). Deploy it on a private monitoring network.
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, path := range []string{"/livez", "/readyz", "/startupz"} {
@@ -59,6 +60,20 @@ func (s *Service) Handler() http.Handler {
 			Queued   int64               `json:"queued"`
 			Flows    []engine.FlowStatus `json:"flows"`
 		}{s.channelStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows})
+	})
+	mux.HandleFunc("GET /errors", func(w http.ResponseWriter, r *http.Request) {
+		flow, last := r.URL.Query().Get("flow"), 0
+		if v := r.URL.Query().Get("last"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				http.Error(w, "last must be a positive number", http.StatusBadRequest)
+				return
+			}
+			last = n
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(s.recordedErrors(flow, last))
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		ready, _, _, flows := s.snapshot()
@@ -117,6 +132,18 @@ func (s *Service) channelStatus() api.ChannelStatus {
 		return api.ChannelStatus{}
 	}
 	return r.ChannelStatus()
+}
+
+// recordedErrors returns the failures the runtime recorded, oldest first; see
+// api.Runtime.Errors. They hold no message bodies or headers.
+func (s *Service) recordedErrors(flow string, last int) []api.ErrorRecord {
+	s.mu.RLock()
+	r := s.runtime
+	s.mu.RUnlock()
+	if r == nil {
+		return []api.ErrorRecord{}
+	}
+	return r.Errors(flow, last)
 }
 
 // stompStatus is nil when no channel is served.

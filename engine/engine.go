@@ -39,6 +39,12 @@ type StepError struct {
 	Message message.Message
 	Err     error
 	URI     string // the URI of the step, for an error handler to match
+	// Attempts is how often the step was tried: 1, plus the redeliveries of
+	// its error handler; 0 when unknown.
+	Attempts int
+	// Handler is the id of the error handler that took the failure; "" if
+	// none did.
+	Handler string
 }
 
 func (e *StepError) Error() string { return "step " + e.Step + ": " + e.Err.Error() }
@@ -127,10 +133,11 @@ func (r *run) flow(ctx context.Context, f *flowdef.Flow, msg message.Message) (*
 	if f.Contract != nil && f.Contract.ValidateInput != nil {
 		if verr := f.Contract.ValidateInput(ctx, msg, wire); verr != nil {
 			entryErr := &StepError{
-				Step:    f.Source.ID,
-				Message: msg,
-				Err:     &flowdef.ContractError{Service: f.Contract.Name, Kind: "input", Reason: verr.Error()},
-				URI:     f.Source.URI,
+				Step:     f.Source.ID,
+				Message:  msg,
+				Err:      &flowdef.ContractError{Service: f.Contract.Name, Kind: "input", Reason: verr.Error()},
+				URI:      f.Source.URI,
+				Attempts: 1,
 			}
 			handled, unhandled, herr := r.handle(ctx, entryErr)
 			if herr != nil {
@@ -399,6 +406,9 @@ func (r *run) handle(ctx context.Context, err error) (out message.Message, unhan
 		return nil, false, err
 	}
 	h := r.handlerFor(se.Step, se.URI, se.Err)
+	if h != nil {
+		se.Handler = h.ID
+	}
 	if h == nil || h.Route == nil {
 		return nil, false, err
 	}
@@ -508,11 +518,11 @@ func (r *run) recordTrace(n *flowdef.Node, elapsed time.Duration, beforeBody any
 	})
 }
 
-// failStep records a step failure: emits step.failed if observed, invokes any
-// detached OnError observer chains with error and timing metadata, and returns
-// the StepError for flow-level error handling.
-func (r *run) failStep(ctx context.Context, n *flowdef.Node, msg message.Message, err error, elapsed time.Duration) (message.Message, error) {
-	se := &StepError{Step: n.ID, Message: msg, Err: err, URI: n.URI}
+// failStep records a step failure after attempts tries: emits step.failed if
+// observed, invokes any detached OnError observer chains with error and timing
+// metadata, and returns the StepError for flow-level error handling.
+func (r *run) failStep(ctx context.Context, n *flowdef.Node, msg message.Message, err error, elapsed time.Duration, attempts int) (message.Message, error) {
+	se := &StepError{Step: n.ID, Message: msg, Err: err, URI: n.URI, Attempts: attempts}
 	if r.stepObs != nil {
 		r.stepObs.failed(n.ID, n.URI, elapsed, se)
 	}
@@ -555,7 +565,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 		switch p := n.Processor.(type) {
 		case stepdef.ActionProcessor:
 			var out message.Message
-			err := r.retry(ctx, n, func() (err error) {
+			tries, err := r.retry(ctx, n, func() (err error) {
 				out, err = p.Process(ctx, msg)
 				if err == nil && out == nil {
 					err = errors.New("returned no message")
@@ -565,29 +575,29 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 			if err != nil {
 				elapsed := elapsedSince(timed, start)
 				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, msg, err)
-				return r.failStep(ctx, n, msg, err, elapsed)
+				return r.failStep(ctx, n, msg, err, elapsed, tries)
 			}
 			msg = out
 			r.replyIfOneWay(msg)
 		case stepdef.SinkProcessor:
-			if err := r.retry(ctx, n, func() error { return p.Consume(ctx, msg) }); err != nil {
+			if tries, err := r.retry(ctx, n, func() error { return p.Consume(ctx, msg) }); err != nil {
 				elapsed := elapsedSince(timed, start)
 				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, msg, err)
-				return r.failStep(ctx, n, msg, err, elapsed)
+				return r.failStep(ctx, n, msg, err, elapsed, tries)
 			}
 		case stepdef.Looper:
 			r.trail = append(r.trail, n.Kind+":"+n.ID)
 			return r.loop(ctx, n, msg, p, timed, start, beforeBody, beforeHeaders)
 		case stepdef.RouterProcessor:
 			var routes []stepdef.Route
-			err := r.retry(ctx, n, func() (err error) {
+			tries, err := r.retry(ctx, n, func() (err error) {
 				routes, err = p.Route(ctx, msg)
 				return err
 			})
 			if err != nil {
 				elapsed := elapsedSince(timed, start)
 				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, msg, err)
-				return r.failStep(ctx, n, msg, err, elapsed)
+				return r.failStep(ctx, n, msg, err, elapsed, tries)
 			}
 			elapsed := elapsedSince(timed, start)
 			r.recordTrace(n, elapsed, beforeBody, beforeHeaders, msg, nil)
@@ -626,12 +636,14 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 
 // retry calls do, and while it fails calls it again, as often as the error
 // handler for the failure allows redeliveries, after its delay. The handler is
-// chosen again after every failure. It stops when ctx is done.
-func (r *run) retry(ctx context.Context, n *flowdef.Node, do func() error) error {
+// chosen again after every failure. It stops when ctx is done. It returns how
+// often it called do.
+func (r *run) retry(ctx context.Context, n *flowdef.Node, do func() error) (int, error) {
 	err := do()
 	if err == nil || (r.errh == nil && len(r.matched) == 0) {
-		return err
+		return 1, err
 	}
+	tries := 1
 	for i := 1; err != nil && ctx.Err() == nil; i++ {
 		h := r.handlerFor(n.ID, n.URI, err)
 		if h == nil || i > h.Redeliveries {
@@ -644,11 +656,12 @@ func (r *run) retry(ctx context.Context, n *flowdef.Node, do func() error) error
 		case <-t.C:
 		case <-ctx.Done():
 			t.Stop()
-			return err
+			return tries, err
 		}
 		err = do()
+		tries++
 	}
-	return err
+	return tries, err
 }
 
 // route runs the routes of router n, which msg entered, and returns the
@@ -686,7 +699,7 @@ func (r *run) route(ctx context.Context, n *flowdef.Node, msg message.Message, r
 		if r.trace != nil {
 			r.recordTrace(n, elapsed, snapshotValue(msg[message.Body]), snapshotUserHeaders(msg), msg, err)
 		}
-		return r.failStep(ctx, n, msg, err, elapsed)
+		return r.failStep(ctx, n, msg, err, elapsed, 1)
 	}
 	out, _, err = r.runRoutes(ctx, n, msg, next, false)
 	return out, err
@@ -699,14 +712,14 @@ func (r *run) loop(ctx context.Context, n *flowdef.Node, msg message.Message, l 
 	for round := 0; ; round++ {
 		var routes []stepdef.Route
 		var last bool
-		err := r.retry(ctx, n, func() (err error) {
+		tries, err := r.retry(ctx, n, func() (err error) {
 			routes, last, err = l.Round(ctx, msg, prev, round)
 			return err
 		})
 		if err != nil {
 			elapsed := elapsedSince(timed, start)
 			r.recordTrace(n, elapsed, beforeBody, beforeHeaders, prev, err)
-			return r.failStep(ctx, n, prev, err, elapsed)
+			return r.failStep(ctx, n, prev, err, elapsed, tries)
 		}
 		if prev, _, err = r.runRoutes(ctx, n, prev, routes, false); err != nil {
 			return nil, err

@@ -357,6 +357,25 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 					break
 				}
 				con.block(flowStatsText(flow.Status(), time.Now(), con.color))
+			case "errors":
+				flow, last, output, err := parseErrors(fields)
+				if err != nil {
+					con.usage(cmd, "%v", err)
+					break
+				}
+				if flow != "" {
+					if _, err := eng.GetFlow(flow); err != nil {
+						flowError(err)
+						break
+					}
+				}
+				records := api.Errors(flow, last)
+				if output == "json" {
+					b, _ := json.MarshalIndent(records, "", "  ")
+					con.say("%s", b)
+					break
+				}
+				con.block(errorsText(records, flow))
 			case "status":
 				flows := eng.ListFlows("")
 				completed, failed := totals(flows)

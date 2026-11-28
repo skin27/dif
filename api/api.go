@@ -81,5 +81,5 @@ func LoadBytes(data []byte, onResult func(*Result, error)) (*Flow, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newFlow(f, onResult, defaultEvents), nil
+	return newFlow(f, onResult, defaultEvents, defaultErrors), nil
 }

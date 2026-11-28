@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 
+	"dif/engine"
 	flowdef "dif/flows/definition"
 	"dif/internal/channels"
 	"dif/internal/stomp"
@@ -30,6 +31,7 @@ type STOMPStatus = stomp.Status
 type Runtime struct {
 	channels *stepimpl.Channels
 	events   *eventObserver
+	errors   *engine.ErrorRegistry
 	policy   *Policy
 }
 
@@ -40,7 +42,7 @@ func NewRuntime(config ChannelConfig) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Runtime{channels: r, events: newEventObserver(r)}, nil
+	return &Runtime{channels: r, events: newEventObserver(r), errors: engine.NewErrorRegistry(0)}, nil
 }
 func (r *Runtime) Close() error                  { return r.channels.Close() }
 func (r *Runtime) Failed() <-chan struct{}       { return r.channels.Failed() }
@@ -82,7 +84,7 @@ func (r *Runtime) LoadBytes(data []byte, onResult func(*Result, error)) (*Flow, 
 	if err != nil {
 		return nil, fmt.Errorf("runtime load: %w", err)
 	}
-	return newFlow(f, onResult, r.events), nil
+	return newFlow(f, onResult, r.events, r.errors), nil
 }
 
 // SetPolicy makes the runtime refuse to load a program (or flow) whose

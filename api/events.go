@@ -58,9 +58,32 @@ func (o *eventObserver) Observe(e engine.Event) {
 // subscriber's buffer was full or the channels had failed.
 func (r *Runtime) DroppedEvents() int64 { return r.events.dropped.Load() }
 
-// newFlow wraps the runner of f, which reports its events to o.
-func newFlow(f *flowdef.Flow, onResult func(*Result, error), o *eventObserver) *Flow {
+// newFlow wraps the runner of f, which reports its events to o and its
+// failures to errs.
+func newFlow(f *flowdef.Flow, onResult func(*Result, error), o *eventObserver, errs *engine.ErrorRegistry) *Flow {
 	runner := engine.NewRunner(f, onResult)
-	runner.SetObserver(o)
+	runner.SetObserver(engine.Observers(o, errs))
 	return &Flow{Runner: runner}
 }
+
+// ErrorRecord is a failure the error registry recorded; see Errors.
+type ErrorRecord = engine.ErrorRecord
+
+// Outcomes of an ErrorRecord.
+const (
+	OutcomeHandled = engine.OutcomeHandled
+	OutcomeFailed  = engine.OutcomeFailed
+)
+
+// defaultErrors records the failures of the flows loaded without a Runtime.
+var defaultErrors = engine.NewErrorRegistry(0)
+
+// Errors returns the last failures (default 1,000 in all) of the flows loaded
+// without a Runtime, oldest first: the messages that failed and those whose
+// failure an error handler handled. flow "" means every flow; last 0 or less
+// means every record kept. A record holds no body and no headers.
+func Errors(flow string, last int) []ErrorRecord { return defaultErrors.Errors(flow, last) }
+
+// Errors returns the last failures of the flows the runtime loaded, as the
+// package-level Errors does for the flows loaded without one.
+func (r *Runtime) Errors(flow string, last int) []ErrorRecord { return r.errors.Errors(flow, last) }
