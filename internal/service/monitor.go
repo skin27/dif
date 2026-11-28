@@ -51,18 +51,19 @@ func (s *Service) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(struct {
-			Channels api.ChannelStatus   `json:"channels"`
-			STOMP    *api.STOMPStatus    `json:"stomp,omitempty"`
-			Ready    bool                `json:"ready"`
-			Started  bool                `json:"started"`
-			Stopping bool                `json:"stopping"`
-			Active   int64               `json:"active"`
-			Queued   int64               `json:"queued"`
-			Flows    []engine.FlowStatus `json:"flows"`
-		}{s.channelStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows})
+			Channels api.ChannelStatus    `json:"channels"`
+			STOMP    *api.STOMPStatus     `json:"stomp,omitempty"`
+			Ready    bool                 `json:"ready"`
+			Started  bool                 `json:"started"`
+			Stopping bool                 `json:"stopping"`
+			Active   int64                `json:"active"`
+			Queued   int64                `json:"queued"`
+			Flows    []engine.FlowStatus  `json:"flows"`
+			Groups   []engine.GroupStatus `json:"groups,omitempty"`
+		}{s.channelStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows)})
 	})
 	mux.HandleFunc("GET /errors", func(w http.ResponseWriter, r *http.Request) {
-		flow, last := r.URL.Query().Get("flow"), 0
+		flow, group, last := r.URL.Query().Get("flow"), r.URL.Query().Get("group"), 0
 		if v := r.URL.Query().Get("last"); v != "" {
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 {
@@ -73,7 +74,7 @@ func (s *Service) Handler() http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(s.recordedErrors(flow, last))
+		json.NewEncoder(w).Encode(s.recordedErrorsFiltered(flow, group, last))
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		ready, _, _, flows := s.snapshot()
@@ -113,11 +114,17 @@ func (s *Service) Handler() http.Handler {
 			}},
 			{"dif_flow_inflight", "gauge", func(f engine.FlowStatus) string { return strconv.FormatInt(f.InFlight, 10) }},
 		}
+		promEscape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 		for _, metric := range metrics {
 			fmt.Fprintf(w, "# TYPE %s %s\n", metric.name, metric.kind)
 			for _, f := range flows {
-				label := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(f.ID) + `"`
-				fmt.Fprintf(w, "%s{flow=%s} %s\n", metric.name, label, metric.value(f))
+				label := `"` + promEscape.Replace(f.ID) + `"`
+				if f.Group != "" {
+					groupLabel := `"` + promEscape.Replace(f.Group) + `"`
+					fmt.Fprintf(w, "%s{flow=%s,group=%s} %s\n", metric.name, label, groupLabel, metric.value(f))
+				} else {
+					fmt.Fprintf(w, "%s{flow=%s} %s\n", metric.name, label, metric.value(f))
+				}
 			}
 		}
 	})
@@ -144,6 +151,32 @@ func (s *Service) recordedErrors(flow string, last int) []api.ErrorRecord {
 		return []api.ErrorRecord{}
 	}
 	return r.Errors(flow, last)
+}
+
+func (s *Service) recordedErrorsFiltered(flow, group string, last int) []api.ErrorRecord {
+	if group == "" {
+		return s.recordedErrors(flow, last)
+	}
+	s.mu.RLock()
+	r := s.runtime
+	s.mu.RUnlock()
+	if r == nil {
+		return []api.ErrorRecord{}
+	}
+	if flow == "" {
+		return r.ErrorsByGroup(group, last)
+	}
+	all := r.ErrorsByGroup(group, 0)
+	out := make([]api.ErrorRecord, 0, len(all))
+	for _, rec := range all {
+		if rec.Flow == flow {
+			out = append(out, rec)
+		}
+	}
+	if last > 0 && len(out) > last {
+		out = out[len(out)-last:]
+	}
+	return out
 }
 
 // stompStatus is nil when no channel is served.

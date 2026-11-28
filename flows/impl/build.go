@@ -81,18 +81,26 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 		return nil, fmt.Errorf("DIL imports require a program loader")
 	}
 
-	var flows []dilFlow
+	type flowEntry struct {
+		flow  dilFlow
+		group string
+	}
+	var flows []flowEntry
 	for _, in := range doc.DIL.Integrations.Integration {
+		if err := validateIntegrationSteps(in); err != nil {
+			return nil, err
+		}
 		for _, f := range in.Flows.Flow {
-			if f.Options.Headers == nil {
-				f.Options.Headers = in.Headers // the integration's default; the flow's own value wins
-			}
-			flows = append(flows, f)
+			inheritIntegration(&f, in)
+			mergeIntegrationSteps(&f, in)
+			flows = append(flows, flowEntry{flow: f, group: integrationGroup(in)})
 		}
 	}
 	if len(flows) != 1 {
 		return nil, fmt.Errorf("expected exactly one flow, found %d", len(flows))
 	}
+	df := flows[0].flow
+	group := flows[0].group
 	if plans == nil {
 		d, err := DecodeDocument(data)
 		if err != nil {
@@ -107,11 +115,11 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 		if err := d.PrepareServices(context.Background(), mapping.Limits{}); err != nil {
 			return nil, err
 		}
-		exp, errExpand := d.expandProcessors(flows[0], nil)
+		exp, errExpand := d.expandProcessors(df, nil)
 		if errExpand != nil {
 			return nil, errExpand
 		}
-		flows[0], scopes, templates, plans, services = exp.flow, exp.scopes, exp.templates, exp.plans, exp.services
+		df, scopes, templates, plans, services = exp.flow, exp.scopes, exp.templates, exp.plans, exp.services
 		stepConns, stepStores, preResolved = exp.stepConns, exp.stepStores, exp.preResolved
 		stores = d.storeBindings()
 	}
@@ -165,19 +173,19 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 		} else if n.URI == "service" {
 			return nil, fmt.Errorf("service requires a named core service")
 		}
-		if n.Kind == stepdef.Source && flows[0].Options.Service != "" {
-			optSB := services[flows[0].Options.Service]
+		if n.Kind == stepdef.Source && df.Options.Service != "" {
+			optSB := services[df.Options.Service]
 			if optSB == nil {
-				return nil, fmt.Errorf("options.service: service %q not found", flows[0].Options.Service)
+				return nil, fmt.Errorf("options.service: service %q not found", df.Options.Service)
 			}
 			if n.URI == "service" {
 				existingSB := n.Bindings[mapping.ServiceBindingKey].(*mapping.ServiceBinding)
 				if existingSB.ID != optSB.ID {
-					return nil, fmt.Errorf("options.service %q conflicts with service source %q", flows[0].Options.Service, existingSB.Name)
+					return nil, fmt.Errorf("options.service %q conflicts with service source %q", df.Options.Service, existingSB.Name)
 				}
 			} else {
 				if err := checkSourceServiceMEP(n, optSB.Plan.ExchangePattern()); err != nil {
-					return nil, fmt.Errorf("options.service %q: %w", flows[0].Options.Service, err)
+					return nil, fmt.Errorf("options.service %q: %w", df.Options.Service, err)
 				}
 				n.Flow.Contract = newFlowContract(optSB)
 				n.Bindings[FlowServiceBindingKey] = optSB
@@ -201,12 +209,12 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 		core.connections[c.ID] = c
 	}
 
-	f, err := buildResolved(flows[0], core, processor, templates, stepConns, preResolved)
+	f, err := buildResolved(df, group, core, processor, templates, stepConns, preResolved)
 	if err != nil {
-		return nil, fmt.Errorf("flow %s: %w", flows[0].ID, err)
+		return nil, fmt.Errorf("flow %s: %w", df.ID, err)
 	}
 
-	input, err := selectInput(flows[0], doc, core)
+	input, err := selectInput(df, doc, core)
 	if err != nil {
 		return nil, err
 	}
@@ -223,9 +231,9 @@ type coreRefs struct {
 }
 
 func build(df dilFlow, core coreRefs, newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
-	return buildResolved(df, core, newProcessor, nil, nil, nil)
+	return buildResolved(df, "", core, newProcessor, nil, nil, nil)
 }
-func buildResolved(df dilFlow, core coreRefs, newProcessor func(*flowdef.Node) (stepdef.Processor, error), resolved map[string]ProcessorInfo, stepConns map[string]*stepdef.Connection, preResolved map[string]bool) (*flowdef.Flow, error) {
+func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor func(*flowdef.Node) (stepdef.Processor, error), resolved map[string]ProcessorInfo, stepConns map[string]*stepdef.Connection, preResolved map[string]bool) (*flowdef.Flow, error) {
 	var (
 		source     *flowdef.Node
 		nodes      []*flowdef.Node
@@ -236,7 +244,7 @@ func buildResolved(df dilFlow, core coreRefs, newProcessor func(*flowdef.Node) (
 		errh       *flowdef.ErrorHandler                // the error step that takes every error
 		matched    []*flowdef.ErrorHandler              // the error steps that take particular errors
 		errLinks   = map[*flowdef.ErrorHandler]string{} // outbound link of an error step: the start of its error route
-		flow       = &flowdef.Flow{ID: df.ID, Name: df.Name, Version: versionText(df.Options.Version),
+		flow       = &flowdef.Flow{ID: df.ID, Name: df.Name, Integration: integration, Version: versionText(df.Options.Version),
 			Tenant: df.Options.Tenant, Environment: df.Options.Environment}
 	)
 
@@ -270,6 +278,7 @@ func buildResolved(df dilFlow, core coreRefs, newProcessor func(*flowdef.Node) (
 			if err != nil {
 				return nil, fmt.Errorf("step %s: %w", s.ID, err)
 			}
+			h.FromIntegration = s.FromIntegration
 			switch {
 			case h.Match != nil:
 				matched = append(matched, h)

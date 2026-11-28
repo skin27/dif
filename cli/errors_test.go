@@ -18,29 +18,31 @@ import (
 func TestParseErrors(t *testing.T) {
 	for _, tc := range []struct {
 		args         string
-		flow         string
+		flow, group  string
 		last         int
 		output, fail string
 	}{
-		{"", "", 0, "text", ""},
-		{"orders", "orders", 0, "text", ""},
-		{"orders --last 2", "orders", 2, "text", ""},
-		{"--last 2 --output json orders", "orders", 2, "json", ""},
-		{"--last", "", 0, "", "--last needs a value"},
-		{"--last 0", "", 0, "", "--last needs a positive number, not '0'"},
-		{"--output xml", "", 0, "", "--output must be text or json"},
-		{"--lines 2", "", 0, "", "unknown option '--lines'"},
-		{"a b", "", 0, "", "unexpected argument 'b'"},
+		{"", "", "", 0, "text", ""},
+		{"orders", "orders", "", 0, "text", ""},
+		{"orders --last 2", "orders", "", 2, "text", ""},
+		{"--group shop --last 2 --output json orders", "orders", "shop", 2, "json", ""},
+		{"--group shop", "", "shop", 0, "text", ""},
+		{"--group", "", "", 0, "", "--group needs a value"},
+		{"--last", "", "", 0, "", "--last needs a value"},
+		{"--last 0", "", "", 0, "", "--last needs a positive number, not '0'"},
+		{"--output xml", "", "", 0, "", "--output must be text or json"},
+		{"--lines 2", "", "", 0, "", "unknown option '--lines'"},
+		{"a b", "", "", 0, "", "unexpected argument 'b'"},
 	} {
-		flow, last, output, err := parseErrors(strings.Fields(tc.args))
+		flow, group, last, output, err := parseErrors(strings.Fields(tc.args))
 		if tc.fail != "" {
 			if err == nil || err.Error() != tc.fail {
 				t.Errorf("%q: err = %v, want %s", tc.args, err, tc.fail)
 			}
 			continue
 		}
-		if err != nil || flow != tc.flow || last != tc.last || output != tc.output {
-			t.Errorf("%q: %q %d %q %v", tc.args, flow, last, output, err)
+		if err != nil || flow != tc.flow || group != tc.group || last != tc.last || output != tc.output {
+			t.Errorf("%q: %q %q %d %q %v", tc.args, flow, group, last, output, err)
 		}
 	}
 }
@@ -112,7 +114,7 @@ func TestErrorsCommand(t *testing.T) {
 	if got := block(t, out, "errors nope"); !strings.Contains(got, "Error: flow 'nope' not found") {
 		t.Errorf("errors nope = %q", got)
 	}
-	if got := block(t, out, "errors --last x"); !strings.Contains(got, "Error: --last needs a positive number, not 'x'\n\nUsage:\n  errors [flow] [--last n] [--output text|json]") {
+	if got := block(t, out, "errors --last x"); !strings.Contains(got, "Error: --last needs a positive number, not 'x'\n\nUsage:\n  errors [flow] [--group name] [--last n] [--output text|json]") {
 		t.Errorf("errors --last x = %q", got)
 	}
 	if got := block(t, out, "help errors"); !strings.Contains(got, "Lists the last failures") {
@@ -122,7 +124,7 @@ func TestErrorsCommand(t *testing.T) {
 
 func TestErrorsCompletion(t *testing.T) {
 	got, err := completionSuggestions("errors --")
-	if err != nil || !reflect.DeepEqual(got, []string{"--help", "--last", "--output"}) {
+	if err != nil || !reflect.DeepEqual(got, []string{"--group", "--help", "--last", "--output"}) {
 		t.Fatalf("completion = %q, %v", got, err)
 	}
 	if got, _ := completionSuggestions("err"); !reflect.DeepEqual(got, []string{"errors"}) {

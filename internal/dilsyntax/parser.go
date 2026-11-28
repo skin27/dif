@@ -41,13 +41,14 @@ type Header struct {
 	Value    string
 }
 
-// Integration is: integration [id] [(field: value ...)] { flow ... }.
+// Integration is: integration [id] [(field: value ...)] { [on error ...] flow ... }.
 type Integration struct {
-	Pos   Pos
-	ID    string
-	HasID bool
-	Attrs object
-	Flows []*Flow
+	Pos      Pos
+	ID       string
+	HasID    bool
+	Attrs    object
+	Handlers []*Handler
+	Flows    []*Flow
 }
 
 // Flow is: flow [id] [(name: ..., option: ...)] { chain  on error ... }.
@@ -269,8 +270,16 @@ func (p *parser) integration() (*Integration, error) {
 		return nil, err
 	}
 	for p.peek().kind != tokRBrace {
+		if p.isWord("on") && p.peek2().kind == tokWord && p.peek2().text == "error" {
+			h, err := p.handler()
+			if err != nil {
+				return nil, err
+			}
+			in.Handlers = append(in.Handlers, h)
+			continue
+		}
 		if !p.isWord("flow") {
-			return nil, p.expected("a flow or '}' to end the integration")
+			return nil, p.expected("a flow, 'on error' or '}' to end the integration")
 		}
 		f, err := p.flow()
 		if err != nil {

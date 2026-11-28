@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -25,14 +26,15 @@ var commands = []cmdDoc{
 	{"FLOW MANAGEMENT", "pause", "<flow>", "Pause a flow", "A paused flow takes no new messages until it is started or resumed."},
 	{"FLOW MANAGEMENT", "resume", "<flow>", "Resume a paused flow", ""},
 	{"FLOW MANAGEMENT", "stop", "<flow> [--force]", "Stop a flow", "The flow stops once its current message is done.\n--force stops it at once; that message may be lost."},
+	{"FLOW MANAGEMENT", "group", "<list|stats|start|pause|resume|stop> [name] [--force]", "Manage and inspect integration groups", "Manages flows grouped by an integration declaration.\n  group list                   List integration groups and their flow counts\n  group stats [name]           Show message statistics per group or for one group\n  group start <name>           Start all flows in the group (consumers before producers)\n  group pause <name>           Pause all flows in the group\n  group resume <name>          Resume all paused flows in the group\n  group stop <name> [--force]  Stop external producers first, then internal consumers"},
 	{"MESSAGING", "send", "<flow> [body]", "Send a message to a flow", "Sends the flow's configured message; with [body], that is its body.\nThe result is in the flow's log; use request to wait for the reply."},
 	{"MESSAGING", "request", "<flow> [body]", "Send a message and show the reply", "Sends the flow's configured message, as send does, and shows the reply:\nthe message the flow ends with, the message at a setoneway step, or the reply a return step chose.\nWaits at most 30 seconds."},
-	{"MONITORING", "list", "[state]", "List flows and their state", "state is started, paused or stopped."},
-	{"MONITORING", "ps", "[state]", "Alias for list", "state is started, paused or stopped."},
-	{"MONITORING", "stats", "[flow]", "Show message statistics", "With [flow], show the details of one flow."},
+	{"MONITORING", "list", "[state] [--group name]", "List flows and their state", "state is started, paused or stopped. With --group, list only flows in that integration group."},
+	{"MONITORING", "ps", "[state] [--group name]", "Alias for list", "state is started, paused or stopped. With --group, list only flows in that integration group."},
+	{"MONITORING", "stats", "[flow] [--group name]", "Show message statistics", "With [flow], show the details of one flow. With --group, show statistics for the flows in that integration group."},
 	{"MONITORING", "status", "", "Show the message counts on one line", ""},
 	{"MONITORING", "log", "<flow> [--lines n]", "Follow or display a flow's log", "Follows the log live; press Enter to stop.\nWith --lines, shows its last n lines."},
-	{"MONITORING", "errors", "[flow] [--last n] [--output text|json]", "List recent failures", "Lists the last failures (at most 1,000 are kept), oldest first: messages that failed and those an error handler handled, with the step, the error class, the handler that took it, how often the step was tried and the message id.\nWith [flow], only that flow's; with --last, the last n. --output json adds the error text and the full message and correlation ids. No message bodies or headers are kept."},
+	{"MONITORING", "errors", "[flow] [--group name] [--last n] [--output text|json]", "List recent failures", "Lists the last failures (at most 1,000 are kept), oldest first: messages that failed and those an error handler handled, with the step, the error class, the handler that took it, how often the step was tried and the message id.\nWith [flow], only that flow's; with --group, only that integration group's; with --last, the last n. --output json adds the error text and the full message and correlation ids. No message bodies or headers are kept."},
 	{"DEVELOPMENT", "catalog", "[step] [--tier t] [--example [n]] [--docs dir]", "List available steps", "With [step], show its tier, description, capabilities, options and the titles of its examples.\n--tier core lists the steps to learn first; extended lists the others.\n--example [n] prints example n (default 1) of [step] as DIL text, nothing else, a flow with its own test: catalog content --example 1 > route.dil, then test route.dil.\n--docs dir writes one Markdown page per step and an index.md to dir (docs/steps in the repository); it overwrites only pages it generated.\n--output json carries everything, examples included."},
 	{"DEVELOPMENT", "init", "<flow.json> [--template hello|timer|file|http] [--id name]", "Create a starter flow", "Refuses to overwrite an existing file. Default template: hello. File input moves to inbox/.done. The http template serves HTTPS on 127.0.0.1:9002 and needs security/server-identity.p12 and DIF_SERVER_IDENTITY_PASSWORD."},
 	{"DEVELOPMENT", "validate", "<flow.json>... [--output text|json] [--strict]", "Validate flow structure, references and option schemas, and check the flow statically", "Offline validation does not construct processors. The static checks follow what is known about the message from step to step and report errors (every message fails at a step) and warnings; errors fail validation, warnings only with --strict. Expressions, processor-specific semantics and external resources are checked when loading a flow."},
@@ -107,13 +109,29 @@ func commandHelp(c cmdDoc) string {
 
 // flowsText returns the flows as a table, for list and ps.
 func flowsText(flows []api.FlowStatus, now time.Time, color bool) string {
+	hasGroup := false
+	for _, f := range flows {
+		if f.Group != "" {
+			hasGroup = true
+			break
+		}
+	}
 	rows := make([][]string, len(flows))
 	for i, f := range flows {
 		up := "-"
 		if !f.Since.IsZero() {
 			up = uptime(now.Sub(f.Since))
 		}
-		rows[i] = []string{f.ID, status(f.State, color), count(f.Completed), count(f.Failed), up}
+		if hasGroup {
+			rows[i] = []string{f.ID, cmp.Or(f.Group, "-"), status(f.State, color), count(f.Completed), count(f.Failed), up}
+		} else {
+			rows[i] = []string{f.ID, status(f.State, color), count(f.Completed), count(f.Failed), up}
+		}
+	}
+	if hasGroup {
+		return "FLOWS\n\n" +
+			renderTable([]string{"ID", "GROUP", "STATUS", "COMPLETED", "FAILED", "UPTIME"}, rows, []bool{false, false, false, true, true}, nil) +
+			"\n\n" + plural(len(flows), "flow")
 	}
 	return "FLOWS\n\n" +
 		renderTable([]string{"ID", "STATUS", "COMPLETED", "FAILED", "UPTIME"}, rows, []bool{false, false, true, true}, nil) +

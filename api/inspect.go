@@ -17,6 +17,7 @@ import (
 type FlowInfo struct {
 	ID            string              `json:"id"`
 	Name          string              `json:"name"`
+	Integration   string              `json:"integration,omitempty"`
 	Source        string              `json:"source"`
 	Concurrency   int                 `json:"concurrency,omitempty"`
 	Partitioned   bool                `json:"partitioned,omitempty"`
@@ -66,12 +67,13 @@ type LinkInfo struct {
 }
 
 type ErrorInfo struct {
-	ID           string   `json:"id"`
-	Redeliveries int      `json:"redeliveries"`
-	DelayMillis  int64    `json:"delayMillis"`
-	Target       string   `json:"target,omitempty"`
-	Matches      []string `json:"matches,omitempty"`   // the options that restrict which errors it takes, never their values
-	Unhandled    bool     `json:"unhandled,omitempty"` // the message still fails after the error route
+	ID              string   `json:"id"`
+	Redeliveries    int      `json:"redeliveries"`
+	DelayMillis     int64    `json:"delayMillis"`
+	Target          string   `json:"target,omitempty"`
+	Matches         []string `json:"matches,omitempty"`         // the options that restrict which errors it takes, never their values
+	Unhandled       bool     `json:"unhandled,omitempty"`       // the message still fails after the error route
+	FromIntegration bool     `json:"fromIntegration,omitempty"` // inherited from the enclosing integration
 }
 
 // ConfigurationInfo identifies required options and optional environment
@@ -117,6 +119,7 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 	info := &FlowInfo{
 		ID:            f.ID,
 		Name:          f.Name,
+		Integration:   f.Integration,
 		Source:        f.Source.ID,
 		Partitioned:   f.PartitionExpr != "" || f.PartitionKey != nil,
 		Steps:         []NodeInfo{},
@@ -135,7 +138,7 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 		}
 		ids[e.ID] = true
 		ei := ErrorInfo{ID: e.ID, Redeliveries: e.Redeliveries, DelayMillis: e.RedeliveryDelay.Milliseconds(),
-			Matches: append([]string(nil), e.Matches...), Unhandled: e.Unhandled}
+			Matches: append([]string(nil), e.Matches...), Unhandled: e.Unhandled, FromIntegration: e.FromIntegration}
 		if e.Route != nil {
 			ei.Target = e.Route.ID
 		}

@@ -67,8 +67,15 @@ func Print(data []byte) ([]byte, error) {
 			return nil, fmt.Errorf("integration %d is not an object", i+1)
 		}
 		flows, _ := in.obj("flows").get("flow")
-		attrs := slices.DeleteFunc(slices.Clone(in), func(m member) bool { return m.key == "flows" })
-		if len(attrs) == 0 && !implicit && len(many(flows)) > 0 {
+		g, err := newGraph(in, true)
+		if err != nil {
+			return nil, fmt.Errorf("integration %d: %w", i+1, err)
+		}
+		if g.source != nil {
+			return nil, fmt.Errorf("integration %d: an integration cannot have a source step", i+1)
+		}
+		attrs := slices.DeleteFunc(slices.Clone(in), func(m member) bool { return m.key == "flows" || m.key == "steps" })
+		if len(attrs) == 0 && len(g.handlers) == 0 && !implicit && len(many(flows)) > 0 {
 			implicit = true
 			for _, f := range many(flows) {
 				p.blank()
@@ -87,13 +94,28 @@ func Print(data []byte) ([]byte, error) {
 		if len(attrs) > 0 {
 			head += p.params(attrs, 0)
 		}
-		if len(many(flows)) == 0 {
+		if len(many(flows)) == 0 && len(g.handlers) == 0 {
 			p.line(0, head+" {}")
 			continue
 		}
 		p.line(0, head+" {")
-		for j, f := range many(flows) {
+		for j, h := range g.handlers {
 			if j > 0 {
+				p.blank()
+			}
+			if err := p.handler(g, h, 2); err != nil {
+				return nil, fmt.Errorf("integration %d: %w", i+1, err)
+			}
+		}
+		if len(g.seen) != len(g.steps) {
+			for _, s := range g.steps {
+				if !g.seen[s] {
+					return nil, fmt.Errorf("integration %d: step %q is not reachable from an error step", i+1, s.id)
+				}
+			}
+		}
+		for j, f := range many(flows) {
+			if len(g.handlers) > 0 || j > 0 {
 				p.blank()
 			}
 			if err := p.flow(2, f); err != nil {
@@ -227,7 +249,7 @@ func (p *printer) flow(indent int, x any) error {
 	if len(params) > 0 {
 		head += p.params(params, indent)
 	}
-	g, err := newGraph(f)
+	g, err := newGraph(f, false)
 	if err != nil {
 		return fmt.Errorf("flow %q: %w", id, err)
 	}
@@ -247,20 +269,9 @@ func (p *printer) flow(indent int, x any) error {
 		if g.source != nil || i > 0 {
 			p.blank()
 		}
-		line := "on error"
-		if h.options != nil {
-			line += p.params(h.options, indent+2)
-		}
-		line += " as " + name(h.id)
-		if len(h.outs) == 0 {
-			p.line(indent+2, line)
-			continue
-		}
-		p.line(indent+2, line+" {")
-		if err := p.chain(g, h.outs[0].target, indent+4, false, false); err != nil {
+		if err := p.handler(g, h, indent+2); err != nil {
 			return fmt.Errorf("flow %q: %w", id, err)
 		}
-		p.line(indent+2, "}")
 	}
 	if len(g.seen) != len(g.steps) {
 		for _, s := range g.steps {
@@ -268,6 +279,24 @@ func (p *printer) flow(indent int, x any) error {
 				return fmt.Errorf("flow %q: step %q is not reachable from the source or an error step", id, s.id)
 			}
 		}
+	}
+	p.line(indent, "}")
+	return nil
+}
+
+func (p *printer) handler(g *graph, h *gstep, indent int) error {
+	line := "on error"
+	if h.options != nil {
+		line += p.params(h.options, indent)
+	}
+	line += " as " + name(h.id)
+	if len(h.outs) == 0 {
+		p.line(indent, line)
+		return nil
+	}
+	p.line(indent, line+" {")
+	if err := p.chain(g, h.outs[0].target, indent+2, false, false); err != nil {
+		return err
 	}
 	p.line(indent, "}")
 	return nil
@@ -623,7 +652,7 @@ type glink struct {
 
 func (l *glink) hasCondition() bool { return l.rule != "" || l.language != "" || l.expression != "" }
 
-func newGraph(f object) (*graph, error) {
+func newGraph(f object, integration bool) (*graph, error) {
 	g := &graph{seen: map[*gstep]bool{}}
 	list, _ := f.obj("steps").get("step")
 	byIn := map[string]*gstep{}
@@ -714,7 +743,7 @@ func newGraph(f object) (*graph, error) {
 			return nil, fmt.Errorf("step %q: outbound link %q has no target", o.from.id, o.id)
 		}
 	}
-	if g.source == nil && len(g.steps) > 0 {
+	if !integration && g.source == nil && len(g.steps) > 0 {
 		return nil, errors.New("flow has no source step")
 	}
 	return g, nil

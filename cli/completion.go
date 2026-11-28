@@ -44,6 +44,8 @@ func completionSuggestions(line string) ([]string, error) {
 			}
 		case args[0] == "eval" && len(args) == 2:
 			choices = []string{"simple", "map", "difmap/1", "xpath", "jsonpath"}
+		case args[0] == "group" && len(args) == 2:
+			choices = []string{"list", "stats", "start", "pause", "resume", "stop"}
 		case strings.HasPrefix(prefix, "-"):
 			choices = []string{"--help"}
 			switch args[0] {
@@ -63,12 +65,14 @@ func completionSuggestions(line string) ([]string, error) {
 				choices = append(choices, "--header", "--clear")
 			case "convert":
 				choices = append(choices, "--to", "--output")
-			case "stop":
+			case "stop", "group":
 				choices = append(choices, "--force")
 			case "log":
 				choices = append(choices, "--lines")
+			case "list", "ps", "stats":
+				choices = append(choices, "--group")
 			case "errors":
-				choices = append(choices, "--last", "--output")
+				choices = append(choices, "--group", "--last", "--output")
 			}
 		case args[0] == "catalog":
 			for _, s := range api.StepCatalog() {

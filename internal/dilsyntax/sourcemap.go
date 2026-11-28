@@ -1,6 +1,8 @@
 package dilsyntax
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -105,9 +107,45 @@ func (m *SourceMap) addInherited(flow string, fields object) {
 	}
 }
 
+// addInheritedSteps maps integration-level error handlers and their error-route
+// steps into flow's namespace, matching flows/impl collision disambiguation.
+func (m *SourceMap) addInheritedSteps(flow string, src *SourceMap) {
+	if m == nil || src == nil {
+		return
+	}
+	ids := make([]string, 0, len(src.steps))
+	for k := range src.steps {
+		ids = append(ids, k[1])
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		dst := id
+		if _, exists := m.steps[[2]string{flow, dst}]; exists {
+			dst = "integration:" + id
+			for n := 2; ; n++ {
+				if _, dup := m.steps[[2]string{flow, dst}]; !dup {
+					break
+				}
+				dst = fmt.Sprintf("integration:%s-%d", id, n)
+			}
+		}
+		m.steps[[2]string{flow, dst}] = src.steps[[2]string{"", id}]
+		for ok, osp := range src.options {
+			if ok[0] == "" && ok[1] == id {
+				m.options[[3]string{flow, dst, ok[2]}] = osp
+			}
+		}
+	}
+}
+
 // inheritedFields are the integration fields that are defaults of the flow
 // options of the same name.
-var inheritedFields = map[string]bool{"headers": true}
+var inheritedFields = map[string]bool{
+	"headers":     true,
+	"concurrency": true,
+	"tenant":      true,
+	"environment": true,
+}
 
 func (m *SourceMap) addDeclaration(d *Declaration) {
 	if m == nil {

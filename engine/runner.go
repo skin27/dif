@@ -83,6 +83,9 @@ type envelope struct {
 // ID returns the flow's id.
 func (r *Runner) ID() string { return r.flow.ID }
 
+// Group returns the flow's integration group id/name, or "" if ungrouped.
+func (r *Runner) Group() string { return r.flow.Integration }
+
 // NewMessage returns a new message built from the flow's configured input
 // message, or an empty message if there is none. Its metadata is always fresh.
 func (r *Runner) NewMessage() message.Message {
@@ -394,11 +397,11 @@ func (r *Runner) State() State {
 	return r.state
 }
 
-// Status returns the flow's id, state, the time its current run started and its message counts.
+// Status returns the flow's id, group, state, the time its current run started and its message counts.
 func (r *Runner) Status() FlowStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return FlowStatus{ID: r.flow.ID, State: r.state, Since: r.since, Completed: r.completed.Load(), Failed: r.failed.Load(), Source: r.sourceState, InFlight: r.inFlight.Load(), DurationNanos: r.durationNanos.Load()}
+	return FlowStatus{ID: r.flow.ID, Group: r.flow.Integration, State: r.state, Since: r.since, Completed: r.completed.Load(), Failed: r.failed.Load(), Source: r.sourceState, InFlight: r.inFlight.Load(), DurationNanos: r.durationNanos.Load()}
 }
 
 // Wait blocks until the flow is stopped and returns the source's error, if any.

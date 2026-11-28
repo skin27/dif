@@ -28,6 +28,7 @@ const maxErrorText = 500
 type ErrorRecord struct {
 	Time          time.Time `json:"time"`
 	Flow          string    `json:"flow"`
+	Group         string    `json:"group,omitempty"`
 	Step          string    `json:"step,omitempty"`     // the step that failed; "" when no step did
 	Class         string    `json:"class"`              // the type of the error, such as *net.OpError
 	Error         string    `json:"error"`              // the error's text, at most 500 characters
@@ -79,7 +80,7 @@ func (r *ErrorRegistry) Observe(e Event) {
 		outcome = OutcomeHandled
 	}
 	r.add(ErrorRecord{
-		Time: e.Time, Flow: e.FlowID, Step: e.Step,
+		Time: e.Time, Flow: e.FlowID, Group: e.Group, Step: e.Step,
 		Class: errorClass(cause), Error: truncate(cause.Error(), maxErrorText),
 		Handler: e.Handler, Attempts: e.Attempts, Outcome: outcome,
 		MessageID: e.MessageID, CorrelationID: e.CorrelationID,
@@ -101,6 +102,17 @@ func (r *ErrorRegistry) add(rec ErrorRecord) {
 // flows when flow is ""), and of those the last last ones (all when last is 0
 // or less).
 func (r *ErrorRegistry) Errors(flow string, last int) []ErrorRecord {
+	return r.filter(flow, "", last)
+}
+
+// ErrorsByGroup returns the recorded failures of flows belonging to group
+// (all flows when group is ""), oldest first, limited to the last last records
+// (all when last is 0 or less).
+func (r *ErrorRegistry) ErrorsByGroup(group string, last int) []ErrorRecord {
+	return r.filter("", group, last)
+}
+
+func (r *ErrorRegistry) filter(flow, group string, last int) []ErrorRecord {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := []ErrorRecord{}
@@ -108,7 +120,7 @@ func (r *ErrorRegistry) Errors(flow string, last int) []ErrorRecord {
 	// Newest first, so that last can stop early; reversed at the end.
 	for i := 0; i < n && (last <= 0 || len(out) < last); i++ {
 		rec := r.records[(r.next+n-1-i)%n]
-		if flow == "" || rec.Flow == flow {
+		if (flow == "" || rec.Flow == flow) && (group == "" || rec.Group == group) {
 			out = append(out, rec)
 		}
 	}
