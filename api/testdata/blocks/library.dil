@@ -1,0 +1,55 @@
+# A step assembled from blocks, written once by the integration specialist.
+# The processor intake-order is three actions in a row: it checks an order
+# against its schema, stamps the channel it came in on and shapes it into a
+# confirmation. A flow calls it as one step; see orders.dil.
+
+resource OrderInSchema {
+  content: `{
+  "type": "object",
+  "required": ["sku", "quantity"],
+  "properties": {
+    "sku": {"type": "string", "minLength": 1},
+    "quantity": {"type": "integer", "minimum": 1}
+  }
+}`
+}
+
+resource OrderOutSchema {
+  content: `{
+  "type": "object",
+  "required": ["orderId", "sku", "quantity", "channel"],
+  "properties": {
+    "orderId": {"type": "string"},
+    "sku": {"type": "string"},
+    "quantity": {"type": "integer", "minimum": 1},
+    "channel": {"type": "string"}
+  }
+}`
+}
+
+format OrderIn { mediaType: "application/json", schemaRef: "OrderInSchema" }
+format OrderOut { mediaType: "application/json", schemaRef: "OrderOutSchema" }
+
+map ConfirmOrder {
+  input: "OrderIn"
+  output: "OrderOut"
+  language: "difmap/1"
+  expression: `{
+  orderId: "ORD-" ++ payload.sku,
+  sku: payload.sku,
+  quantity: payload.quantity,
+  channel: headers["X-Channel"]
+}`
+}
+
+# The resource and the map are those of this file, also when another file
+# calls the processor. Give every step an id: a step without one is known by
+# its position (1, 2, ...), which changes when a step is put before it.
+processor intake-order {
+  parameters: [{name: "channel", type: "string", default: "web"}]
+  steps: [
+    {id: "check", uri: "jsonvalidator:ref:OrderInSchema"}
+    {id: "stamp", uri: "setheader", options: {name: "X-Channel", language: "constant", value: {$param: "channel"}}}
+    {id: "shape", uri: "mapper:ConfirmOrder"}
+  ]
+}

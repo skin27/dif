@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -85,5 +86,70 @@ func TestExplainDiagnostic(t *testing.T) {
 	}
 	if s := SuggestDiagnosticCodes("unknown-opton"); len(s) == 0 || s[0] != CodeUnknownOption {
 		t.Errorf("suggestions: %v", s)
+	}
+}
+
+// TestDiagnosticOfABlockStepIsAtItsCall: a step of a block is not written in
+// the flow, so a diagnostic about it, and the debugger's source context, point
+// at the call of the block. A step of the flow whose id has a slash is found
+// where it is written.
+func TestDiagnosticOfABlockStepIsAtItsCall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "block.dil")
+	src := `processor tagging {
+  parameters: []
+  steps: [
+    {id: "first", uri: "setheader", options: {name: "a", value: "1"}}
+    {uri: "setheader", options: {name: "b", value: "${header.nowhere}"}}
+  ]
+}
+
+flow one {
+  timer:t as in
+    -> processor:tagging as intake
+    -> setheader(name: "c", value: "${header.nowhere}") as "a/b"
+    -> log
+}
+`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := PrepareProgram(context.Background(), []ProgramSource{{Name: path, Path: path}}, ProgramLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type found struct {
+		step, code string
+		line, col  int
+	}
+	var got []found
+	for _, d := range prepared.Info().Diagnostics {
+		got = append(got, found{d.Step, d.Code, d.Line, d.Col})
+		if d.File != path {
+			t.Errorf("diagnostic %+v: file %q", d, d.File)
+		}
+	}
+	want := []found{
+		{"intake/2", "header-not-set", 11, 8}, // at processor of the call
+		{"a/b", "header-not-set", 12, 8},      // where it is written
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("diagnostics = %+v, want %+v", got, want)
+	}
+
+	sc, ok := prepared.StepSourceContext("one", "intake/first", 0)
+	if !ok || sc.Line != 11 || sc.Col != 8 || len(sc.Lines) != 1 || !strings.Contains(sc.Lines[0].Text, "processor:tagging as intake") {
+		t.Errorf("source context of intake/first = %+v (%v), want the line of the call", sc, ok)
+	}
+	if sc, ok = prepared.StepSourceContext("one", "a/b", 0); !ok || sc.Line != 12 {
+		t.Errorf("source context of a/b = %+v (%v), want its own line", sc, ok)
+	}
+	if _, ok = prepared.StepSourceContext("one", "nope/first", 0); ok {
+		t.Error("a step of a call that is not there has a source context")
+	}
+	if got := prepared.StepBlock("one", "intake/2"); got != "intake" {
+		t.Errorf("block of intake/2 = %q", got)
+	}
+	if got := prepared.StepBlock("one", "a/b"); got != "" {
+		t.Errorf("block of a/b = %q, want none: it is a step of the flow", got)
 	}
 }

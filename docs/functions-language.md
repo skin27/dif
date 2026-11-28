@@ -2,8 +2,10 @@
 
 `dil.core.functions.function` defines typed, pure value-producing functions.
 `dil.core.processors.processor` defines reusable configurations of one existing
-action. Collections accept one object or an array. See the
-[runnable example](../api/testdata/functions/README.md).
+action, or of several in a row: a step assembled from blocks. Collections accept
+one object or an array. See the
+[runnable example](../api/testdata/functions/README.md) and, for a processor of
+several steps, [api/testdata/blocks](../api/testdata/blocks/README.md).
 
 ## Define and call a function
 
@@ -139,13 +141,89 @@ object substitutes an entire option value; nested option values are walked.
 `{"$literal":value}` escapes a literal marker-shaped object. URI stays literal.
 Unknown/missing arguments, extra invocation options, invalid option types, and
 underlying schema violations fail. The wrapped processor must be a registered
-action; sources, sinks, routers, nested processor declarations, and multi-step
-compositions are not supported. Each use constructs an independent instance.
+action; sources, sinks, routers, and nested processor declarations are not
+supported. Each use constructs an independent instance.
 
 Resources, messages, connections, maps, and function references inside the action
 resolve in its defining document. Flow metadata and error routes remain those of
 the invoking flow. Inspection includes declaration name and origin without source
 or argument values. Existing action side effects and cleanup rules still apply.
+
+### A step of several steps
+
+A processor has either `action` or `steps`, never both. `steps` is a list of
+1 to 32 actions that run in a row and share the processor's parameters: a step
+assembled from blocks. The specialist writes it once; a flow calls it as one
+step, as before.
+
+```json
+{
+  "processors": {
+    "processor": {
+      "name": "intake-order",
+      "parameters": [{"name": "channel", "type": "string", "default": "web"}],
+      "steps": [
+        {"id": "check", "uri": "jsonvalidator:ref:OrderSchema"},
+        {"id": "stamp", "uri": "setheader", "options": {"name": "X-Channel", "value": {"$param": "channel"}}},
+        {"id": "shape", "uri": "mapper:ConfirmOrder"}
+      ]
+    }
+  }
+}
+```
+
+In DIL text the same declaration is `processor intake-order { parameters: [...],
+steps: [{id: "check", uri: "jsonvalidator:ref:OrderSchema"} ...] }`, and a flow
+calls it with `-> processor:lib:intake-order(arguments: {channel: "web"}) as
+intake`.
+
+Each step has a `uri` and may have `options` and an `id`. Everything said above
+about one action holds for each step: it must be a registered action, its
+markers are bound to the arguments of the call, and what it refers to
+(`ref:`, `message:`, `connection`, `mapper:`, `service:`, functions, stores) is
+that of the document that declares the processor. A step cannot be another
+processor. All steps of all processors are checked, used or not.
+
+**Ids.** A call is expanded into the steps of the processor before the flow is
+built, so they are steps of the flow like any other. The id of a step is the id
+of the call, a slash and the `id` of the step: `intake/check`, `intake/stamp`,
+`intake/shape`. An `id` matches `[A-Za-z_][A-Za-z0-9_-]*` and is unique in its
+processor. A step without one is known by its position, `intake/1`, `intake/2`,
+which changes when a step is put before it: give the steps ids. An expanded id
+that the flow already uses is an error. The trail, `dif trace`, the error
+registry (`error.step`), the logs, `dif describe` and the capability manifest
+show the steps, so a policy checks what each of them can touch; `describe
+--output json` also has the id of the call as `block` on each of them, and the
+steps of a processor (id and step name, never a URI path or an option).
+
+**Error handling.** `errorStep: "intake"`, and so a `catch` written at the call,
+takes a failure of any step of the block. `errorStep: "intake/check"` takes that
+step only, and `errorUri` matches the scheme of the step that failed
+(`jsonvalidator`), not `processor`. A step of the flow whose own id has a slash
+(`a/b`) is not a step of a block `a`.
+
+**Retries.** Redelivery is per step: only the step that failed is tried again,
+as often as its handler allows, and each step of the block has that number of
+tries for itself. The steps before it are not run again, and what they did is
+not undone: a block is not a transaction.
+
+**Interceptors.** A pointcut sees the call (`steps: ["intake"]`, `uris:
+["processor"]`), not the steps inside it. Advice `before` (and a guard) runs
+before the first step, advice `after` after the last one, with
+`metadata.step.duration` for the whole block and `metadata.step.target` the id of
+the call. `onError` advice runs for the step that fails, as the observer
+`intercept:<name>:intake/<id>`.
+
+**Tools.** A diagnostic about a step of a block, and the debugger's source
+context, point at the call. In a `test`, a mock of `intake` mocks the block as a
+whole (its first step gives the mock's body and headers and counts its calls;
+the other steps pass the message on), a mock of `intake/shape` that step alone,
+and wins over a mock of the block; `trailContains: ["intake"]` is met by any step
+of the block. In `dif debug`, `break intake` pauses before each step of the block.
+
+**Limits.** A call of a processor is an action, so it cannot be the last step of
+a chain (a sink): put a step after it. A block is a straight chain: no routers,
+no branches, no error handler of its own.
 
 ## Bounds and failures
 
@@ -164,4 +242,6 @@ collection comparisons, native input conversion, and function frames consume
 budget. Compiled functions are immutable and safe for concurrent invocations.
 Failures report declaration/call-site information without argument values. A
 function does not modify the message; its consuming action applies the result only
-after success. Reusable actions introduce no transaction or retry semantics.
+after success. Reusable actions introduce no transaction or retry semantics: a
+step of a processor's `steps` is retried by the error handler of the flow, as
+any step is.

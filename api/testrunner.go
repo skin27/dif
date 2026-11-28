@@ -144,15 +144,36 @@ func (p *PreparedProgram) runOneTest(
 	sandboxCtx := engine.WithTrace(WithPolicy(ctx, sandbox), tr)
 	runRes, runErr := engine.Run(sandboxCtx, flow, inMsg)
 	res.Trace = tr.Snapshot()
-	res.Failures = checkExpectations(te.Test, runRes, runErr, mocksByStep)
+	res.Failures = checkExpectations(te.Test, runRes, runErr, mocksByStep, blockSteps(info))
 	res.Passed = len(res.Failures) == 0
 	res.DurationMs = time.Since(start).Milliseconds()
 	return res
 }
 
+// blockSteps returns the steps of every block of the flow (the steps a call of a
+// processor with steps was expanded into), in the order they run, by the id of
+// the block.
+func blockSteps(info *FlowInfo) map[string][]string {
+	var blocks map[string][]string
+	for _, s := range info.Steps {
+		if s.Block != "" {
+			if blocks == nil {
+				blocks = map[string][]string{}
+			}
+			blocks[s.Block] = append(blocks[s.Block], s.ID)
+		}
+	}
+	return blocks
+}
+
 // buildMocksAndCheckHermeticity validates mock targets against info and, when
 // enforceHermetic is true, ensures every non-source, non-mocked step declares
 // zero external capabilities.
+//
+// A mock may name a block instead of a step. It then mocks the block as a
+// whole: the first step of the block gives what the mock says and counts its
+// calls, also under the id of the block, and the other steps pass the message
+// on. A mock that names one of those steps wins for that step.
 func buildMocksAndCheckHermeticity(
 	info *FlowInfo,
 	mocks []flowimpl.TestMock,
@@ -164,12 +185,28 @@ func buildMocksAndCheckHermeticity(
 		stepExists[s.ID] = true
 	}
 
+	blocks := blockSteps(info)
 	mocksByStep := make(map[string]*mockState, len(mocks))
+	var mockedBlocks []string
 	for _, m := range mocks {
 		if !stepExists[m.Step] {
-			return nil, []string{fmt.Sprintf("mock references unknown step %q in flow %q", m.Step, info.ID)}
+			if len(blocks[m.Step]) == 0 {
+				return nil, []string{fmt.Sprintf("mock references unknown step %q in flow %q", m.Step, info.ID)}
+			}
+			mockedBlocks = append(mockedBlocks, m.Step)
 		}
 		mocksByStep[m.Step] = &mockState{spec: m}
+	}
+	for _, block := range mockedBlocks {
+		for k, inner := range blocks[block] {
+			switch {
+			case mocksByStep[inner] != nil: // a mock of the step itself
+			case k == 0:
+				mocksByStep[inner] = mocksByStep[block]
+			default:
+				mocksByStep[inner] = &mockState{}
+			}
+		}
 	}
 
 	if !enforceHermetic {
@@ -276,7 +313,10 @@ func buildTestInput(flowInput message.Message, spec *flowimpl.TestInput) message
 	return m
 }
 
-func checkExpectations(spec flowimpl.TestSpec, runRes *engine.Result, runErr error, mocks map[string]*mockState) []string {
+// checkExpectations returns what of the outcome of a test differs from what the
+// test expects. blocks are the steps of the blocks of the flow, by block id: an
+// entry of trailContains that names a block is met by any of its steps.
+func checkExpectations(spec flowimpl.TestSpec, runRes *engine.Result, runErr error, mocks map[string]*mockState, blocks map[string][]string) []string {
 	var failures []string
 
 	actualStatus := "ok"
@@ -361,7 +401,7 @@ func checkExpectations(spec flowimpl.TestSpec, runRes *engine.Result, runErr err
 			trail = runRes.Trail
 		}
 		for _, want := range spec.Expect.TrailContains {
-			if !trailContainsEntry(trail, want) {
+			if !trailContainsEntry(trail, want, blocks) {
 				failures = append(failures, fmt.Sprintf("trail: expected %q in [%s]", want, strings.Join(trail, " -> ")))
 			}
 		}
@@ -379,8 +419,19 @@ func checkExpectations(spec flowimpl.TestSpec, runRes *engine.Result, runErr err
 	return failures
 }
 
-func trailContainsEntry(trail []string, want string) bool {
-	hasColon := strings.Contains(want, ":")
+func trailContainsEntry(trail []string, want string, blocks map[string][]string) bool {
+	kind, block, hasColon := strings.Cut(want, ":")
+	if !hasColon {
+		kind, block = "", want
+	}
+	for _, inner := range blocks[block] {
+		if kind != "" {
+			inner = kind + ":" + inner
+		}
+		if trailContainsEntry(trail, inner, nil) {
+			return true
+		}
+	}
 	for _, entry := range trail {
 		if entry == want {
 			return true

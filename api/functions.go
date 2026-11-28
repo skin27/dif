@@ -15,6 +15,9 @@ import (
 func validateProcessorChecks(checks []flowimpl.ProcessorCheck) error {
 	for _, c := range checks {
 		if e := steps.ValidateActionTemplate(c.Node, c.Dynamic); e != nil {
+			if c.Step != "" {
+				return fmt.Errorf("processor %q step %q (%s): %w", c.Name, c.Step, c.Origin, e)
+			}
 			return fmt.Errorf("processor %q (%s): %w", c.Name, c.Origin, e)
 		}
 		if e := stepimpl.ValidateFunctionExpressions(c.Node); e != nil {

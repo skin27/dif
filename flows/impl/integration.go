@@ -55,7 +55,7 @@ func validateIntegrationSteps(in dilIntegration) error {
 		stepIDs[s.ID] = true
 		switch s.Type {
 		case "error":
-			h, link, err := errorHandler(s)
+			h, link, err := errorHandler(s, nil)
 			if err != nil {
 				return fmt.Errorf("integration %q step %s: %w", group, s.ID, err)
 			}

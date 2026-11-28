@@ -20,7 +20,11 @@ import (
 // errorStep, errorUri (the scheme of the failing step) or errorMessage (a
 // regular expression), it takes only the failures that satisfy all of them.
 // With handled false the message still fails after the error route.
-func errorHandler(s dilStep) (*flowdef.ErrorHandler, string, error) {
+//
+// blocks tells which steps are steps of a block, by id: the id of their block.
+// errorStep matches a failing step by its own id or by that of its block. The
+// handler reads blocks when it matches, so it may be filled after this call.
+func errorHandler(s dilStep, blocks map[string]string) (*flowdef.ErrorHandler, string, error) {
 	if s.URI != "failedexchange" {
 		return nil, "", fmt.Errorf("error step uri %q is not supported; use failedexchange", s.URI)
 	}
@@ -67,7 +71,7 @@ func errorHandler(s dilStep) (*flowdef.ErrorHandler, string, error) {
 		h.MaxDelay = time.Duration(o.numbers["maximumRedeliveryDelay"]) * time.Millisecond
 	}
 	if len(o.matches) > 0 {
-		h.Match = o.match.takes
+		h.Match = func(f flowdef.Failure) bool { return o.match.takes(f, blocks[f.Step]) }
 	}
 	if len(out) == 0 {
 		return h, "", nil
@@ -154,10 +158,12 @@ type errorMatch struct {
 	class, step, uri, message *regexp.Regexp
 }
 
-func (m errorMatch) takes(f flowdef.Failure) bool {
+// takes reports whether the match takes failure f of a step; block is the id of
+// the block the step is in, "" if none.
+func (m errorMatch) takes(f flowdef.Failure, block string) bool {
 	scheme, _, _ := strings.Cut(f.URI, ":")
 	return (m.class == nil || m.class.MatchString(f.Class)) &&
-		(m.step == nil || m.step.MatchString(f.Step)) &&
+		(m.step == nil || m.step.MatchString(f.Step) || (block != "" && m.step.MatchString(block))) &&
 		(m.uri == nil || m.uri.MatchString(scheme)) &&
 		(m.message == nil || m.message.MatchString(f.Message))
 }

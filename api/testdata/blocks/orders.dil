@@ -1,0 +1,16 @@
+# The business developer's flow: the three steps of the library are one step
+# here, intake. Its catch takes a failure of any of them: the failing step is
+# tried twice more, and an order that keeps failing is parked.
+import "library.dil" as lib
+
+message ValidOrder {
+  body: `{"sku":"BOOK-1","quantity":2}`
+  header Content-Type: "application/json"
+}
+
+flow web-orders(inputMessage: "ValidOrder") {
+  rest(method: "post", path: "/orders") as in
+    -> processor:lib:intake-order(arguments: {channel: "web"}) as intake
+         catch(maximumRedeliveries: 2, redeliveryDelay: 10) { deadletter(deadLetterQueue: "orders.failed") as park }
+    -> queue:orders(delivery: "enqueue") as enqueue
+}

@@ -394,3 +394,37 @@ func TestDebugVarsInspectionAndMutation(t *testing.T) {
 		}
 	}
 }
+
+// A breakpoint at a block pauses before each of its steps, and a step of a
+// block is shown at the call of the block.
+func TestCLIDebugBreakpointAtABlock(t *testing.T) {
+	flowFile := filepath.Join("..", "api", "testdata", "blocks", "orders.dil")
+
+	var out, errBuf bytes.Buffer
+	code := Run([]string{"debug", flowFile, "--break", "intake"}, strings.NewReader("where\ncontinue\ncontinue\ncontinue\n"), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("exit %d; stderr=%s\n%s", code, errBuf.String(), out.String())
+	}
+	text := out.String()
+	for _, id := range []string{"intake/check", "intake/stamp", "intake/shape"} {
+		if !strings.Contains(text, `Paused before step "`+id+`"`) {
+			t.Errorf("no pause before %s:\n%s", id, text)
+		}
+	}
+	if strings.Contains(text, `Paused before step "enqueue"`) {
+		t.Errorf("paused after the block, where no breakpoint is:\n%s", text)
+	}
+	if !strings.Contains(text, "processor:lib:intake-order") {
+		t.Errorf("where does not show the call of the block:\n%s", text)
+	}
+
+	// A breakpoint at one step of the block pauses there only.
+	out.Reset()
+	errBuf.Reset()
+	if code := Run([]string{"debug", flowFile, "--break", "intake/stamp"}, strings.NewReader("continue\n"), &out, &errBuf); code != 0 {
+		t.Fatalf("exit %d; stderr=%s", code, errBuf.String())
+	}
+	if text := out.String(); strings.Count(text, "Paused before step") != 1 || !strings.Contains(text, `Paused before step "intake/stamp"`) {
+		t.Errorf("want one pause, before intake/stamp:\n%s", text)
+	}
+}

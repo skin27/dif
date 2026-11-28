@@ -688,6 +688,8 @@ func (r *run) failStep(ctx context.Context, n *flowdef.Node, msg message.Message
 // path passes msg through step n and the steps after it, to the end of the
 // path, and returns the message that comes out.
 func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (message.Message, error) {
+	var block string         // the block of the step of this path that runs: a step made of steps
+	var blockStart time.Time // when the first step of that block started
 	for n != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("step %s: %w", n.ID, err)
@@ -707,6 +709,11 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 		var start time.Time
 		if timed {
 			start = time.Now()
+		}
+		if n.Block != block {
+			if block = n.Block; block != "" {
+				blockStart = time.Now()
+			}
 		}
 		var beforeBody any
 		var beforeHeaders map[string]any
@@ -769,6 +776,10 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 		if n.Measure {
 			msg[message.StepDuration] = elapsed.Milliseconds()
 			msg[message.StepTarget] = n.ID
+			if n.Block != "" { // the last step of a block: the time and the id of the whole block
+				msg[message.StepDuration] = time.Since(blockStart).Milliseconds()
+				msg[message.StepTarget] = n.Block
+			}
 		}
 		r.recordTrace(n, elapsed, beforeBody, beforeHeaders, beforeVars, msg, nil)
 		if r.stepObs != nil {

@@ -232,3 +232,70 @@ func list(v any) []any {
 	}
 	return []any{v}
 }
+
+// TestRoundTripProcessorSteps: a processor with steps (a block) needs no syntax
+// of its own. The generic declaration form carries its steps, ids, options and
+// parameter markers to DIL JSON and back.
+func TestRoundTripProcessorSteps(t *testing.T) {
+	src := `processor intake-order {
+  parameters: [{name: "channel", type: "string", default: "web"}]
+  steps: [
+    {id: "check", uri: "jsonvalidator:ref:OrderSchema"}
+    {id: "stamp", uri: "setheader", options: {name: "X-Channel", value: {$param: "channel"}}}
+    {uri: "setbody", options: {expression: {$literal: {$param: "channel"}}}}
+  ]
+}
+
+flow web-orders {
+  message:in as in
+    -> processor:intake-order(arguments: {channel: "web"}) as intake
+         catch(maximumRedeliveries: 2) { log }
+    -> log as done
+}
+`
+	compiled, err := Compile("blocks.dil", []byte(src))
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	var doc struct {
+		DIL struct {
+			Core struct {
+				Processors struct {
+					Processor []struct {
+						Name  string
+						Steps []map[string]any
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(compiled, &doc); err != nil {
+		t.Fatal(err)
+	}
+	ps := doc.DIL.Core.Processors.Processor
+	if len(ps) != 1 || ps[0].Name != "intake-order" || len(ps[0].Steps) != 3 {
+		t.Fatalf("processors = %+v", ps)
+	}
+	if s := ps[0].Steps[1]; s["id"] != "stamp" || s["uri"] != "setheader" || !reflect.DeepEqual(asMap(s["options"])["value"], map[string]any{"$param": "channel"}) {
+		t.Errorf("step = %v, want its id, uri and parameter marker", s)
+	}
+	if _, has := ps[0].Steps[2]["id"]; has {
+		t.Errorf("step = %v, want no id for a step written without one", ps[0].Steps[2])
+	}
+
+	printed, err := Print(compiled)
+	if err != nil {
+		t.Fatalf("print: %v", err)
+	}
+	again, err := Compile("blocks.dil", printed)
+	if err != nil {
+		t.Fatalf("recompile: %v\n%s", err, printed)
+	}
+	if want, got := canonical(t, compiled), canonical(t, again); !reflect.DeepEqual(want, got) {
+		t.Fatalf("round-trip mismatch:\nwant %v\ngot  %v", want, got)
+	}
+	printed2, err := Print(again)
+	if err != nil || !bytes.Equal(printed, printed2) {
+		t.Fatalf("print not canonical (%v):\n%s\n---\n%s", err, printed, printed2)
+	}
+}

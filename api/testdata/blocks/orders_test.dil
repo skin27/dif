@@ -1,0 +1,82 @@
+# Tests of the flow web-orders of orders.dil. The steps of the block are known
+# as intake/check, intake/stamp and intake/shape; the block itself as intake.
+import "./orders.dil" as orders
+
+test "a web order is checked, stamped and shaped" {
+  flow: "web-orders"
+  input: {
+    message: "orders:ValidOrder"
+  }
+  expect: {
+    status: "ok"
+    body: `{"orderId":"ORD-BOOK-1","sku":"BOOK-1","quantity":2,"channel":"web"}`
+    headers: {
+      X-Channel: "web"
+    }
+    trailContains: ["intake/check", "intake/stamp", "action:intake/shape", "intake", "enqueue"]
+  }
+}
+
+test "an order without a quantity is parked by the catch of the block" {
+  flow: "web-orders"
+  input: {
+    body: `{"sku":"BOOK-1"}`
+  }
+  expect: {
+    status: "handled"
+    errorContains: "quantity"
+    trailContains: ["park"]
+  }
+}
+
+# Only the step that fails is tried again: check ran once, stamp three times.
+test "a failing step of the block is tried again, the steps before it are not" {
+  flow: "web-orders"
+  input: {
+    message: "orders:ValidOrder"
+  }
+  mocks: [
+    {step: "intake/check", called: 1}
+    {step: "intake/stamp", error: "stamp failed", called: 3}
+    {step: "intake/shape", called: 0}
+  ]
+  expect: {
+    status: "handled"
+    errorContains: "stamp failed"
+    trailContains: ["intake/check", "park"]
+  }
+}
+
+# A mock of the block stands for all of its steps.
+test "the block is mocked as one step" {
+  flow: "web-orders"
+  input: {
+    message: "orders:ValidOrder"
+  }
+  mocks: [
+    {step: "intake", body: `{"orderId":"ORD-MOCK"}`, called: 1}
+  ]
+  expect: {
+    status: "ok"
+    body: `{"orderId":"ORD-MOCK"}`
+    trailContains: ["intake", "enqueue"]
+  }
+}
+
+# A mock of one step of the block leaves the others as they are.
+test "one step of the block is mocked" {
+  flow: "web-orders"
+  input: {
+    message: "orders:ValidOrder"
+  }
+  mocks: [
+    {step: "intake/shape", body: "shaped", called: 1}
+  ]
+  expect: {
+    status: "ok"
+    body: "shaped"
+    headers: {
+      X-Channel: "web"
+    }
+  }
+}

@@ -448,6 +448,9 @@ func (c *checker) checkHandlers() {
 	var ids, schemes []string
 	for _, n := range c.nodes {
 		ids = append(ids, n.ID)
+		if n.Block != "" {
+			ids = append(ids, n.Block) // errorStep also takes the steps of a block by the id of the block
+		}
 		schemes = append(schemes, stepName(n))
 	}
 	matchesNone := func(pattern string, values []string) bool {
