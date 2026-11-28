@@ -1,0 +1,8 @@
+flowchart LR
+  f_results["results<br/>mediation"]
+  f_submit(["submit<br/>inbound"])
+  f_unmatched[["unmatched<br/>outbound"]]
+  f_worker[["worker<br/>outbound"]]
+  f_results -->|"queue"| f_unmatched
+  f_submit -->|"request"| f_worker
+  f_submit -->|"reply"| f_results

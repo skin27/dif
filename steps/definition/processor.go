@@ -226,6 +226,13 @@ type Definition struct {
 	// policy refuses; a function that returns no capabilities declares none.
 	Capabilities func(p Params) []Capability
 
+	// Channels, if not nil, says which channels of the process the step reads
+	// from (in, for a source) and writes to, from its validated params: what
+	// its processor reports as InternalSourceProcessor and LocalProducer, known
+	// without constructing it. "" and nil: none. It is for describing how the
+	// flows of a program are linked; nil leaves the step out of that.
+	Channels func(p Params) (in string, outs []string)
+
 	// Examples show the step at work for the catalog (dif catalog <step>
 	// --example n, and its documentation page): each a complete DIL text
 	// document, best with a test declaration, so that it runs as it is. The

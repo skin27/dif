@@ -454,7 +454,7 @@ says as a Mermaid flowchart: at the step level the chain of a flow, with a
 shape per step type, the `when` and `otherwise` of a router on its links, a
 dashed link from a step to the route of its `catch` and a node per `on error`;
 at the flow level the flows, in a box per `integration`, with the flowlinks,
-service calls and event sources between them. It shows ids and names only,
+service calls, event sources, queues and topics between them. It shows ids and names only,
 never an option value, an expression, a URI path or a channel name; see
 [Diagrams](../README.md#diagrams).
 

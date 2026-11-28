@@ -1,0 +1,14 @@
+flowchart LR
+  f_queue_producer(["queue-producer<br/>inbound"])
+  f_queue_worker_a[["queue-worker-a<br/>outbound"]]
+  f_queue_worker_b[["queue-worker-b<br/>outbound"]]
+  f_tap_consumer[["tap-consumer<br/>outbound"]]
+  f_tap_producer(["tap-producer<br/>inbound"])
+  f_topic_audit[["topic-audit<br/>outbound"]]
+  f_topic_notifications[["topic-notifications<br/>outbound"]]
+  f_topic_producer(["topic-producer<br/>inbound"])
+  f_queue_producer -->|"queue"| f_queue_worker_a
+  f_queue_producer -->|"queue"| f_queue_worker_b
+  f_tap_producer -->|"queue"| f_tap_consumer
+  f_topic_producer -->|"topic"| f_topic_audit
+  f_topic_producer -->|"topic"| f_topic_notifications

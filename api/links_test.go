@@ -2,7 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -134,5 +137,90 @@ func TestProgramServiceLinks(t *testing.T) {
 	info.Links[0].To = "changed"
 	if again := p.Info(); again.Links[0].To != "place-order-provider" {
 		t.Fatalf("links: %+v", again.Links)
+	}
+}
+
+// directorySources returns the flow files of a directory as one program.
+func directorySources(t *testing.T, dir string) []ProgramSource {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("%s: %v (%d files)", dir, err, len(paths))
+	}
+	var sources []ProgramSource
+	for _, path := range paths {
+		sources = append(sources, ProgramSource{Name: path, Path: path, Discovered: true})
+	}
+	return sources
+}
+
+// A step that writes to a queue or topic links its flow to the flows that
+// read from it. The link says the kind of the channel, never its name.
+func TestProgramChannelLinks(t *testing.T) {
+	for _, tc := range []struct {
+		dir  string
+		want []FlowLinkInfo
+	}{
+		{"../testdata/examples/channels", []FlowLinkInfo{
+			{From: "queue-producer", Step: "send", To: "queue-worker-a", Kind: "queue"},
+			{From: "queue-producer", Step: "send", To: "queue-worker-b", Kind: "queue"},
+			{From: "tap-producer", Step: "audit", To: "tap-consumer", Kind: "queue"},
+			{From: "topic-producer", Step: "publish", To: "topic-audit", Kind: "topic"},
+			{From: "topic-producer", Step: "publish", To: "topic-notifications", Kind: "topic"},
+		}},
+		{"../testdata/examples/request-reply", []FlowLinkInfo{
+			{From: "results", Step: "step0", To: "unmatched", Kind: "queue"},
+			{From: "submit", Step: "step2", To: "worker", Kind: "request"},
+			{From: "submit", Step: "step2", To: "results", Kind: "reply"},
+		}},
+	} {
+		p, err := PrepareProgram(context.Background(), directorySources(t, tc.dir), ProgramLimits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Info().Links; !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: links\n%+v, want\n%+v", tc.dir, got, tc.want)
+		}
+	}
+
+	info := inspectText(t, "channels.dil", `flow orders {
+  message as in
+    -> queue:CHANNEL-ORDERS(delivery: "enqueue") as send
+    -> queue:CHANNEL-NOBODY(delivery: "enqueue") as lost
+    -> topic:CHANNEL-NEWS as publish
+
+  on error as failed { deadletter(deadLetterQueue: "CHANNEL-DEAD") as park }
+}
+
+flow worker {
+  queue:CHANNEL-ORDERS as in
+    -> queue:CHANNEL-ORDERS(delivery: "enqueue") as again
+}
+
+flow reader {
+  topic:CHANNEL-NEWS as in
+    -> passthrough as out
+}
+
+flow repair {
+  queue:CHANNEL-DEAD as in
+    -> passthrough as out
+}
+`)
+	want := []FlowLinkInfo{
+		{From: "orders", Step: "send", To: "worker", Kind: "queue"},
+		{From: "orders", Step: "publish", To: "reader", Kind: "topic"},
+		{From: "orders", Step: "park", To: "repair", Kind: "deadletter"},
+		{From: "worker", Step: "again", To: "worker", Kind: "queue"},
+	}
+	if !reflect.DeepEqual(info.Links, want) {
+		t.Fatalf("links\n%+v, want\n%+v", info.Links, want)
+	}
+	data, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "CHANNEL-") {
+		t.Fatalf("the description names a channel: %s", data)
 	}
 }

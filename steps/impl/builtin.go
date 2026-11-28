@@ -204,7 +204,7 @@ func Register(r *registry.Registry) error {
 		}
 		used[b.name+"-"+b.kind] = true
 		for _, name := range append([]string{b.name}, b.aliases...) {
-			d := stepdef.Definition{Name: name, Kind: b.kind, Schema: schema, Pattern: b.pattern, RuntimeBindings: bindings, Connection: stepConnections[name+"/"+b.kind], New: b.new, Effect: stepEffects[b.name+"/"+b.kind], Exchanges: stepExchanges[b.name+"/"+b.kind], Capabilities: caps}
+			d := stepdef.Definition{Name: name, Kind: b.kind, Schema: schema, Pattern: b.pattern, RuntimeBindings: bindings, Connection: stepConnections[name+"/"+b.kind], New: b.new, Effect: stepEffects[b.name+"/"+b.kind], Exchanges: stepExchanges[b.name+"/"+b.kind], Capabilities: caps, Channels: stepChannels[b.name+"/"+b.kind]}
 			if name == b.name {
 				d.Examples = examples
 			} else {

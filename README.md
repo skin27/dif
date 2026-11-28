@@ -476,7 +476,8 @@ handling. Group validation intentionally rejects those ambiguous duplicates.
 Single-flow `describe` output retains its existing shape; group output adds document,
 import, integration, and reference metadata, and in JSON the `links` between the
 flows of the group: each flowlink, service call and event source that goes from
-one of its flows to another.
+one of its flows to another, and each queue or topic one flow writes to and
+another reads from, by kind and without its name.
 
 ## DIL text (`.dil` files)
 
@@ -2105,9 +2106,12 @@ model `describe` lists, at two of DIL's levels:
   flows is one chart with a box per flow; `--flow id` draws one of them.
 - `--level flow` draws the flows of a program: a box per integration, a node
   per flow, and a link per `flowlink`, `service` call (with the name of the
-  service) or `event` source between two flows. A flow that only calls others
-  is `inbound`, one that is only called is `outbound`, one that does both is
-  `mediation`.
+  service) or `event` source between two flows, and from a flow that writes to
+  a queue or topic to each flow that reads from it. Such a link says the kind
+  of the channel and never its name: `queue`, `topic`, `deadletter`, `request`
+  (the queue a `request` step sends to) or `reply` (the flow that gets the
+  replies to those requests). A flow that only calls others is `inbound`, one
+  that is only called is `outbound`, one that does both is `mediation`.
 
 ```text
 $ dif diagram testdata/examples/orders-catch.dil
@@ -2152,7 +2156,7 @@ The MCP server has the same as the tool `dif_diagram`.
 | Package            | Role                                                                     |
 |--------------------|--------------------------------------------------------------------------|
 | `message`          | `Message`: one map with the body, headers and `metadata.*` headers        |
-| `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`) and `Definition` |
+| `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`) and `Definition` (with the optional `Channels`: the queues and topics a step reads from and writes to, known from its options) |
 | `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links; the step catalog (`Steps`: tiers, options, capabilities, effects, examples) |
 | `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate), their schemas and their catalog examples (`examples/`); the simple language, XPath 2.0 and the jsonpath subset |
 | `keystore`         | Reads PKCS#12 keystores: server identity and trust store                 |

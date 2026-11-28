@@ -72,6 +72,8 @@ func TestGolden(t *testing.T) {
 		{"orders-flows.mmd", files("api/testdata/dil/orders.dil"), FormatMermaid, Options{Level: LevelFlow}},
 		{"orders-steps.md", files("api/testdata/dil/orders.dil"), FormatMarkdown, Options{}},
 		{"orders-flows.md", files("api/testdata/dil/orders.dil"), FormatMarkdown, Options{Level: LevelFlow}},
+		{"channels-flows.mmd", directory(t, "testdata/examples/channels"), FormatMermaid, Options{Level: LevelFlow}},
+		{"request-reply-flows.mmd", directory(t, "testdata/examples/request-reply"), FormatMermaid, Options{Level: LevelFlow}},
 	} {
 		t.Run(tc.golden, func(t *testing.T) {
 			info := inspect(t, tc.sources...)
@@ -170,6 +172,14 @@ flow listener {
 	for name, text := range renderings(t, info) {
 		if i := strings.Index(strings.ToUpper(text), "LEAK"); i >= 0 {
 			t.Errorf("%s shows a value: %q", name, text[i:min(len(text), i+40)])
+		}
+		// The flows are linked by their channels, which have a kind and no name.
+		if strings.Contains(name, "flow") && !strings.Contains(name, "step") {
+			for _, link := range []string{`f_orders -->|"queue"| f_worker`, `f_orders -->|"topic"| f_listener`} {
+				if !strings.Contains(text, link) {
+					t.Errorf("%s: missing %s in:\n%s", name, link, text)
+				}
+			}
 		}
 		// The catch says by name what restricts it, never the pattern.
 		if strings.Contains(name, "step") && !strings.Contains(name, "worker") && !strings.Contains(name, "listener") && !strings.Contains(text, `"catch: 2 redeliveries (errorClass)"`) {

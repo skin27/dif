@@ -46,15 +46,42 @@ type ProgramInfo struct {
 
 // FlowLinkInfo is a link from one flow of a program to another: a flowlink
 // step to the flow it calls, a service call to the flow that provides the
-// service, or an event source that listens to the events of one flow. Step is
-// the step of From that makes the link, if one does. It names flows, steps and
-// the service only, never a channel or an option value.
+// service, an event source that listens to the events of one flow, or a step
+// that writes to a queue or topic to a flow that reads from it. Step is the
+// step of From that makes the link, if one does. It names flows, steps and the
+// service only, never a channel or an option value.
+//
+// Kind is flowlink, service or event, or that of a channel: queue or topic;
+// request, the queue a request step sends to, and reply, the queue the replies
+// to its requests come back on; deadletter, the queue of a deadletter step.
 type FlowLinkInfo struct {
 	From    string `json:"from"`
 	Step    string `json:"step,omitempty"`
 	To      string `json:"to"`
-	Kind    string `json:"kind"` // flowlink, service or event
+	Kind    string `json:"kind"`
 	Service string `json:"service,omitempty"`
+}
+
+// foundLink is a link as the steps of a flow say it. For a service call, To is
+// the id of the service; for a step that writes to a channel, channel is the
+// key of the channel, and the link goes to every flow that reads from it.
+type foundLink struct {
+	FlowLinkInfo
+	channel string
+}
+
+// channelLinkKind returns the kind of the link a step named step makes by
+// writing to its i-th channel, with key: the kind of the channel, or what the
+// step uses it for.
+func channelLinkKind(step string, i int, key string) string {
+	switch {
+	case step == "request" && i == 0, step == "deadletter":
+		return step
+	case step == "request":
+		return "reply"
+	}
+	kind, _, _ := strings.Cut(key, ":")
+	return kind
 }
 
 const serviceBindingPrefix = "service\x00"
@@ -111,7 +138,8 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 	oneWay := map[string]*flowdef.Node{} // the flows whose source is one-way, by id: their source
 	byFlow := map[string]int{}           // the index of a flow's info in p.infos, by id
 	origins := map[string]string{}       // the document of a flow, by id
-	var links []FlowLinkInfo             // as found; To of a service call is the id of its service
+	var links []foundLink                // the links of the flows, as found
+	consumers := map[string][]string{}   // the flows that read from a channel, by its key
 	for _, entry := range r.Flows {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -186,7 +214,7 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 		}
 		if name, _, _ := strings.Cut(f.Source.URI, ":"); name == "event" {
 			if id, _ := f.Source.Options["flowId"].(string); id != "" {
-				links = append(links, FlowLinkInfo{From: id, To: f.ID, Kind: "event"})
+				links = append(links, foundLink{FlowLinkInfo: FlowLinkInfo{From: id, To: f.ID, Kind: "event"}})
 			}
 		}
 		var visit func(*flowdef.Node)
@@ -197,7 +225,7 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 			if n.Kind != stepdef.Source && (n.URI == "flowlink" || n.URI == "flowlink-async") {
 				if id, ok := n.Options["targetFlowId"].(string); ok {
 					p.targets[f.ID] = append(p.targets[f.ID], id)
-					links = append(links, FlowLinkInfo{From: f.ID, Step: n.ID, To: id, Kind: "flowlink"})
+					links = append(links, foundLink{FlowLinkInfo: FlowLinkInfo{From: f.ID, Step: n.ID, To: id, Kind: "flowlink"}})
 					if ep := steps.Endpoint(n); ep != nil && ep.Exchange == stepdef.RequestReply {
 						calls = append(calls, exchangeCall{flow: f.ID, step: n.ID, target: id})
 					}
@@ -206,8 +234,18 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 			if n.Kind != stepdef.Source && n.URI == "service" {
 				if sb, ok := n.Bindings[mapping.ServiceBindingKey].(*mapping.ServiceBinding); ok && sb != nil {
 					p.serviceCalls[f.ID] = append(p.serviceCalls[f.ID], serviceTarget{id: sb.ID, name: sb.Name})
-					links = append(links, FlowLinkInfo{From: f.ID, Step: n.ID, To: sb.ID, Kind: "service", Service: sb.Name})
+					links = append(links, foundLink{FlowLinkInfo: FlowLinkInfo{From: f.ID, Step: n.ID, To: sb.ID, Kind: "service", Service: sb.Name}})
 				}
+			}
+			// The queues and topics the step reads from and writes to, as its
+			// definition says without a processor: the key stays in here.
+			in, outs := steps.Channels(n)
+			if in != "" && n == f.Source {
+				consumers[in] = append(consumers[in], f.ID)
+			}
+			step, _, _ := strings.Cut(n.URI, ":")
+			for i, key := range outs {
+				links = append(links, foundLink{FlowLinkInfo{From: f.ID, Step: n.ID, Kind: channelLinkKind(step, i, key)}, key})
 			}
 			for _, next := range n.Next {
 				visit(next)
@@ -239,24 +277,33 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 		locate(ds, origins[call.flow], r.SourceMaps[origins[call.flow]])
 		info.Diagnostics = append(info.Diagnostics, ds...)
 	}
-	p.links = programLinks(links, p.serviceProviders, byFlow)
+	p.links = programLinks(links, p.serviceProviders, consumers, byFlow)
 	return p, nil
 }
 
 // programLinks returns the links between the flows of the program, by the
 // index of a flow: those to or from a flow outside it are dropped, a service
-// call gets the flow that provides its service, and the links of a flow stay
-// in the order of its steps.
-func programLinks(found []FlowLinkInfo, providers map[string]string, byFlow map[string]int) []FlowLinkInfo {
+// call gets the flow that provides its service, a step that writes to a
+// channel a link to every flow that reads from it, and the links of a flow
+// stay in the order of its steps.
+func programLinks(found []foundLink, providers map[string]string, consumers map[string][]string, byFlow map[string]int) []FlowLinkInfo {
 	var links []FlowLinkInfo
-	for _, l := range found {
-		if l.Kind == "service" {
-			l.To = providers[l.To]
+	for _, f := range found {
+		targets := []string{f.To}
+		switch {
+		case f.channel != "":
+			targets = consumers[f.channel]
+		case f.Kind == "service":
+			targets = []string{providers[f.To]}
 		}
-		_, from := byFlow[l.From]
-		_, to := byFlow[l.To]
-		if from && to {
-			links = append(links, l)
+		for _, to := range targets {
+			l := f.FlowLinkInfo
+			l.To = to
+			_, from := byFlow[l.From]
+			_, known := byFlow[l.To]
+			if from && known {
+				links = append(links, l)
+			}
 		}
 	}
 	sort.SliceStable(links, func(i, j int) bool { return byFlow[links[i].From] < byFlow[links[j].From] })
