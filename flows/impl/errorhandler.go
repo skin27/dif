@@ -39,7 +39,13 @@ func errorHandler(s dilStep) (*flowdef.ErrorHandler, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	h := &flowdef.ErrorHandler{ID: s.ID, Matches: o.matches, Unhandled: o.unhandled, Backoff: o.backoff}
+	h := &flowdef.ErrorHandler{
+		ID:                 s.ID,
+		Matches:            o.matches,
+		Unhandled:          o.unhandled,
+		UseOriginalMessage: o.useOriginalMessage,
+		Backoff:            o.backoff,
+	}
 	for _, k := range o.matches {
 		if h.Patterns == nil {
 			h.Patterns = map[string]string{}
@@ -71,11 +77,12 @@ func errorHandler(s dilStep) (*flowdef.ErrorHandler, string, error) {
 
 // errorOptions are the options of an error step, parsed.
 type errorOptions struct {
-	numbers   map[string]int // the redelivery options; -1 for one that is not set
-	match     errorMatch
-	matches   []string // the match options that are set
-	unhandled bool
-	backoff   float64
+	numbers            map[string]int // the redelivery options; -1 for one that is not set
+	match              errorMatch
+	matches            []string // the match options that are set
+	unhandled          bool
+	useOriginalMessage bool
+	backoff            float64
 }
 
 // errorOptionError is an option of an error step that is not valid. want says
@@ -122,6 +129,9 @@ func parseErrorOptions(options map[string]any) (errorOptions, *errorOptionError)
 			if handled, err = boolOption(v); err == nil {
 				o.unhandled = !handled
 			}
+			want = "must be true or false"
+		case "useOriginalMessage":
+			o.useOriginalMessage, err = boolOption(v)
 			want = "must be true or false"
 		case "backoffMultiplier":
 			if o.backoff, err = floatOption(v); err == nil && o.backoff < 1 {

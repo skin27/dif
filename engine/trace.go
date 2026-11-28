@@ -17,8 +17,8 @@ type HeaderDiff struct {
 }
 
 // StepTrace records what one step did to a message: its body before and after,
-// user header additions/changes/removals (excluding metadata.*), duration, and
-// any error.
+// user header and flow-variable additions/changes/removals (excluding other
+// metadata.*), duration, and any error.
 type StepTrace struct {
 	StepID         string                `json:"stepId"`
 	Kind           string                `json:"kind"`
@@ -29,6 +29,9 @@ type StepTrace struct {
 	HeadersAdded   map[string]any        `json:"headersAdded,omitempty"`
 	HeadersChanged map[string]HeaderDiff `json:"headersChanged,omitempty"`
 	HeadersRemoved []string              `json:"headersRemoved,omitempty"`
+	VarsAdded      map[string]any        `json:"varsAdded,omitempty"`
+	VarsChanged    map[string]HeaderDiff `json:"varsChanged,omitempty"`
+	VarsRemoved    []string              `json:"varsRemoved,omitempty"`
 	Error          string                `json:"error,omitempty"`
 	Detached       bool                  `json:"detached,omitempty"`
 }
@@ -105,6 +108,22 @@ func (t *Trace) Snapshot() []StepTrace {
 		if len(s.HeadersRemoved) > 0 {
 			s.HeadersRemoved = slices.Clone(s.HeadersRemoved)
 		}
+		if len(s.VarsAdded) > 0 {
+			s.VarsAdded = maps.Clone(s.VarsAdded)
+			for k, v := range s.VarsAdded {
+				s.VarsAdded[k] = snapshotValue(v)
+			}
+		}
+		if len(s.VarsChanged) > 0 {
+			changed := make(map[string]HeaderDiff, len(s.VarsChanged))
+			for k, d := range s.VarsChanged {
+				changed[k] = HeaderDiff{Before: snapshotValue(d.Before), After: snapshotValue(d.After)}
+			}
+			s.VarsChanged = changed
+		}
+		if len(s.VarsRemoved) > 0 {
+			s.VarsRemoved = slices.Clone(s.VarsRemoved)
+		}
 		out[i] = s
 	}
 	return out
@@ -119,6 +138,18 @@ func snapshotUserHeaders(m message.Message) map[string]any {
 		if k == message.Body || message.IsMetadata(k) {
 			continue
 		}
+		out[k] = snapshotValue(v)
+	}
+	return out
+}
+
+func snapshotVars(m message.Message) map[string]any {
+	vars := m.VarsCopy()
+	if len(vars) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(vars))
+	for k, v := range vars {
 		out[k] = snapshotValue(v)
 	}
 	return out

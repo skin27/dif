@@ -1,0 +1,30 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:setvar-action",
+	"title": "setvar action",
+	"description": "Sets one flow-scoped variable by an expression. Variables stay inside the current flow and are never sent as wire headers.",
+	"tier": "core",
+	"type": "object",
+	"properties": {
+		"name": {
+			"title": "Name",
+			"description": "Name of the flow-scoped variable (matched case-insensitively)",
+			"type": "string"
+		},
+		"language": {
+			"title": "Language",
+			"description": "Expression language: simple (${body}, ${var.name}), constant (literal text), xpath or jsonpath",
+			"type": "string",
+			"enum": ["simple", "constant", "xpath", "jsonpath"],
+			"default": "simple"
+		},
+		"value": {
+			"title": "Value",
+			"description": "Expression producing the variable's value",
+			"type": "string",
+			"default": "${body}"
+		}
+	},
+	"required": ["name"],
+	"additionalProperties": false
+}

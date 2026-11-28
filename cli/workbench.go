@@ -380,6 +380,16 @@ func formatStepDiff(s engine.StepTrace, color bool) string {
 	for _, k := range s.HeadersRemoved {
 		parts = append(parts, "-"+k)
 	}
+	for _, k := range slices.Sorted(maps.Keys(s.VarsAdded)) {
+		parts = append(parts, fmt.Sprintf("+var.%s=%s", k, formatCompactValue(s.VarsAdded[k])))
+	}
+	for _, k := range slices.Sorted(maps.Keys(s.VarsChanged)) {
+		d := s.VarsChanged[k]
+		parts = append(parts, fmt.Sprintf("~var.%s: %s -> %s", k, formatCompactValue(d.Before), formatCompactValue(d.After)))
+	}
+	for _, k := range s.VarsRemoved {
+		parts = append(parts, "-var."+k)
+	}
 	if len(parts) == 0 {
 		return "(no changes)"
 	}

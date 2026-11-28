@@ -75,6 +75,12 @@ const (
 	// OriginalBody is the body as the message entered its current flow.
 	OriginalBody = MetadataPrefix + "originalbody"
 
+	// Vars holds flow-scoped variables as a map[string]any. Variables stay
+	// inside the current flow: they are cleared on flow entry, never exported
+	// as wire headers or persisted on durable channels, and cloned by Copy and
+	// Child so parallel router branches never share a map.
+	Vars = MetadataPrefix + "vars"
+
 	// ExchangePattern is InOnly once the exchange of the message in its
 	// current flow is one-way: its sender, if it waits for a reply, gets one
 	// at once and the flow goes on without it. InOut, request-reply, is the
@@ -127,8 +133,94 @@ func (m Message) Child(body any) Message {
 
 // Copy returns a copy of m to send down another path, such as a router's
 // branch. Values are shared, which is safe as steps replace values rather than
-// change them. All IDs are preserved; use Child to create a new logical message.
-func (m Message) Copy() Message { return maps.Clone(m) }
+// change them, except Vars whose inner map is cloned so concurrent branches
+// never race on flow variables. All IDs are preserved; use Child to create a
+// new logical message.
+func (m Message) Copy() Message {
+	c := maps.Clone(m)
+	if vars, ok := c[Vars].(map[string]any); ok && vars != nil {
+		c[Vars] = maps.Clone(vars)
+	}
+	return c
+}
+
+// SetVar stores val under flow-scoped variable name. Variable lookup is
+// case-insensitive, so setting a name replaces any existing entry whose name
+// differs only in case.
+func (m Message) SetVar(name string, val any) {
+	if m == nil || name == "" {
+		return
+	}
+	vars, ok := m[Vars].(map[string]any)
+	if !ok || vars == nil {
+		vars = map[string]any{}
+		m[Vars] = vars
+	}
+	if _, exact := vars[name]; !exact {
+		for k := range vars {
+			if strings.EqualFold(k, name) {
+				delete(vars, k)
+				break
+			}
+		}
+	}
+	vars[name] = val
+}
+
+// Var returns the value of flow-scoped variable name and whether it is set.
+// Lookup is case-insensitive: an exact match wins, else the lexicographically
+// smallest case-folded match.
+func (m Message) Var(name string) (any, bool) {
+	vars, _ := m[Vars].(map[string]any)
+	if len(vars) == 0 {
+		return nil, false
+	}
+	if v, ok := vars[name]; ok {
+		return v, true
+	}
+	best, found := "", false
+	for k := range vars {
+		if strings.EqualFold(k, name) && (!found || k < best) {
+			best, found = k, true
+		}
+	}
+	if found {
+		return vars[best], true
+	}
+	return nil, false
+}
+
+// DeleteVar removes flow-scoped variable name (matching case-insensitively).
+func (m Message) DeleteVar(name string) {
+	vars, _ := m[Vars].(map[string]any)
+	if len(vars) == 0 {
+		return
+	}
+	delete(vars, name)
+	for k := range vars {
+		if strings.EqualFold(k, name) {
+			delete(vars, k)
+		}
+	}
+	if len(vars) == 0 {
+		delete(m, Vars)
+	}
+}
+
+// ClearVars removes all flow-scoped variables from m.
+func (m Message) ClearVars() {
+	delete(m, Vars)
+}
+
+// VarsCopy returns a shallow clone of m's flow-scoped variables, or an empty
+// map if none are set.
+func (m Message) VarsCopy() map[string]any {
+	vars, _ := m[Vars].(map[string]any)
+	if len(vars) == 0 {
+		return map[string]any{}
+	}
+	return maps.Clone(vars)
+}
 
 // RecordInbound records the user headers m has now, the body and metadata
 // excepted, as the headers that came in over the wire (see Inbound). A wire

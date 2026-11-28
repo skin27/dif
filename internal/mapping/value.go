@@ -68,6 +68,56 @@ func (h headerValues) materialize(b *budget) (any, error) {
 	return normalize(v, b, 0)
 }
 
+type varValues map[string]any
+
+func varsFromMap(headers map[string]any) varValues {
+	if raw, ok := headers["metadata.vars"].(map[string]any); ok && len(raw) > 0 {
+		return varValues(raw)
+	}
+	return varValues{}
+}
+
+func (v varValues) get(key string) (any, bool) {
+	if len(v) == 0 {
+		return nil, false
+	}
+	if val, ok := v[key]; ok {
+		return val, true
+	}
+	best, found := "", false
+	for k := range v {
+		if strings.EqualFold(k, key) && (!found || k < best) {
+			best, found = k, true
+		}
+	}
+	if found {
+		return v[best], true
+	}
+	return nil, false
+}
+
+func normalizeVarValue(val any, b *budget) (any, error) {
+	if raw, ok := val.([]byte); ok {
+		return normalize(string(raw), b, 0)
+	}
+	return normalize(val, b, 0)
+}
+
+func (v varValues) materialize(b *budget) (any, error) {
+	m := map[string]any{}
+	for k, value := range v {
+		if e := b.tick(); e != nil {
+			return nil, e
+		}
+		if raw, ok := value.([]byte); ok {
+			m[k] = string(raw)
+		} else {
+			m[k] = value
+		}
+	}
+	return normalize(m, b, 0)
+}
+
 func (o object) get(k string) any {
 	for _, m := range o {
 		if m.key == k {

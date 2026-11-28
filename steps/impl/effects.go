@@ -57,33 +57,50 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"settenantvariable/action":    keepReading("language", "value", false),
 	"simplevalidator/action": func(p stepdef.Params) *stepdef.Effect {
 		e := keepAll
-		e.Reads = headerReads(optString(p, "expression"), true)
+		expr := optString(p, "expression")
+		e.Reads = headerReads(expr, true)
+		e.ReadsVars = varReads(expr, true)
 		return &e
 	},
 	"guard/action": keepReading("language", "expression", true),
 	"return/action": func(p stepdef.Params) *stepdef.Effect {
 		e := keepAll
 		e.Reply, e.Returns = true, true
-		e.Reads = readsIn(optString(p, "language"), optString(p, "expression"), false)
+		lang, expr := optString(p, "language"), optString(p, "expression")
+		e.Reads = readsIn(lang, expr, false)
+		e.ReadsVars = varReadsIn(lang, expr, false)
 		return &e
 	},
 	"flowlink/action": linkEffect,
 	"queue/action":    linkEffect,
 
-	// Steps that set headers.
+	// Steps that set headers or flow-scoped variables.
 	"setheader/action": func(p stepdef.Params) *stepdef.Effect {
 		e := keepAll
+		lang, val := optString(p, "language"), optString(p, "value")
 		e.Sets = []string{optString(p, "name")}
-		e.Reads = readsIn(optString(p, "language"), optString(p, "value"), false)
+		e.Reads = readsIn(lang, val, false)
+		e.ReadsVars = varReadsIn(lang, val, false)
+		e.SetsVars = varSetsIn(lang, val)
 		return &e
 	},
+	"setvar/action": func(p stepdef.Params) *stepdef.Effect {
+		e := keepAll
+		lang, val := optString(p, "language"), optString(p, "value")
+		e.SetsVars = append([]string{optString(p, "name")}, varSetsIn(lang, val)...)
+		e.Reads = readsIn(lang, val, false)
+		e.ReadsVars = varReadsIn(lang, val, false)
+		return &e
+	},
+	"removevar/action": fixed(stepdef.Effect{KeepBody: true, Headers: stepdef.HeadersKeep, Vars: stepdef.VarsRemove}),
 	"setheaders/action": func(p stepdef.Params) *stepdef.Effect {
 		var defs []struct{ Name, Value, Language string }
 		if json.Unmarshal([]byte(optString(p, "headers")), &defs) != nil {
 			return nil
 		}
 		e := keepAll
-		set := map[string]bool{} // the headers are set in order: a value may read one set before it
+		set := map[string]bool{}    // the headers are set in order: a value may read one set before it
+		setVar := map[string]bool{} // variables set by an earlier $init block
 		for _, d := range defs {
 			if d.Language == "" {
 				d.Language = "simple"
@@ -92,6 +109,15 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 				if !slices.ContainsFunc(names, func(n string) bool { return set[strings.ToLower(n)] }) {
 					e.Reads = append(e.Reads, names)
 				}
+			}
+			for _, names := range varReadsIn(d.Language, d.Value, false) {
+				if !slices.ContainsFunc(names, func(n string) bool { return setVar[strings.ToLower(n)] }) {
+					e.ReadsVars = append(e.ReadsVars, names)
+				}
+			}
+			for _, v := range varSetsIn(d.Language, d.Value) {
+				e.SetsVars = append(e.SetsVars, v)
+				setVar[strings.ToLower(v)] = true
 			}
 			e.Sets = append(e.Sets, d.Name)
 			set[strings.ToLower(d.Name)] = true
@@ -109,7 +135,13 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 
 	// Steps that change the body and keep the headers.
 	"setbody/action": func(p stepdef.Params) *stepdef.Effect {
-		return &stepdef.Effect{Headers: stepdef.HeadersKeep, Reads: readsIn(optString(p, "language"), optString(p, "expression"), false)}
+		lang, expr := optString(p, "language"), optString(p, "expression")
+		return &stepdef.Effect{
+			Headers:   stepdef.HeadersKeep,
+			Reads:     readsIn(lang, expr, false),
+			ReadsVars: varReadsIn(lang, expr, false),
+			SetsVars:  varSetsIn(lang, expr),
+		}
 	},
 	"setbodybyheader/action": func(p stepdef.Params) *stepdef.Effect {
 		return &stepdef.Effect{Headers: stepdef.HeadersKeep, Reads: [][]string{{optString(p, "headerName")}}}
@@ -125,13 +157,19 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"multipart/action":       fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{message.ContentType}}),
 	"zip/action": fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{FileName},
 		Body: stepdef.BodyType{Family: stepdef.FamilyBinary, Media: "application/zip"}}),
-	"unzip/action":        fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{FileName}, MaySet: []string{message.ContentType}}),
-	"fileenrich/action":   fixed(enrichFile),
-	"ftpenrich/action":    fixed(enrichFile),
-	"ftpsenrich/action":   fixed(enrichFile),
-	"sftpenrich/action":   fixed(enrichFile),
-	"smbenrich/action":    fixed(enrichFile),
-	"https/action":        fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}, Wire: stepdef.WireOut}),
+	"unzip/action":      fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{FileName}, MaySet: []string{message.ContentType}}),
+	"fileenrich/action": fixed(enrichFile),
+	"ftpenrich/action":  fixed(enrichFile),
+	"ftpsenrich/action": fixed(enrichFile),
+	"sftpenrich/action": fixed(enrichFile),
+	"smbenrich/action":  fixed(enrichFile),
+	"https/action": func(p stepdef.Params) *stepdef.Effect {
+		e := &stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}, Wire: stepdef.WireOut}
+		if path := optString(p, "path"); strings.Contains(path, "${") {
+			e.ReadsVars = varReadsIn("simple", path, false)
+		}
+		return e
+	},
 	"rest/action":         restEffect,
 	"graphql/action":      fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status", message.ContentType}}),
 	"soap/action":         fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}}),
@@ -178,7 +216,9 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"if/router": conditions,
 	"filter/router": func(p stepdef.Params) *stepdef.Effect {
 		e := passOn
-		e.Reads = readsIn(optString(p, "language"), optString(p, "expression"), true)
+		lang, expr := optString(p, "language"), optString(p, "expression")
+		e.Reads = readsIn(lang, expr, true)
+		e.ReadsVars = varReadsIn(lang, expr, true)
 		return &e
 	},
 	"wastebin/router":                       fixed(stepdef.Effect{Stops: true, Reply: true}),
@@ -222,7 +262,9 @@ func optString(p stepdef.Params, key string) string {
 func keepReading(lang, expr string, condition bool) func(stepdef.Params) *stepdef.Effect {
 	return func(p stepdef.Params) *stepdef.Effect {
 		e := keepAll
-		e.Reads = readsIn(optString(p, lang), optString(p, expr), condition)
+		l, x := optString(p, lang), optString(p, expr)
+		e.Reads = readsIn(l, x, condition)
+		e.ReadsVars = varReadsIn(l, x, condition)
 		return &e
 	}
 }
@@ -322,6 +364,7 @@ func conditions(p stepdef.Params) *stepdef.Effect {
 			lang = "simple"
 		}
 		e.Reads = append(e.Reads, readsIn(lang, l.Expression, true)...)
+		e.ReadsVars = append(e.ReadsVars, varReadsIn(lang, l.Expression, true)...)
 	}
 	return &e
 }
@@ -332,7 +375,9 @@ func conditions(p stepdef.Params) *stepdef.Effect {
 func splitEffect(aggregated bool) func(stepdef.Params) *stepdef.Effect {
 	return func(p stepdef.Params) *stepdef.Effect {
 		e := passOn
-		e.Reads = readsIn(optString(p, "language"), optString(p, "expression"), false)
+		lang, expr := optString(p, "language"), optString(p, "expression")
+		e.Reads = readsIn(lang, expr, false)
+		e.ReadsVars = varReadsIn(lang, expr, false)
 		ls := links(p)
 		e.Links = make([]*stepdef.Effect, len(ls))
 		for i, l := range ls {
@@ -340,7 +385,8 @@ func splitEffect(aggregated bool) func(stepdef.Params) *stepdef.Effect {
 			case l.Rule == "split" || len(ls) == 1:
 				e.Links[i] = &stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{SplitIndex, SplitSize, SplitComplete}}
 				if l.Expression != "" { // splitandaggregate may have it on the link
-					e.Reads = append(e.Reads, readsIn(optString(p, "language"), l.Expression, false)...)
+					e.Reads = append(e.Reads, readsIn(lang, l.Expression, false)...)
+					e.ReadsVars = append(e.ReadsVars, varReadsIn(lang, l.Expression, false)...)
 				}
 			case aggregated:
 				e.Links[i] = &stepdef.Effect{} // the aggregate: nothing is known
@@ -376,6 +422,7 @@ func loopEffect(rule string, sets ...string) func(stepdef.Params) *stepdef.Effec
 			lang = optString(p, "language")
 		}
 		e.Reads = readsIn(lang, expr, rule == "dowhile")
+		e.ReadsVars = varReadsIn(lang, expr, rule == "dowhile")
 		e.Links = make([]*stepdef.Effect, len(ls))
 		e.Links[body] = &stepdef.Effect{Sets: sets}
 		return e

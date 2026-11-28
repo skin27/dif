@@ -97,9 +97,10 @@ func bodyOf(media, name, origin string) stepdef.BodyType {
 func mapperEffect(p *mapping.Plan) *stepdef.Effect {
 	info := p.Info()
 	return &stepdef.Effect{
-		Requires: bodyOf(p.InputMedia(), info.Input, info.InputOrigin),
-		Body:     bodyOf(p.ContentType(), info.Output, info.OutputOrigin),
-		Headers:  stepdef.HeadersKeep,
+		Requires:  bodyOf(p.InputMedia(), info.Input, info.InputOrigin),
+		Body:      bodyOf(p.ContentType(), info.Output, info.OutputOrigin),
+		Headers:   stepdef.HeadersKeep,
+		ReadsVars: p.VarReads(),
 	}
 }
 

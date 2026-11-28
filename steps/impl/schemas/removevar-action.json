@@ -1,0 +1,22 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:removevar-action",
+	"title": "removevar action",
+	"description": "Removes flow-scoped variables whose name matches a pattern.",
+	"type": "object",
+	"properties": {
+		"pattern": {
+			"title": "Pattern",
+			"description": "Variables to remove: an exact name, a prefix ending with * (tmp*) or a regular expression; case-insensitive",
+			"type": "string"
+		},
+		"excludePattern": {
+			"title": "Exclude pattern",
+			"description": "Variables to keep even when they match pattern, in the same form",
+			"type": "string",
+			"default": ""
+		}
+	},
+	"required": ["pattern"],
+	"additionalProperties": false
+}

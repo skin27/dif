@@ -29,7 +29,7 @@ func EvalExpression(ctx context.Context, expr string, body any, contentType stri
 	if len(src) > l.SourceBytes {
 		return nil, fmt.Errorf("mapping source size limit exceeded")
 	}
-	code, err := compileScoped(src, l, map[string]bool{"payload": true, "headers": true}, nil)
+	code, err := compileScoped(src, l, map[string]bool{"payload": true, "headers": true, "vars": true}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func EvalExpression(ctx context.Context, expr string, body any, contentType stri
 	if err != nil {
 		return nil, err
 	}
-	val, err := code.eval(b, &environment{values: map[string]any{"payload": input, "headers": headerValues(headers)}})
+	val, err := code.eval(b, &environment{values: map[string]any{"payload": input, "headers": headerValues(headers), "vars": varsFromMap(headers)}})
 	if err != nil {
 		return nil, err
 	}

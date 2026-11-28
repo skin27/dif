@@ -26,7 +26,7 @@ func (a mapperAction) Process(ctx context.Context, m message.Message) (message.M
 			return nil, fmt.Errorf("Content-Type must be text")
 		}
 	}
-	out, err := a.plan.Apply(ctx, m[message.Body], ct, map[string]any(m))
+	out, err := a.plan.ApplyWithVars(ctx, m[message.Body], ct, map[string]any(m), m.VarsCopy())
 	if err != nil {
 		return nil, err
 	}
