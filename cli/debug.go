@@ -466,8 +466,18 @@ func (s *debugSession) promptLoop(
 				} else {
 					fmt.Fprintf(s.out, "header %s updated\n", k)
 				}
+			case "var":
+				k, v, ok := strings.Cut(val, "=")
+				k = strings.TrimSpace(k)
+				if !ok || k == "" {
+					fmt.Fprintln(s.out, "Usage: set var <key>=<value>")
+					continue
+				}
+				cur.SetVar(k, v)
+				mutated = true
+				fmt.Fprintf(s.out, "var %s updated\n", k)
 			default:
-				fmt.Fprintln(s.out, "Usage: set body <value> | set header <key>=<value>")
+				fmt.Fprintln(s.out, "Usage: set body <value> | set header <key>=<value> | set var <key>=<value>")
 			}
 		case "h", "help":
 			fmt.Fprintln(s.out, debugHelpText())
@@ -496,6 +506,15 @@ func (s *debugSession) printMessage(arg string, m message.Message, trail []strin
 		for _, k := range slices.Sorted(maps.Keys(hdrs)) {
 			fmt.Fprintf(s.out, "  %s: %s\n", k, formatRedactedHeaderValue(k, hdrs[k]))
 		}
+	case "vars":
+		vars := m.VarsCopy()
+		if len(vars) == 0 {
+			fmt.Fprintln(s.out, "(no vars)")
+			return
+		}
+		for _, k := range slices.Sorted(maps.Keys(vars)) {
+			fmt.Fprintf(s.out, "  %s: %s\n", k, formatFullValue(vars[k]))
+		}
 	case "trail":
 		if len(trail) == 0 {
 			fmt.Fprintln(s.out, "(empty)")
@@ -513,13 +532,19 @@ func (s *debugSession) printMessage(arg string, m message.Message, trail []strin
 				fmt.Fprintf(s.out, "  %s: %s\n", k, formatRedactedHeaderValue(k, hdrs[k]))
 			}
 		}
+		if vars := m.VarsCopy(); len(vars) > 0 {
+			fmt.Fprintln(s.out, "vars:")
+			for _, k := range slices.Sorted(maps.Keys(vars)) {
+				fmt.Fprintf(s.out, "  %s: %s\n", k, formatFullValue(vars[k]))
+			}
+		}
 		if len(trail) == 0 {
 			fmt.Fprintln(s.out, "trail: (empty)")
 		} else {
 			fmt.Fprintf(s.out, "trail: %s\n", strings.Join(trail, " -> "))
 		}
 	default:
-		fmt.Fprintln(s.out, "Usage: print [body|headers|trail|all]")
+		fmt.Fprintln(s.out, "Usage: print [body|headers|vars|trail|all]")
 	}
 }
 
@@ -593,6 +618,16 @@ func formatDebugStepDiff(s engine.StepTrace, color bool) string {
 	for _, k := range s.HeadersRemoved {
 		parts = append(parts, "-"+k)
 	}
+	for _, k := range slices.Sorted(maps.Keys(s.VarsAdded)) {
+		parts = append(parts, fmt.Sprintf("+var.%s=%s", k, formatCompactValue(s.VarsAdded[k])))
+	}
+	for _, k := range slices.Sorted(maps.Keys(s.VarsChanged)) {
+		d := s.VarsChanged[k]
+		parts = append(parts, fmt.Sprintf("~var.%s: %s -> %s", k, formatCompactValue(d.Before), formatCompactValue(d.After)))
+	}
+	for _, k := range s.VarsRemoved {
+		parts = append(parts, "-var."+k)
+	}
 	if len(parts) == 0 {
 		return "(no changes)"
 	}
@@ -607,11 +642,12 @@ func debugHelpText() string {
 		"  b, break <stepId>                    Set a breakpoint at stepId",
 		"  unbreak <stepId>                     Remove a breakpoint",
 		"  breaks                               List active breakpoints",
-		"  p, print [body|headers|trail|all]    Inspect paused message (credential headers masked)",
+		"  p, print [body|headers|vars|trail|all] Inspect paused message (credential headers masked)",
 		"  where                                Show .dil source lines around current step",
 		"  eval <simple|map|xpath|jsonpath> <e> Evaluate an expression against the paused message",
 		"  set body <value>                     Replace the paused message body",
 		"  set header <key>=<value>             Set a header on the paused message",
+		"  set var <key>=<value>                Set a flow variable on the paused message",
 		"  h, help                              Show this help",
 		"  q, quit                              Abort debugging cleanly",
 	}, "\n")

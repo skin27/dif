@@ -358,3 +358,39 @@ func TestShellDebugCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestDebugVarsInspectionAndMutation(t *testing.T) {
+	dir := t.TempDir()
+	flowPath := filepath.Join(dir, "vars.dil")
+	src := `flow varsFlow {
+  message:in as in
+    -> setvar(name: "tier", language: "constant", value: "gold") as save
+    -> setbody(language: "simple", expression: "${body}:${var.tier}") as fmt
+}
+`
+	if err := os.WriteFile(flowPath, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := strings.Join([]string{
+		"next",
+		"print vars",
+		"set var tier=platinum",
+		"continue",
+	}, "\n") + "\n"
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"debug", flowPath, "--body", "ord-1"}, strings.NewReader(script), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("debug exited %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		`+var.tier="gold"`,
+		`tier: "gold"`,
+		`var tier updated`,
+		`body: ord-1:platinum`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("debug vars output missing %q:\n%s", want, out)
+		}
+	}
+}
