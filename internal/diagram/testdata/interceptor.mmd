@@ -1,0 +1,22 @@
+flowchart LR
+  s_tick(["tick<br/>timer"])
+  s_intercept_audit_greet{"intercept:audit:greet<br/>wiretap"}
+  s_intercept_arrival_greet{"intercept:arrival:greet<br/>wiretap"}
+  s_greet["greet<br/>setbody"]
+  s_intercept_audit_mark{"intercept:audit:mark<br/>wiretap"}
+  s_mark["mark<br/>setheader"]
+  s_show[["show<br/>log"]]
+  s_intercept_audit_mark_action[["intercept:audit:mark:action<br/>logger"]]
+  s_intercept_arrival_greet_action[["intercept:arrival:greet:action<br/>logger"]]
+  s_intercept_audit_greet_action[["intercept:audit:greet:action<br/>logger"]]
+  s_tick --> s_intercept_audit_greet
+  s_intercept_audit_greet --> s_intercept_arrival_greet
+  s_intercept_audit_greet -->|"wiretap"| s_intercept_audit_greet_action
+  s_intercept_arrival_greet --> s_greet
+  s_intercept_arrival_greet -->|"wiretap"| s_intercept_arrival_greet_action
+  s_greet --> s_intercept_audit_mark
+  s_intercept_audit_mark --> s_mark
+  s_intercept_audit_mark -->|"wiretap"| s_intercept_audit_mark_action
+  s_mark --> s_show
+  classDef interceptor stroke-dasharray:4 3
+  class s_intercept_audit_greet,s_intercept_arrival_greet,s_intercept_audit_mark,s_intercept_audit_mark_action,s_intercept_arrival_greet_action,s_intercept_audit_greet_action interceptor

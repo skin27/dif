@@ -1,0 +1,52 @@
+flowchart TB
+  subgraph f_submit_order["submit-order"]
+    direction LR
+    f1_s_in(["in<br/>message"])
+    f1_s_place_order["place-order<br/>service PlaceOrder"]
+    f1_s_out[["out<br/>passthrough"]]
+    f1_s_in --> f1_s_place_order
+    f1_s_place_order --> f1_s_out
+  end
+  subgraph f_submit_out_of_stock["submit-out-of-stock"]
+    direction LR
+    f2_s_in(["in<br/>message"])
+    f2_s_place_order["place-order<br/>service PlaceOrder"]
+    f2_s_out[["out<br/>passthrough"]]
+    f2_s_setbody_1["setbody-1<br/>setbody"]
+    f2_s_passthrough_1[["passthrough-1<br/>passthrough"]]
+    f2_e_catch_fault{{"on error<br/>catch-fault"}}
+    f2_s_in --> f2_s_place_order
+    f2_s_place_order --> f2_s_out
+    f2_s_setbody_1 --> f2_s_passthrough_1
+    f2_e_catch_fault -.-> f2_s_setbody_1
+  end
+  subgraph f_place_order_provider["place-order-provider"]
+    direction LR
+    f3_s_in(["in<br/>service PlaceOrder"])
+    f3_s_check_stock{"check-stock<br/>content"}
+    f3_s_build_fault["build-fault<br/>mapper OutOfStockProblem"]
+    f3_s_return_fault["return-fault<br/>return"]
+    f3_s_fault_end[["fault-end<br/>wastebin"]]
+    f3_s_confirm["confirm<br/>mapper ConfirmOrder"]
+    f3_s_set_status["set-status<br/>setheader"]
+    f3_s_tap_audit{"tap-audit<br/>wiretap"}
+    f3_s_format_audit["format-audit<br/>mapper FormatAudit"]
+    f3_s_send_audit[["send-audit<br/>service RecordAudit"]]
+    f3_s_done[["done<br/>passthrough"]]
+    f3_s_in --> f3_s_check_stock
+    f3_s_check_stock -->|"when simple"| f3_s_build_fault
+    f3_s_check_stock -->|"otherwise"| f3_s_confirm
+    f3_s_build_fault --> f3_s_return_fault
+    f3_s_return_fault --> f3_s_fault_end
+    f3_s_confirm --> f3_s_set_status
+    f3_s_set_status --> f3_s_tap_audit
+    f3_s_tap_audit -->|"wiretap"| f3_s_format_audit
+    f3_s_tap_audit --> f3_s_done
+    f3_s_format_audit --> f3_s_send_audit
+  end
+  subgraph f_record_audit_provider["record-audit-provider"]
+    direction LR
+    f4_s_audit_in(["audit-in<br/>service RecordAudit"])
+    f4_s_audit_sink[["audit-sink<br/>passthrough"]]
+    f4_s_audit_in --> f4_s_audit_sink
+  end

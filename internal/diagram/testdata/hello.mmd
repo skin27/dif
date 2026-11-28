@@ -1,0 +1,7 @@
+flowchart LR
+  s_hello_source(["hello-source<br/>message"])
+  s_hello_action["hello-action<br/>passthrough"]
+  s_hello_sink[["hello-sink<br/>passthrough"]]
+  e_hello_error{{"on error<br/>hello-error"}}
+  s_hello_source --> s_hello_action
+  s_hello_action --> s_hello_sink

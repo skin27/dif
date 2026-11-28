@@ -1,0 +1,11 @@
+flowchart LR
+  s_in(["in<br/>rest"])
+  s_charge["charge<br/>https"]
+  s_queue_1[["queue-1<br/>queue"]]
+  s_queue_2[["queue-2<br/>queue"]]
+  s_deadletter_1[["deadletter-1<br/>deadletter"]]
+  e_fallback{{"on error<br/>fallback"}}
+  s_in --> s_charge
+  s_charge --> s_queue_1
+  s_charge -.->|"catch: 3 redeliveries"| s_queue_2
+  e_fallback -.-> s_deadletter_1
