@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"dif/message"
 )
@@ -577,5 +578,83 @@ func TestInterceptorScopeProgram(t *testing.T) {
 	dupPath := writeDILDoc(t, dir, "dup.json", dupDoc)
 	if _, err := InspectProgram(dupPath); err == nil || !strings.Contains(err.Error(), `duplicate program interceptor "globalTag"`) {
 		t.Errorf("duplicate program interceptor err = %v", err)
+	}
+}
+
+// TestInterceptorsAroundABlock runs interceptors that select a block by its
+// call: advice before it runs before its first step; advice after it runs
+// after its last step, with the time of the whole block and the id of the
+// call; and the onError observer of the step that fails runs.
+func TestInterceptorsAroundABlock(t *testing.T) {
+	var target, duration any
+	var failures []string
+	slow := runtimeStep(t, func(_ context.Context, m Message) (Message, error) {
+		time.Sleep(40 * time.Millisecond)
+		return m, nil
+	})
+	timing := runtimeStep(t, func(_ context.Context, m Message) (Message, error) {
+		target, duration = m[message.StepTarget], m[message.StepDuration]
+		return m, nil
+	})
+	failed := runtimeStep(t, func(_ context.Context, m Message) (Message, error) {
+		failures = append(failures, text(m[message.ErrorStep])+" pre="+text(m["pre"]))
+		return m, nil
+	})
+	_, f := loadText(t, fmt.Sprintf(`processor work {
+  parameters: []
+  steps: [
+    {id: "wait", uri: "%s"}
+    {id: "check", uri: "simplevalidator", options: {expression: "${body} != 'poison'"}}
+    {id: "mark", uri: "setheader", options: {name: "marked", language: "constant", value: "yes"}}
+  ]
+}
+
+interceptor pre {
+  mode: "transform"
+  pointcut: {steps: ["job"]}
+  action: {uri: "setheader", options: {name: "pre", language: "constant", value: "yes"}}
+}
+
+interceptor timing {
+  at: "after"
+  pointcut: {steps: ["job"]}
+  action: {uri: "%s"}
+}
+
+interceptor failed {
+  at: "onError"
+  pointcut: {steps: ["job"]}
+  action: {uri: "%s"}
+}
+
+flow jobs {
+  message as in
+    -> processor:work as job
+    -> setbody(language: "simple", expression: "done ${header.pre} ${header.marked}") as out
+}
+`, slow, timing, failed))
+
+	if body, err := requestBody(t, f, "hello"); err != nil || body != "done yes yes" {
+		t.Fatalf("good message: %q, %v", body, err)
+	}
+	if target != "job" {
+		t.Errorf("metadata.step.target = %v, want the id of the call", target)
+	}
+	if ms, ok := duration.(int64); !ok || ms < 40 {
+		t.Errorf("metadata.step.duration = %v, want the time of the whole block (40 ms or more)", duration)
+	}
+	if len(failures) != 0 {
+		t.Errorf("onError observers ran without a failure: %v", failures)
+	}
+
+	target = nil
+	if _, err := requestBody(t, f, "poison"); err == nil || !strings.Contains(err.Error(), "step job/check") {
+		t.Fatalf("poison: %v; want the failure of job/check", err)
+	}
+	if len(failures) != 1 || failures[0] != "job/check pre=yes" {
+		t.Errorf("onError observers = %v, want that of the failing step only", failures)
+	}
+	if target != nil {
+		t.Errorf("the after observer ran for a block that failed: %v", target)
 	}
 }

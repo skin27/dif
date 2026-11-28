@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -182,5 +184,69 @@ func TestCapabilityErrorClass(t *testing.T) {
 	}
 	if ce.Error() != "net.connect evil.example:443 is not permitted by the policy" {
 		t.Errorf("message: %s", ce)
+	}
+}
+
+// blockProgram is a flow that calls a block whose second step calls a server.
+const blockProgram = `processor call-api {
+  parameters: []
+  steps: [
+    {id: "stamp", uri: "setheader", options: {name: "a", value: "b"}}
+    {id: "call", uri: "https://api.example.com/orders", options: {trustStoreFile: ""}}
+  ]
+}
+
+flow orders {
+  message:in as in
+    -> processor:call-api as api
+    -> passthrough as out
+}
+`
+
+func writeText(t *testing.T, name, src string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestManifestOfABlock: the steps of a block are steps of the flow, so what
+// they can touch is in the manifest, and a policy that does not grant it
+// refuses the load.
+func TestManifestOfABlock(t *testing.T) {
+	p := prepare(t, writeText(t, "orders.dil", blockProgram))
+	var got []string
+	for _, s := range p.Info().Flows[0].Flow.Steps {
+		got = append(got, fmt.Sprintf("%s (%s) %s %v", s.ID, s.Block, s.Step, s.Capabilities))
+	}
+	want := []string{
+		"in () message []",
+		"api/stamp (api) setheader []",
+		"api/call (api) https [net.connect api.example.com:443]",
+		"out () passthrough []",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("manifest:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if ps := p.Info().Documents[0].Processors; len(ps) != 1 || len(ps[0].Steps) != 2 || ps[0].Steps[1].ID != "call" || ps[0].Steps[1].Step != "https" {
+		t.Errorf("processors = %+v, want the steps of the block by the name of their step", ps)
+	}
+
+	r := runtimeNew(t, ChannelConfig{})
+	sandbox, _ := NewPolicy(nil)
+	r.SetPolicy(sandbox)
+	_, err := p.Load(context.Background(), r, nil, nil)
+	// The step is not written in the flow: the refusal points at its call.
+	want2 := "orders.dil:11:8: error not-permitted: flow orders, step api/call: net.connect api.example.com:443 is not granted"
+	if err == nil || !strings.HasSuffix(err.Error(), want2) || strings.Count(err.Error(), "not-permitted") != 1 {
+		t.Fatalf("sandbox: %v\nwant:\n%s", err, want2)
+	}
+
+	granted, _ := NewPolicy(map[string][]string{"net.connect": {"api.example.com:443"}})
+	r.SetPolicy(granted)
+	if _, err := p.Load(context.Background(), r, nil, nil); err != nil {
+		t.Fatalf("granted: %v", err)
 	}
 }

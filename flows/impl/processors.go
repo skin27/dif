@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 
 	flowdef "dif/flows/definition"
@@ -12,14 +13,29 @@ import (
 	stepdef "dif/steps/definition"
 )
 
+// maxProcessorSteps is the most steps a processor's steps (a block) can have.
+const maxProcessorSteps = 32
+
+// dilProcessor is dil.core.processors.processor: a reusable step with
+// parameters. It has either one action, or steps: a chain of actions that a
+// call of the processor expands into (a block).
 type dilProcessor struct {
 	Name       string              `json:"name"`
 	Parameters []mapping.Parameter `json:"parameters"`
-	Action     processorAction     `json:"action"`
+	Action     *processorAction    `json:"action,omitempty"`
+	Steps      []processorStep     `json:"steps,omitempty"`
 }
 type processorAction struct {
 	URI     string         `json:"uri"`
 	Options map[string]any `json:"options"`
+}
+
+// processorStep is one action of a processor's steps. Its id is optional: a
+// step without one is known by its position, from 1.
+type processorStep struct {
+	ID      string         `json:"id,omitempty"`
+	URI     string         `json:"uri"`
+	Options map[string]any `json:"options,omitempty"`
 }
 
 func (p *dilProcessor) UnmarshalJSON(data []byte) error {
@@ -30,19 +46,75 @@ func (p *processorAction) UnmarshalJSON(data []byte) error {
 	type plain processorAction
 	return strictDeclaration(data, (*plain)(p), "processor action")
 }
+func (p *processorStep) UnmarshalJSON(data []byte) error {
+	type plain processorStep
+	return strictDeclaration(data, (*plain)(p), "processor step")
+}
+
+// isBlock reports whether the processor is written with steps.
+func (p *dilProcessor) isBlock() bool { return p.Steps != nil }
+
+// body returns the steps a call of the processor becomes: its steps, or its
+// one action as a step without an id.
+func (p *dilProcessor) body() []processorStep {
+	if p.isBlock() || p.Action == nil {
+		return p.Steps
+	}
+	return []processorStep{{URI: p.Action.URI, Options: p.Action.Options}}
+}
+
+// innerID returns the id of step k (from 0) of a block: its own, or its position.
+func (s processorStep) innerID(k int) string {
+	if s.ID != "" {
+		return s.ID
+	}
+	return strconv.Itoa(k + 1)
+}
+
+// stepIDs returns the ids of the steps that the call with id call becomes: the
+// call's own id for one action, <call>/<inner id> for the steps of a block.
+func (p *dilProcessor) stepIDs(call string) []string {
+	if !p.isBlock() {
+		return []string{call}
+	}
+	ids := make([]string, len(p.Steps))
+	for k, s := range p.Steps {
+		ids[k] = call + "/" + s.innerID(k)
+	}
+	return ids
+}
+
+// label names the processor, and step k of a block, in an error.
+func (p *dilProcessor) label(k int) string {
+	if !p.isBlock() {
+		return fmt.Sprintf("processor %q", p.Name)
+	}
+	return fmt.Sprintf("processor %q step %q", p.Name, p.Steps[k].innerID(k))
+}
 
 type ProcessorInfo struct {
 	Name       string                  `json:"name"`
 	Origin     string                  `json:"origin,omitempty"`
 	Parameters []mapping.ParameterInfo `json:"parameters"`
+	// Steps are the steps of a block, in order; none for a processor of one action.
+	Steps []ProcessorStepInfo `json:"steps,omitempty"`
 
 	connection *stepdef.Connection      // of the expanded action, resolved in the defining document
 	stores     map[string]stepdef.Store // the stores the defining document may refer to
+	call       string                   // of a step a block call expanded into: the id of the call
+}
+
+// ProcessorStepInfo is a step of a block: its id (or position) and the name of
+// its step, the scheme of its URI; never a path or an option value.
+type ProcessorStepInfo struct {
+	ID   string `json:"id"`
+	Step string `json:"step"`
 }
 type ProcessorCheck struct {
 	Node         *flowdef.Node
 	Dynamic      map[string]string
 	Origin, Name string
+	Step         string // the id (or position) of the step of a block; "" for a processor of one action
 }
 
 func (d *Document) ProcessorInfo() []ProcessorInfo {
@@ -51,6 +123,10 @@ func (d *Document) ProcessorInfo() []ProcessorInfo {
 		i := ProcessorInfo{Name: p.Name, Origin: d.origin, Parameters: []mapping.ParameterInfo{}}
 		for _, v := range p.Parameters {
 			i.Parameters = append(i.Parameters, mapping.ParameterInfo{Name: v.Name, Type: v.Type, Optional: len(v.Default) > 0})
+		}
+		for k, s := range p.Steps {
+			scheme, _, _ := strings.Cut(s.URI, ":")
+			i.Steps = append(i.Steps, ProcessorStepInfo{ID: s.innerID(k), Step: scheme})
 		}
 		out = append(out, i)
 	}
@@ -119,9 +195,33 @@ func walkOptions(v any, params map[string]any, depth int) (any, error) {
 	}
 }
 func (d *Document) prepareProcessors(l mapping.Limits) error {
-	for _, p := range d.doc.DIL.Core.Processors.Processor {
-		if p.Name == "" || p.Action.URI == "" || strings.HasPrefix(p.Action.URI, "processor:") || p.Action.URI == "processor" {
-			return fmt.Errorf("processor requires a name and a non-nested action URI")
+	for i := range d.doc.DIL.Core.Processors.Processor {
+		p := &d.doc.DIL.Core.Processors.Processor[i]
+		if p.Name == "" || (p.Action != nil) == p.isBlock() {
+			return fmt.Errorf("processor %q requires a name and exactly one of action and steps", p.Name)
+		}
+		body := p.body()
+		if len(body) == 0 || len(body) > maxProcessorSteps {
+			return fmt.Errorf("processor %q: steps must have 1 to %d steps", p.Name, maxProcessorSteps)
+		}
+		ids := map[string]bool{}
+		for _, s := range body {
+			if s.URI == "" || strings.HasPrefix(s.URI, "processor:") || s.URI == "processor" {
+				if !p.isBlock() {
+					return fmt.Errorf("processor requires a name and a non-nested action URI")
+				}
+				return fmt.Errorf("processor %q: every step requires a non-nested action URI", p.Name)
+			}
+			if s.ID == "" {
+				continue
+			}
+			if !namespacePattern.MatchString(s.ID) {
+				return fmt.Errorf("processor %q: a step id must match [A-Za-z_][A-Za-z0-9_-]*", p.Name)
+			}
+			if ids[s.ID] {
+				return fmt.Errorf("processor %q: duplicate step id %q", p.Name, s.ID)
+			}
+			ids[s.ID] = true
 		}
 		if _, e := mapping.ValidateParameters(p.Parameters, l); e != nil {
 			return fmt.Errorf("processor %q: %w", p.Name, e)
@@ -130,8 +230,10 @@ func (d *Document) prepareProcessors(l mapping.Limits) error {
 		for _, v := range p.Parameters {
 			params[v.Name] = nil
 		}
-		if _, e := walkOptions(p.Action.Options, params, 0); e != nil {
-			return fmt.Errorf("processor %q: %w", p.Name, e)
+		for k, s := range body {
+			if _, e := walkOptions(s.Options, params, 0); e != nil {
+				return fmt.Errorf("%s: %w", p.label(k), e)
+			}
 		}
 	}
 	return nil
@@ -166,62 +268,80 @@ func (d *Document) visibleCore() coreRefs {
 }
 func (d *Document) ProcessorChecks() ([]ProcessorCheck, error) {
 	out := []ProcessorCheck{}
-	for _, p := range d.doc.DIL.Core.Processors.Processor {
-		dynamic := map[string]string{}
-		opts := maps.Clone(p.Action.Options)
-		for k, v := range opts {
-			if marker, ok := v.(map[string]any); ok && len(marker) == 1 {
-				if name, ok := marker["$param"].(string); ok {
-					for _, param := range p.Parameters {
-						if param.Name == name {
-							dynamic[k] = param.Type
-						}
-					}
-					delete(opts, k)
-				} else if literal, ok := marker["$literal"]; ok {
-					opts[k] = literal
-				}
-			}
-		}
-		if dynamic["connection"] != "" {
-			return nil, fmt.Errorf("processor %q: option connection cannot be a parameter", p.Name)
-		}
-		s := dilStep{ID: p.Name, Type: flowdef.Action, URI: p.Action.URI, Options: opts}
-		opts, uri, e := resolveRefs(s, d.visibleCore())
-		if e != nil {
-			return nil, e
-		}
-		bindings := map[string]any{mapping.FunctionsBindingKey: d.functionBindings()}
-		// dataSource may itself be a configuration parameter; resolve it at use.
-		if dynamic["dataSource"] == "" {
-			var conn *stepdef.Connection
-			opts, conn, e = resolveConnection(uri, opts, d.visibleCore())
+	for i := range d.doc.DIL.Core.Processors.Processor {
+		p := &d.doc.DIL.Core.Processors.Processor[i]
+		for k := range p.body() {
+			c, e := d.processorCheck(p, k)
 			if e != nil {
-				return nil, fmt.Errorf("processor %q: %w", p.Name, e)
+				return nil, e
 			}
-			if conn != nil {
-				bindings[stepdef.ConnectionBinding] = conn
-			}
+			out = append(out, c)
 		}
-		if name, ok := strings.CutPrefix(uri, "mapper:"); ok {
-			if d.mappingBindings()[name] == nil {
-				return nil, fmt.Errorf("processor %q: map %q not found", p.Name, name)
-			}
-			uri = "mapper"
-		} else if name, ok := strings.CutPrefix(uri, "service:"); ok {
-			sb := d.serviceBindings()[name]
-			if sb == nil {
-				return nil, fmt.Errorf("processor %q: service %q not found", p.Name, name)
-			}
-			if err := checkServiceCallerStep(flowdef.Action, opts, dynamic, sb); err != nil {
-				return nil, fmt.Errorf("processor %q: %w", p.Name, err)
-			}
-			uri = "service"
-			bindings[mapping.ServiceBindingKey] = sb
-		}
-		out = append(out, ProcessorCheck{Node: &flowdef.Node{ID: p.Name, Kind: flowdef.Action, URI: uri, Options: opts, Bindings: bindings}, Dynamic: dynamic, Name: p.Name, Origin: d.origin})
 	}
 	return out, nil
+}
+
+// processorCheck returns what checks step k of the body of p, used or not,
+// before the arguments of a call are known.
+func (d *Document) processorCheck(p *dilProcessor, k int) (ProcessorCheck, error) {
+	step, label, id, inner := p.body()[k], p.label(k), p.Name, ""
+	if p.isBlock() {
+		inner = step.innerID(k)
+		id = p.Name + "/" + inner
+	}
+	dynamic := map[string]string{}
+	opts := maps.Clone(step.Options)
+	for k, v := range opts {
+		if marker, ok := v.(map[string]any); ok && len(marker) == 1 {
+			if name, ok := marker["$param"].(string); ok {
+				for _, param := range p.Parameters {
+					if param.Name == name {
+						dynamic[k] = param.Type
+					}
+				}
+				delete(opts, k)
+			} else if literal, ok := marker["$literal"]; ok {
+				opts[k] = literal
+			}
+		}
+	}
+	if dynamic["connection"] != "" {
+		return ProcessorCheck{}, fmt.Errorf("%s: option connection cannot be a parameter", label)
+	}
+	s := dilStep{ID: id, Type: flowdef.Action, URI: step.URI, Options: opts}
+	opts, uri, e := resolveRefs(s, d.visibleCore())
+	if e != nil {
+		return ProcessorCheck{}, e
+	}
+	bindings := map[string]any{mapping.FunctionsBindingKey: d.functionBindings()}
+	// dataSource may itself be a configuration parameter; resolve it at use.
+	if dynamic["dataSource"] == "" {
+		var conn *stepdef.Connection
+		opts, conn, e = resolveConnection(uri, opts, d.visibleCore())
+		if e != nil {
+			return ProcessorCheck{}, fmt.Errorf("%s: %w", label, e)
+		}
+		if conn != nil {
+			bindings[stepdef.ConnectionBinding] = conn
+		}
+	}
+	if name, ok := strings.CutPrefix(uri, "mapper:"); ok {
+		if d.mappingBindings()[name] == nil {
+			return ProcessorCheck{}, fmt.Errorf("%s: map %q not found", label, name)
+		}
+		uri = "mapper"
+	} else if name, ok := strings.CutPrefix(uri, "service:"); ok {
+		sb := d.serviceBindings()[name]
+		if sb == nil {
+			return ProcessorCheck{}, fmt.Errorf("%s: service %q not found", label, name)
+		}
+		if err := checkServiceCallerStep(flowdef.Action, opts, dynamic, sb); err != nil {
+			return ProcessorCheck{}, fmt.Errorf("%s: %w", label, err)
+		}
+		uri = "service"
+		bindings[mapping.ServiceBindingKey] = sb
+	}
+	return ProcessorCheck{Node: &flowdef.Node{ID: id, Kind: flowdef.Action, URI: uri, Options: opts, Bindings: bindings}, Dynamic: dynamic, Name: p.Name, Origin: d.origin, Step: inner}, nil
 }
 
 type expandedFlow struct {
@@ -235,6 +355,10 @@ type expandedFlow struct {
 	preResolved map[string]bool
 }
 
+// expandProcessors weaves the interceptors into df and replaces every call of
+// a processor (processor:<name>) by what it stands for: its one action, under
+// the id of the call, or the steps of a block, as <call>/<inner id>, linked in
+// a chain that takes the place of the call.
 func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (expandedFlow, error) {
 	df, owners, err := d.weaveInterceptors(df, extra)
 	if err != nil {
@@ -248,8 +372,21 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 	stepStores := map[string]map[string]stepdef.Store{}
 	preResolved := map[string]bool{}
 	defaultScope := d.functionBindings()
-	df.Steps.Step = append(oneOrMany[dilStep](nil), df.Steps.Step...)
-	for i, s := range df.Steps.Step {
+	usedSteps, usedLinks := map[string]bool{}, map[string]bool{}
+	for _, s := range df.Steps.Step {
+		usedSteps[s.ID] = true
+		for _, l := range s.Links.Link {
+			usedLinks[l.ID] = true
+		}
+		for _, id := range s.AfterLinks {
+			usedLinks[id] = true
+		}
+		for _, id := range s.ErrorLinks {
+			usedLinks[id] = true
+		}
+	}
+	out := make(oneOrMany[dilStep], 0, len(df.Steps.Step))
+	for _, s := range df.Steps.Step {
 		stepDoc := d
 		if own := owners[s.ID]; own != nil {
 			stepDoc = own
@@ -262,6 +399,7 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 		name, ok := strings.CutPrefix(s.URI, "processor:")
 		if !ok {
 			if stepDoc == d {
+				out = append(out, s)
 				continue
 			}
 			// A program-scoped interceptor from another document resolves its
@@ -308,7 +446,7 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 			}
 			stepStores[s.ID] = stepDoc.storeBindings()
 			preResolved[s.ID] = true
-			df.Steps.Step[i] = s
+			out = append(out, s)
 			continue
 		}
 		if s.Type != flowdef.Action && !(s.Type == flowdef.Sink && strings.HasPrefix(s.ID, InterceptorPrefix)) {
@@ -357,53 +495,77 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 				return fail(fmt.Errorf("unknown parameter %q", k))
 			}
 		}
-		v, e := walkOptions(p.Action.Options, values, 0)
-		if e != nil {
-			return fail(e)
+		body, ids := p.body(), p.stepIDs(s.ID)
+		if len(body) == 0 {
+			return fail(fmt.Errorf("processor has no action"))
 		}
-		s.Options, _ = v.(map[string]any)
-		s.URI = p.Action.URI
-		s.Options, s.URI, e = resolveRefs(s, owner.visibleCore())
-		if e != nil {
-			return fail(e)
-		}
-		var conn *stepdef.Connection
-		s.Options, conn, e = resolveConnection(s.URI, s.Options, owner.visibleCore())
-		if e != nil {
-			return fail(e)
-		}
-		// Resolved SQL connection is now self-contained; do not look it up in the caller.
-		if strings.HasPrefix(s.URI, "sql2") && s.Options["connection"] != nil {
-			s.Options = maps.Clone(s.Options)
-			delete(s.Options, "dataSource")
-		}
-		if mapName, ok := strings.CutPrefix(s.URI, "mapper:"); ok {
-			plan := owner.mappingBindings()[mapName]
-			if plan == nil {
-				return fail(fmt.Errorf("map %q not found", mapName))
+		call := ""
+		if p.isBlock() {
+			// The steps of the block take the place of the call.
+			call = s.ID
+			delete(scopes, s.ID)
+			for _, id := range ids {
+				if usedSteps[id] {
+					return fail(fmt.Errorf("step id %q is already used", id))
+				}
+				usedSteps[id] = true
 			}
-			key := "@processor/" + s.ID
-			for plans[key] != nil {
-				key += "_"
-			}
-			plans[key] = plan
-			s.URI = "mapper:" + key
-		} else if svcName, ok := strings.CutPrefix(s.URI, "service:"); ok {
-			sb := owner.serviceBindings()[svcName]
-			if sb == nil {
-				return fail(fmt.Errorf("service %q not found", svcName))
-			}
-			key := "@processor/" + s.ID
-			for services[key] != nil {
-				key += "_"
-			}
-			services[key] = sb
-			s.URI = "service:" + key
 		}
-		scopes[s.ID] = owner.functionBindings()
-		templates[s.ID] = ProcessorInfo{Name: p.Name, Origin: owner.origin, connection: conn, stores: owner.storeBindings()}
-		df.Steps.Step[i] = s
+		var ins, outs oneOrMany[dilLink]
+		for _, l := range s.Links.Link {
+			if l.Bound == "in" {
+				ins = append(ins, l)
+			} else {
+				outs = append(outs, l)
+			}
+		}
+		for k, b := range body {
+			inner := s
+			inner.ID = ids[k]
+			v, e := walkOptions(b.Options, values, 0)
+			if e != nil {
+				return fail(e)
+			}
+			inner.Options, _ = v.(map[string]any)
+			inner.URI = b.URI
+			var conn *stepdef.Connection
+			if inner, conn, e = owner.resolveProcessorStep(inner, plans, services); e != nil {
+				return fail(e)
+			}
+			if p.isBlock() {
+				// The first step takes what enters the call, the last what leaves
+				// it and what follows it; a link of the block joins each to the next.
+				first, last := k == 0, k == len(body)-1
+				inner.Links.Link, inner.ErrorLinks = nil, nil
+				if k < len(s.BlockErrorLinks) {
+					inner.ErrorLinks = s.BlockErrorLinks[k]
+				}
+				if first {
+					inner.Links.Link = append(inner.Links.Link, ins...)
+				} else {
+					inner.Links.Link = append(inner.Links.Link, dilLink{ID: ins[0].ID, Bound: "in"})
+				}
+				if last {
+					inner.Links.Link = append(inner.Links.Link, outs...)
+					inner.ErrorLinks = append(append([]string(nil), inner.ErrorLinks...), s.ErrorLinks...)
+				} else {
+					link := "@processor/" + s.ID + "/" + strconv.Itoa(k+1)
+					for usedLinks[link] {
+						link += "_"
+					}
+					usedLinks[link] = true
+					inner.Links.Link = append(inner.Links.Link, dilLink{ID: link, Bound: "out"})
+					ins = oneOrMany[dilLink]{{ID: link}}
+					inner.Type, inner.Measure, inner.AfterLinks, inner.WovenOut = flowdef.Action, false, nil, false
+				}
+				inner.BlockErrorLinks = nil
+			}
+			scopes[inner.ID] = owner.functionBindings()
+			templates[inner.ID] = ProcessorInfo{Name: p.Name, Origin: owner.origin, connection: conn, stores: owner.storeBindings(), call: call}
+			out = append(out, inner)
+		}
 	}
+	df.Steps.Step = out
 	return expandedFlow{
 		flow:        df,
 		scopes:      scopes,
@@ -414,4 +576,49 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 		stepStores:  stepStores,
 		preResolved: preResolved,
 	}, nil
+}
+
+// resolveProcessorStep resolves what s, a step that a call of a processor of d
+// became, refers to, in d: resources and messages, its connection, and its map
+// or service, which it gets under a key of its own in plans or services.
+func (d *Document) resolveProcessorStep(s dilStep, plans map[string]*mapping.Plan, services map[string]*mapping.ServiceBinding) (dilStep, *stepdef.Connection, error) {
+	var e error
+	s.Options, s.URI, e = resolveRefs(s, d.visibleCore())
+	if e != nil {
+		return s, nil, e
+	}
+	var conn *stepdef.Connection
+	s.Options, conn, e = resolveConnection(s.URI, s.Options, d.visibleCore())
+	if e != nil {
+		return s, nil, e
+	}
+	// Resolved SQL connection is now self-contained; do not look it up in the caller.
+	if strings.HasPrefix(s.URI, "sql2") && s.Options["connection"] != nil {
+		s.Options = maps.Clone(s.Options)
+		delete(s.Options, "dataSource")
+	}
+	if mapName, ok := strings.CutPrefix(s.URI, "mapper:"); ok {
+		plan := d.mappingBindings()[mapName]
+		if plan == nil {
+			return s, nil, fmt.Errorf("map %q not found", mapName)
+		}
+		key := "@processor/" + s.ID
+		for plans[key] != nil {
+			key += "_"
+		}
+		plans[key] = plan
+		s.URI = "mapper:" + key
+	} else if svcName, ok := strings.CutPrefix(s.URI, "service:"); ok {
+		sb := d.serviceBindings()[svcName]
+		if sb == nil {
+			return s, nil, fmt.Errorf("service %q not found", svcName)
+		}
+		key := "@processor/" + s.ID
+		for services[key] != nil {
+			key += "_"
+		}
+		services[key] = sb
+		s.URI = "service:" + key
+	}
+	return s, conn, nil
 }

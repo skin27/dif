@@ -228,3 +228,130 @@ test "suite test" {
 		t.Fatalf("expected 2/2 passed when both files passed, got %+v", reportBoth)
 	}
 }
+
+// TestRunTestsExampleBlocks runs the example of a step assembled from blocks,
+// api/testdata/blocks: its tests pass and the trail has the steps of the block.
+func TestRunTestsExampleBlocks(t *testing.T) {
+	path := filepath.Join("testdata", "blocks", "orders_test.dil")
+	report, err := RunTests(context.Background(), []ProgramSource{{Name: path, Path: path}}, ProgramLimits{})
+	if err != nil {
+		t.Fatalf("RunTests failed: %v", err)
+	}
+	if report.Total != 5 || report.Passed != 5 || report.Failed != 0 {
+		t.Fatalf("expected 5/5 passed, got %+v", report)
+	}
+	var steps []string
+	for _, s := range report.Results[0].Trace {
+		steps = append(steps, s.StepID)
+	}
+	if got := strings.Join(steps, " "); got != "intake/check intake/stamp intake/shape enqueue" {
+		t.Errorf("trace = %q, want the steps of the block and the step after it", got)
+	}
+
+	// The flow file alone is valid, and describes the steps of the block as such.
+	info, err := InspectProgram(filepath.Join("testdata", "blocks", "orders.dil"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Diagnostics) != 0 {
+		t.Errorf("diagnostics = %v, want none", info.Diagnostics)
+	}
+	var blocks []string
+	for _, s := range info.Flows[0].Flow.Steps {
+		if s.Block != "" {
+			blocks = append(blocks, s.ID+" of "+s.Block+" by "+s.Processor.Name)
+		}
+	}
+	if got := strings.Join(blocks, ", "); got != "intake/check of intake by intake-order, intake/stamp of intake by intake-order, intake/shape of intake by intake-order" {
+		t.Errorf("steps of blocks = %q", got)
+	}
+}
+
+// TestRunTestsMockBlocks: a mock that names a block mocks the block as a whole,
+// a mock that names one of its steps that step, and both count their calls.
+func TestRunTestsMockBlocks(t *testing.T) {
+	src := `processor fetch {
+  parameters: []
+  steps: [
+    {id: "call", uri: "https://api.example.com/orders", options: {trustStoreFile: ""}}
+    {id: "tag", uri: "setheader", options: {name: "tagged", language: "constant", value: "yes"}}
+  ]
+}
+
+flow lookup {
+  message as src
+  -> processor:fetch as remote
+  -> passthrough as done
+}
+
+test "the block is mocked" {
+  flow: "lookup"
+  mocks: [{step: "remote", body: "mocked", headers: {from: "block"}, called: 1}]
+  expect: {status: "ok", body: "mocked", headers: {from: "block"}, trailContains: ["remote", "action:remote", "remote/tag", "done"]}
+}
+
+test "a step of the block is mocked" {
+  flow: "lookup"
+  mocks: [{step: "remote/call", body: "called", called: 1}]
+  expect: {status: "ok", body: "called", headers: {tagged: "yes"}, trailContains: ["remote/call"]}
+}
+
+test "the mock of a step wins over the mock of its block" {
+  flow: "lookup"
+  mocks: [
+    {step: "remote", body: "block", called: 1}
+    {step: "remote/tag", headers: {tagged: "by the mock"}, called: 1}
+  ]
+  expect: {status: "ok", body: "block", headers: {tagged: "by the mock"}}
+}
+
+test "a failing mock of the block fails its first step" {
+  flow: "lookup"
+  mocks: [{step: "remote", error: "down", called: 1}]
+  expect: {status: "error", errorContains: "step remote/call: down"}
+}
+
+test "without a mock the block is not hermetic" {
+  flow: "lookup"
+  expect: {status: "ok"}
+}
+
+test "a block that is not there" {
+  flow: "lookup"
+  mocks: [{step: "remotes", body: "x"}]
+  expect: {status: "ok", trailContains: ["remotes"]}
+}
+`
+	path := filepath.Join(t.TempDir(), "blocks.dil")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := RunTests(context.Background(), []ProgramSource{{Name: path, Path: path}}, ProgramLimits{})
+	if err != nil {
+		t.Fatalf("RunTests failed: %v", err)
+	}
+	if report.Total != 6 || report.Passed != 4 {
+		t.Fatalf("expected 4 of 6 passed, got %+v", report)
+	}
+	for _, r := range report.Results[:4] {
+		if !r.Passed {
+			t.Errorf("%s: %v", r.Name, r.Failures)
+		}
+	}
+	if r := report.Results[4]; len(r.Failures) != 1 || !strings.Contains(r.Failures[0], `step "remote/call" requires net.connect api.example.com:443`) {
+		t.Errorf("%s: %v, want the capability of the step of the block", r.Name, r.Failures)
+	}
+	if r := report.Results[5]; len(r.Failures) != 1 || !strings.Contains(r.Failures[0], `mock references unknown step "remotes"`) {
+		t.Errorf("%s: %v, want an unknown step", r.Name, r.Failures)
+	}
+
+	// The debugger marks the steps of a mocked block as mocked.
+	prepared, err := PrepareProgram(context.Background(), []ProgramSource{{Name: path, Path: path}}, ProgramLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := prepared.ResolveDebugInfo(DebugOptions{TestName: "the block is mocked"})
+	if err != nil || len(info.MockedSteps) != 2 || !info.MockedSteps["remote/call"] || !info.MockedSteps["remote/tag"] {
+		t.Errorf("mocked steps = %+v (%v), want the two steps of the block", info, err)
+	}
+}

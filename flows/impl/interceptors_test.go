@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	flowdef "dif/flows/definition"
+	stepdef "dif/steps/definition"
 )
 
 // interceptedFlow is a flow named orders: source a, action x (setbody), sink b
@@ -255,6 +256,99 @@ func TestWeaveTransformGuardAfterOnError(t *testing.T) {
 		b := x.Next[0]
 		if len(b.OnError) != 0 {
 			t.Errorf("b.OnError = %+v, want none", b.OnError)
+		}
+	})
+}
+
+// Interceptors select a block by its call: advice before it lands before its
+// first step, advice after it after its last step, and each of its steps gets
+// an onError observer of its own.
+func TestWeaveAroundBlock(t *testing.T) {
+	core := func(declarations ...string) string {
+		return `{"processors":{"processor":` + intakeBlock + `},"resources":{"resource":{"name":"schema","content":"{}"}},` +
+			`"interceptors":{"interceptor":[` + strings.Join(declarations, ",") + `]}}`
+	}
+	build := func(t *testing.T, declarations ...string) (string, map[string]*flowdef.Node) {
+		t.Helper()
+		nodes := map[string]*flowdef.Node{}
+		f, err := Parse([]byte(blockDoc(core(declarations...), callOf("intake", "intake", `{}`))), func(n *flowdef.Node) (stepdef.Processor, error) {
+			nodes[n.ID] = n
+			return noop{}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(path(f), " "), nodes
+	}
+
+	t.Run("before and after transform", func(t *testing.T) {
+		got, nodes := build(t,
+			`{"name":"pre","mode":"transform","pointcut":{"steps":["intake"]},"action":{"uri":"log"}}`,
+			`{"name":"post","at":"after","mode":"transform","pointcut":{"uris":["processor"]},"action":{"uri":"log"}}`)
+		want := "source:a action:intercept:pre:intake action:intake/check action:intake/2 action:intake/shape action:intercept:post:intake sink:c"
+		if got != want {
+			t.Errorf("path = %q\nwant   %q", got, want)
+		}
+		// Only the last step is measured: the engine times the block from its first.
+		if nodes["intake/check"].Measure || nodes["intake/2"].Measure || !nodes["intake/shape"].Measure {
+			t.Errorf("measure = %v %v %v, want only the last step", nodes["intake/check"].Measure, nodes["intake/2"].Measure, nodes["intake/shape"].Measure)
+		}
+	})
+
+	t.Run("before and after observe", func(t *testing.T) {
+		got, nodes := build(t,
+			`{"name":"pre","pointcut":{"steps":["intake"]},"action":{"uri":"log"}}`,
+			`{"name":"post","at":"after","pointcut":{"steps":["intake"]},"action":{"uri":"log"}}`)
+		want := "source:a router:intercept:pre:intake action:intake/check action:intake/2 action:intake/shape sink:c"
+		if got != want {
+			t.Errorf("path = %q\nwant   %q", got, want)
+		}
+		last := nodes["intake/shape"]
+		if len(last.After) != 1 || last.After[0].ID != "intercept:post:intake" || len(nodes["intake/check"].After)+len(nodes["intake/2"].After) != 0 {
+			t.Errorf("after = %v, want one observer after the last step only", last.After)
+		}
+	})
+
+	t.Run("onError", func(t *testing.T) {
+		_, nodes := build(t,
+			`{"name":"errlog","at":"onError","pointcut":{"steps":["intake"]},"action":{"uri":"log"}}`,
+			`{"name":"second","at":"onError","pointcut":{"steps":["intake"]},"action":{"uri":"log"}}`)
+		for _, id := range []string{"intake/check", "intake/2", "intake/shape"} {
+			n := nodes[id]
+			if len(n.OnError) != 2 || n.OnError[0].ID != "intercept:errlog:"+id || n.OnError[1].ID != "intercept:second:"+id || n.OnError[0].Kind != flowdef.Sink {
+				t.Errorf("step %s: onError = %v, want an observer of each interceptor for the step", id, n.OnError)
+			}
+		}
+		if nodes["intercept:errlog:intake"] != nil {
+			t.Errorf("an observer was made for the call, which is no step")
+		}
+	})
+
+	// The action of an interceptor may be a block: its last step ends the tap.
+	t.Run("a block as the action", func(t *testing.T) {
+		_, f := route(t, `{"processors":{"processor":`+intakeBlock+`},"resources":{"resource":{"name":"schema","content":"{}"}},`+
+			`"interceptors":{"interceptor":{"name":"audit","pointcut":{"steps":["x"]},"action":{"uri":"processor:intake"}}}}`)
+		var ids []string
+		for n := f.Source.Next[0].Next[1]; n != nil; {
+			ids = append(ids, n.Kind+":"+n.ID+"("+n.Block+")")
+			if len(n.Next) == 0 {
+				break
+			}
+			n = n.Next[0]
+		}
+		want := "action:intercept:audit:x:action/check(intercept:audit:x:action) action:intercept:audit:x:action/2(intercept:audit:x:action) sink:intercept:audit:x:action/shape(intercept:audit:x:action)"
+		if got := strings.Join(ids, " "); got != want {
+			t.Errorf("tap = %q\nwant  %q", got, want)
+		}
+	})
+
+	// A pointcut does not see the steps of a block, only its call.
+	t.Run("steps of the block are not selected", func(t *testing.T) {
+		got, _ := build(t,
+			`{"name":"inner","mode":"transform","pointcut":{"steps":["intake/*"]},"action":{"uri":"log"}}`,
+			`{"name":"scheme","mode":"transform","pointcut":{"uris":["setheader"]},"action":{"uri":"log"}}`)
+		if want := "source:a action:intake/check action:intake/2 action:intake/shape sink:c"; got != want {
+			t.Errorf("path = %q\nwant   %q", got, want)
 		}
 	})
 }

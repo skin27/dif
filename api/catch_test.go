@@ -185,3 +185,64 @@ func TestErrorStepOfAnErrorRouteStepRoutesNothing(t *testing.T) {
 		t.Fatalf("poison: %q, %v; want the failure of the error route", body, err)
 	}
 }
+
+// blockCatchFlow calls a block of three steps: the first counts how often it
+// ran in the header seen, the second fails on a body with decline.
+const blockCatchFlow = `processor guarded {
+  parameters: []
+  steps: [
+    {id: "count", uri: "setheader", options: {name: "seen", value: "${header.seen}x"}}
+    {id: "check", uri: "simplevalidator", options: {expression: "${body} !contains 'decline'"}}
+    {id: "pass", uri: "setheader", options: {name: "passed", language: "constant", value: "yes"}}
+  ]
+}
+
+flow orders {
+  message as in
+    -> processor:guarded as intake
+         catch(maximumRedeliveries: 2, redeliveryDelay: 0) { setbody(language: "simple", expression: "failed after ${header.seen}") as failed }
+    -> setbody(language: "simple", expression: "done ${header.seen} ${header.passed}") as out
+}
+`
+
+// TestCatchOnABlock: the catch of a call of a block takes the failure of any
+// of its steps. Only the step that fails is tried again, as often as the catch
+// allows; the steps before it ran once and are not run again.
+func TestCatchOnABlock(t *testing.T) {
+	rt, f := loadText(t, blockCatchFlow)
+	if body, err := requestBody(t, f, "hello"); err != nil || body != "done x yes" {
+		t.Fatalf("good message: %q, %v", body, err)
+	}
+	if body, err := requestBody(t, f, "decline"); err != nil || body != "failed after x" {
+		t.Fatalf("declined: %q, %v; want the catch's route, with the first step run once", body, err)
+	}
+	got := recorded(t, rt, 1)
+	if c := got[0]; c.Flow != "orders" || c.Step != "intake/check" || c.Handler != "catch-1" || c.Attempts != 3 || c.Outcome != OutcomeHandled {
+		t.Errorf("record: %+v; want step intake/check handled by catch-1 after 3 tries", c)
+	}
+}
+
+// TestErrorHandlersOfABlock: errorStep takes a step of a block by its own id
+// as well, and errorUri by the scheme of that step, not that of the call.
+func TestErrorHandlersOfABlock(t *testing.T) {
+	flow := blockCatchFlow[:strings.Index(blockCatchFlow, "flow orders")]
+	for _, handler := range []string{
+		`on error(errorStep: "intake/check") as h { setbody(expression: "handled") as note }`,
+		`on error(errorStep: "intake") as h { setbody(expression: "handled") as note }`,
+		`on error(errorUri: "simplevalidator") as h { setbody(expression: "handled") as note }`,
+	} {
+		_, f := loadText(t, flow+"flow orders {\n  message as in -> processor:guarded as intake -> setbody(expression: \"done\") as out\n  "+handler+"\n}\n")
+		if body, err := requestBody(t, f, "decline"); err != nil || body != "handled" {
+			t.Errorf("%s: %q, %v; want the handler's route", handler, body, err)
+		}
+	}
+	for _, handler := range []string{
+		`on error(errorStep: "intake/count") as h { setbody(expression: "handled") as note }`,
+		`on error(errorUri: "processor") as h { setbody(expression: "handled") as note }`,
+	} {
+		_, f := loadText(t, flow+"flow orders {\n  message as in -> processor:guarded as intake -> setbody(expression: \"done\") as out\n  "+handler+"\n}\n")
+		if _, err := requestBody(t, f, "decline"); err == nil || !strings.Contains(err.Error(), "step intake/check") {
+			t.Errorf("%s: %v; want the failure of intake/check, which the handler does not take", handler, err)
+		}
+	}
+}

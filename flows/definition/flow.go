@@ -31,6 +31,7 @@ type Node struct {
 	After     []*Node           // detached observer chains run immediately after this step succeeds
 	OnError   []*Node           // detached observer chains run when this step fails, before flow error handling
 	Measure   bool              // when true, the engine records metadata.step.duration (ms) and metadata.step.target after this step
+	Block     string            // the id of the block the step is one of several steps of: a step made of steps; "" if it is in none
 	Processor stepdef.Processor // the step's processor
 	Flow      *Flow             // the flow the step is in
 }

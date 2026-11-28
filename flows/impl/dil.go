@@ -104,6 +104,10 @@ type dilStep struct {
 	ErrorLinks      []string `json:"errorLinks,omitempty"`
 	WovenOut        bool     `json:"wovenOut,omitempty"`
 	FromIntegration bool     `json:"fromIntegration,omitempty"`
+	// BlockErrorLinks are the onError observer links of the steps of the block
+	// that the step calls, per step of the block. Weaving sets them and the
+	// expansion of the call, in the same pass, hands them out: never serialized.
+	BlockErrorLinks [][]string `json:"-"`
 }
 
 type dilLink struct {

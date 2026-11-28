@@ -104,7 +104,8 @@ func flowOptionDiagnostic(flow string, err error) (Diagnostic, bool) {
 
 // locate gives the diagnostics of the flows of the document origin their file
 // and, with the document's source map (DIL text), their position: that of the
-// option they are about, else of their step, else of their flow.
+// option they are about, else of their step (for a step of a block, its call),
+// else of their flow.
 func locate(ds []Diagnostic, origin string, sm *dilsyntax.SourceMap) {
 	for i := range ds {
 		d := &ds[i]
@@ -120,7 +121,7 @@ func locate(ds []Diagnostic, origin string, sm *dilsyntax.SourceMap) {
 			at, ok = sm.Option(d.Flow, d.Step, d.Option)
 		}
 		if !ok && d.Step != "" {
-			at, ok = sm.Step(d.Flow, d.Step)
+			at, ok = stepSpan(sm, d.Flow, d.Step)
 		}
 		if !ok {
 			at, ok = sm.Flow(d.Flow)
@@ -129,6 +130,19 @@ func locate(ds []Diagnostic, origin string, sm *dilsyntax.SourceMap) {
 			d.Line, d.Col, d.Length = at.Line, at.Col, at.Len
 		}
 	}
+}
+
+// stepSpan returns where step of flow is written in the DIL text of sm. A step
+// that is not written itself is a step of a block (<call>/<inner id>): it is
+// located at its call, the part of its id before the last slash.
+func stepSpan(sm *dilsyntax.SourceMap, flow, step string) (dilsyntax.Span, bool) {
+	if at, ok := sm.Step(flow, step); ok {
+		return at, true
+	}
+	if i := strings.LastIndex(step, "/"); i > 0 {
+		return sm.Step(flow, step[:i])
+	}
+	return dilsyntax.Span{}, false
 }
 
 // explanations explain the diagnostic codes, for dif explain.

@@ -272,6 +272,7 @@ func (p *PreparedProgram) Info() *ProgramInfo {
 		doc.Processors = append([]flowimpl.ProcessorInfo{}, doc.Processors...)
 		for i := range doc.Processors {
 			doc.Processors[i].Parameters = append([]mapping.ParameterInfo{}, doc.Processors[i].Parameters...)
+			doc.Processors[i].Steps = append([]flowimpl.ProcessorStepInfo(nil), doc.Processors[i].Steps...)
 		}
 		doc.Connections = append([]flowimpl.ConnectionInfo{}, doc.Connections...)
 		doc.Stores = append([]StoreInfo(nil), doc.Stores...)
@@ -288,6 +289,7 @@ func (p *PreparedProgram) Info() *ProgramInfo {
 			if f.Steps[j].Processor != nil {
 				v := *f.Steps[j].Processor
 				v.Parameters = append([]mapping.ParameterInfo{}, v.Parameters...)
+				v.Steps = append([]flowimpl.ProcessorStepInfo(nil), v.Steps...)
 				f.Steps[j].Processor = &v
 			}
 			if f.Steps[j].Mapping != nil {

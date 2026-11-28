@@ -279,8 +279,21 @@ func newDebugSession(
 	}
 }
 
+// atBreakpoint reports whether a breakpoint is set at the step, or at the block
+// the step is a step of: a breakpoint at a block pauses before each of its steps.
+func (s *debugSession) atBreakpoint(flowID, stepID string) bool {
+	if s.breakpoints[stepID] {
+		return true
+	}
+	if len(s.breakpoints) == 0 || s.prepared == nil {
+		return false
+	}
+	block := s.prepared.StepBlock(flowID, stepID)
+	return block != "" && s.breakpoints[block]
+}
+
 func (s *debugSession) BeforeStep(ctx context.Context, ev engine.StepEvent) engine.DebugAction {
-	if !s.stepMode && !s.breakpoints[ev.StepID] {
+	if !s.stepMode && !s.atBreakpoint(ev.FlowID, ev.StepID) {
 		return engine.DebugAction{Kind: engine.DebugContinue}
 	}
 	s.flushTrace()
@@ -639,7 +652,7 @@ func debugHelpText() string {
 		"Debugger commands:",
 		"  n, next                              Step over current step and pause at next",
 		"  c, continue                          Continue until next breakpoint (or error with --break-on-error)",
-		"  b, break <stepId>                    Set a breakpoint at stepId",
+		"  b, break <stepId>                    Set a breakpoint at stepId (at a block: before each of its steps)",
 		"  unbreak <stepId>                     Remove a breakpoint",
 		"  breaks                               List active breakpoints",
 		"  p, print [body|headers|vars|trail|all] Inspect paused message (credential headers masked)",

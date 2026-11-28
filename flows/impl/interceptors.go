@@ -526,6 +526,26 @@ func (d *Document) weaveInterceptors(df dilFlow, extra []ProgramInterceptor) (di
 				}
 
 			case "onError":
+				if name, ok := strings.CutPrefix(s.URI, "processor:"); ok {
+					if _, proc := d.processorOwner(name); proc != nil && proc.isBlock() {
+						// The steps of a block fail one by one: each gets an observer of its own.
+						links := make([][]string, len(proc.Steps))
+						copy(links, steps[i].BlockErrorLinks)
+						for k, inner := range proc.stepIDs(s.ID) {
+							id := InterceptorPrefix + p.decl.Name + ":" + inner
+							if err := reserve(p.decl.Name, id, id+":error"); err != nil {
+								return df, nil, err
+							}
+							obs := dilStep{ID: id, Type: flowdef.Sink, URI: p.decl.Action.URI, Options: maps.Clone(p.decl.Action.Options)}
+							obs.Links.Link = oneOrMany[dilLink]{{ID: id + ":error", Bound: "in"}}
+							links[k] = append(append([]string(nil), links[k]...), id+":error")
+							steps = append(steps, obs)
+							owners[id] = p.owner
+						}
+						steps[i].BlockErrorLinks = links
+						continue
+					}
+				}
 				linkID := base + ":error"
 				if err := reserve(p.decl.Name, base, linkID); err != nil {
 					return df, nil, err

@@ -243,6 +243,7 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 		errorLinks = map[*flowdef.Node][]string{}       // node -> detached onError observer inbound link ids
 		errh       *flowdef.ErrorHandler                // the error step that takes every error
 		matched    []*flowdef.ErrorHandler              // the error steps that take particular errors
+		blocks     = map[string]string{}                // step of a block -> the id of its block, the call it was expanded from
 		errLinks   = map[*flowdef.ErrorHandler]string{} // outbound link of an error step: the start of its error route
 		flow       = &flowdef.Flow{ID: df.ID, Name: df.Name, Integration: integration, Version: versionText(df.Options.Version),
 			Tenant: df.Options.Tenant, Environment: df.Options.Environment}
@@ -274,7 +275,7 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 		switch s.Type {
 		case flowdef.Source, flowdef.Action, flowdef.Router, flowdef.Sink:
 		case "error":
-			h, link, err := errorHandler(s)
+			h, link, err := errorHandler(s, blocks)
 			if err != nil {
 				return nil, fmt.Errorf("step %s: %w", s.ID, err)
 			}
@@ -318,6 +319,9 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 		}
 		opts = textLists(opts)
 		n := &flowdef.Node{ID: s.ID, Kind: s.Type, URI: uri, Options: opts, Measure: s.Measure, Flow: flow}
+		if call := resolved[s.ID].call; call != "" {
+			n.Block, blocks[s.ID] = call, call
+		}
 		if conn != nil {
 			n.Bindings = stepdef.Params{stepdef.ConnectionBinding: conn}
 		}

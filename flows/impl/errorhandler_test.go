@@ -131,3 +131,48 @@ func TestParseErrorHandlerUseOriginalMessage(t *testing.T) {
 		t.Fatalf("invalid useOriginalMessage err = %v", err)
 	}
 }
+
+// errorStep with the id of a block takes a failure of any of its steps, and
+// the id of one of them only that step. A step of the flow whose own id has a
+// slash is not a step of a block: only its whole id names it.
+func TestErrorStepMatchesBlock(t *testing.T) {
+	core := `{"processors":{"processor":{"name":"two","parameters":[],"steps":[{"id":"first","uri":"log"},{"id":"second","uri":"log"}]}}}`
+	steps := `{"id":"in","type":"source","uri":"message","links":{"link":{"id":"l1","bound":"out"}}},` +
+		`{"id":"a","type":"action","uri":"processor:two","links":{"link":[{"id":"l1","bound":"in"},{"id":"l2","bound":"out"}]}},` +
+		`{"id":"a/b","type":"action","uri":"log","links":{"link":[{"id":"l2","bound":"in"},{"id":"l3","bound":"out"}]}},` +
+		`{"id":"out","type":"sink","uri":"log","links":{"link":{"id":"l3","bound":"in"}}},` +
+		errorStepWithRoute("block", `{"errorStep":"a"}`) + `,` +
+		errorStepWithRoute("inner", `{"errorStep":"a/second"}`) + `,` +
+		errorStepWithRoute("pattern", `{"errorStep":"a/*"}`)
+	doc := `{"dil":{"core":` + core + `,"integrations":{"integration":{"flows":{"flow":{"id":"f","steps":{"step":[` + steps + `]}}}}}}}`
+	f, err := Parse([]byte(doc), newNoop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Handlers) != 3 {
+		t.Fatalf("handlers = %v", f.Handlers)
+	}
+	block, inner, pattern := f.Handlers[0], f.Handlers[1], f.Handlers[2]
+	tests := []struct {
+		step                 string
+		block, inner, things bool
+	}{
+		{"a/first", true, false, true},
+		{"a/second", true, true, true},
+		{"a/b", false, false, true}, // a step of the flow, not of the block a
+		{"out", false, false, false},
+		{"a", true, false, false}, // no step has this id; the pattern is as written
+	}
+	for _, tt := range tests {
+		failure := flowdef.Failure{Step: tt.step, URI: "log"}
+		if got := block.Match(failure); got != tt.block {
+			t.Errorf("errorStep a takes %s = %v, want %v", tt.step, got, tt.block)
+		}
+		if got := inner.Match(failure); got != tt.inner {
+			t.Errorf("errorStep a/second takes %s = %v, want %v", tt.step, got, tt.inner)
+		}
+		if got := pattern.Match(failure); got != tt.things {
+			t.Errorf("errorStep a/* takes %s = %v, want %v", tt.step, got, tt.things)
+		}
+	}
+}

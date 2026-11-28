@@ -40,6 +40,9 @@ type NodeInfo struct {
 	Links     []LinkInfo              `json:"links"`
 	// Interceptor is the step an interceptor added; empty for the flow's own steps.
 	Interceptor bool `json:"interceptor,omitempty"`
+	// Block is the id of the block the step is a step of: the call of a processor
+	// with steps that the step was expanded from; empty for any other step.
+	Block string `json:"block,omitempty"`
 	// Capabilities are the outside resources the step can touch: its entry in
 	// the program's manifest. Targets are addresses, paths and variable names,
 	// never userinfo, queries or other option values. CapabilitiesUndeclared
@@ -155,7 +158,7 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 		}
 		ids[n.ID] = true
 		name, _, _ := strings.Cut(n.URI, ":")
-		node := NodeInfo{ID: n.ID, Kind: n.Kind, Step: name, Links: []LinkInfo{}, Interceptor: strings.HasPrefix(n.ID, flowimpl.InterceptorPrefix)}
+		node := NodeInfo{ID: n.ID, Kind: n.Kind, Step: name, Links: []LinkInfo{}, Interceptor: strings.HasPrefix(n.ID, flowimpl.InterceptorPrefix), Block: n.Block}
 		var declared bool
 		node.Capabilities, declared = stepCapabilities(n)
 		node.CapabilitiesUndeclared = !declared

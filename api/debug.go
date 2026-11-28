@@ -91,6 +91,7 @@ func (f *Flow) Debug(ctx context.Context, msg Message, dbg engine.Debugger) (*Re
 
 // StepSourceContext returns the file, target line, and up to contextLines lines
 // before and after stepID in flowID for flows compiled from DIL text.
+// A step of a block is located at the call of its block.
 // Returns ok=false for DIL JSON flows or unknown flow/step ids.
 func (p *PreparedProgram) StepSourceContext(flowID, stepID string, contextLines int) (SourceContext, bool) {
 	if p == nil || p.resolved == nil {
@@ -111,7 +112,7 @@ func (p *PreparedProgram) StepSourceContext(flowID, stepID string, contextLines 
 	if sm == nil || len(raw) == 0 {
 		return SourceContext{}, false
 	}
-	span, ok := sm.Step(flowID, stepID)
+	span, ok := stepSpan(sm, flowID, stepID)
 	if !ok || span.Line <= 0 {
 		return SourceContext{}, false
 	}
@@ -143,6 +144,26 @@ func (p *PreparedProgram) StepSourceContext(flowID, stepID string, contextLines 
 	}, true
 }
 
+// StepBlock returns the id of the block that step stepID of flow flowID is a step
+// of: the call of a processor with steps that it was expanded from. It returns
+// "" for any other step, and for an unknown flow or step.
+func (p *PreparedProgram) StepBlock(flowID, stepID string) string {
+	if p == nil {
+		return ""
+	}
+	for _, info := range p.infos {
+		if info.ID != flowID {
+			continue
+		}
+		for _, s := range info.Steps {
+			if s.ID == stepID {
+				return s.Block
+			}
+		}
+	}
+	return ""
+}
+
 // ResolveDebugInfo validates and resolves opts into its target flow id, optional
 // test name, and mocked step set without running the flow.
 func (p *PreparedProgram) ResolveDebugInfo(opts DebugOptions) (*DebugRunInfo, error) {
@@ -151,8 +172,14 @@ func (p *PreparedProgram) ResolveDebugInfo(opts DebugOptions) (*DebugRunInfo, er
 		return nil, err
 	}
 	mocked := make(map[string]bool, len(res.mocks))
+	blocks := blockSteps(res.info)
 	for _, m := range res.mocks {
-		mocked[m.Step] = true
+		if len(blocks[m.Step]) == 0 {
+			mocked[m.Step] = true
+		}
+		for _, inner := range blocks[m.Step] { // a mock of a block mocks its steps
+			mocked[inner] = true
+		}
 	}
 	return &DebugRunInfo{
 		FlowID:      res.entry.Plan.ID,
