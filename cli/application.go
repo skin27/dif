@@ -28,7 +28,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runServiceCommand(args[1:], stdout, stderr, false)
 	case "validate":
 		return runServiceCommand(args[1:], stdout, stderr, true)
-	case "version", "describe", "catalog", "init", "convert", "test", "trace":
+	case "version", "describe", "catalog", "init", "convert", "test", "trace", "explain":
 		return runUtility(args, stdout, stderr)
 	case "--version":
 		return runUtility(append([]string{"version"}, args[1:]...), stdout, stderr)
@@ -42,7 +42,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func startupHelp() string {
-	return "Usage:\n  dif                       Start the interactive shell\n  dif run --file FLOW.json   Start a foreground service\n  dif run --dir DIRECTORY    Start a group of flows\n  dif run --help             Service options\n  dif validate [inputs]      Validate without starting flows\n  dif describe FLOW.json     Describe a flow\n  dif convert FILE           Convert a flow between DIL JSON and DIL text (.dil)\n  dif test FILE|DIR...       Run declarative flow tests hermetically\n  dif trace FILE [options]   Run a flow once and show step-by-step diffs\n  dif version              Show build information\n  dif help                  Show this help\n\nRun dif.exe (or .\\dif.exe in PowerShell) without arguments for the shell.\nAt the > prompt, type help to explore commands, or help <command> for details."
+	return "Usage:\n  dif                       Start the interactive shell\n  dif run --file FLOW.json   Start a foreground service\n  dif run --dir DIRECTORY    Start a group of flows\n  dif run --help             Service options\n  dif validate [inputs]      Validate without starting flows\n  dif explain [CODE]         Explain a diagnostic code of validate\n  dif describe FLOW.json     Describe a flow\n  dif convert FILE           Convert a flow between DIL JSON and DIL text (.dil)\n  dif test FILE|DIR...       Run declarative flow tests hermetically\n  dif trace FILE [options]   Run a flow once and show step-by-step diffs\n  dif version              Show build information\n  dif help                  Show this help\n\nRun dif.exe (or .\\dif.exe in PowerShell) without arguments for the shell.\nAt the > prompt, type help to explore commands, or help <command> for details."
 }
 
 // runUtility executes development commands in the existing shell session.
@@ -145,6 +145,10 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 		if n > 1 {
 			return bad("expected at most one step argument")
 		}
+	case "explain":
+		if n > 1 {
+			return bad("expected at most one code argument")
+		}
 	}
 	if doc.name == "init" || doc.name == "validate" || doc.name == "describe" || doc.name == "convert" {
 		for i, path := range positionals {
@@ -168,6 +172,22 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 			return writeJSON(stdout, stderr, v)
 		}
 		fmt.Fprintf(stdout, "DIF %s\nRevision: %s (modified: %t)\nGo: %s\nPlatform: %s\n", v.Version, v.Revision, v.Modified, v.Go, v.Platform)
+	case "explain":
+		if n == 0 {
+			fmt.Fprintln(stdout, codesText())
+			break
+		}
+		code := positionals[0]
+		text, ok := api.ExplainDiagnostic(code)
+		if !ok {
+			msg := fmt.Sprintf("unknown diagnostic code %q", code)
+			if s := api.SuggestDiagnosticCodes(code); len(s) > 0 {
+				msg += "; did you mean " + strings.Join(s, " or ") + "?"
+			}
+			fmt.Fprintln(stderr, "Error: "+msg+"\nRun 'explain' without a code to list the codes.")
+			return 1
+		}
+		fmt.Fprintf(stdout, "%s: %s\n", code, text)
 	case "catalog":
 		steps := api.StepCatalog()
 		if n == 1 {
@@ -200,6 +220,9 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 		prepared, err := api.PrepareProgram(context.Background(), sources, api.ProgramLimits{})
 		if err == nil {
 			err = prepared.CheckFlowLinks(nil)
+		}
+		if err != nil && writeFailure(stdout, stderr, err, output, positionals) {
+			return 1
 		}
 		var diagnostics map[string][]api.Diagnostic
 		if err == nil {

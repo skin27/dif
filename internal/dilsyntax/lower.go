@@ -7,6 +7,18 @@ import (
 
 // Lower converts a parsed file to DIL JSON. name labels errors.
 func Lower(name string, f *File) ([]byte, error) {
+	data, _, err := lower(name, f, nil)
+	return data, err
+}
+
+// LowerWithMap converts a parsed file to DIL JSON as Lower does, and also
+// returns where in the text each flow, step, option and declaration is,
+// generated step ids included.
+func LowerWithMap(name string, f *File) ([]byte, *SourceMap, error) {
+	return lower(name, f, newSourceMap())
+}
+
+func lower(name string, f *File, sm *SourceMap) ([]byte, *SourceMap, error) {
 	var imports []any
 	core := object{}
 	var integrations []any
@@ -18,8 +30,9 @@ func Lower(name string, f *File) ([]byte, error) {
 		case *Declaration:
 			d, err := lowerDeclaration(x)
 			if err != nil {
-				return nil, &Error{name, err.(*syntaxError).pos, err.(*syntaxError).msg}
+				return nil, nil, &Error{name, err.(*syntaxError).pos, err.(*syntaxError).msg}
 			}
+			sm.addDeclaration(x)
 			plural := declarationKinds[x.Kind]
 			wrapper := core.obj(plural)
 			var list []any
@@ -33,15 +46,15 @@ func Lower(name string, f *File) ([]byte, error) {
 				wrapper[0].val = list
 			}
 		case *Integration:
-			in, err := lowerIntegration(x)
+			in, err := lowerIntegration(x, sm)
 			if err != nil {
-				return nil, &Error{name, err.(*syntaxError).pos, err.(*syntaxError).msg}
+				return nil, nil, &Error{name, err.(*syntaxError).pos, err.(*syntaxError).msg}
 			}
 			integrations = append(integrations, in)
 		case *Flow:
-			fl, err := lowerFlow(x)
+			fl, err := lowerFlow(x, sm)
 			if err != nil {
-				return nil, &Error{name, err.(*syntaxError).pos, err.(*syntaxError).msg}
+				return nil, nil, &Error{name, err.(*syntaxError).pos, err.(*syntaxError).msg}
 			}
 			if implicit < 0 {
 				implicit = len(integrations)
@@ -61,7 +74,7 @@ func Lower(name string, f *File) ([]byte, error) {
 	if integrations != nil {
 		dil = append(dil, member{key: "integrations", val: object{{key: "integration", val: integrations}}})
 	}
-	return appendJSON(nil, object{{key: "dil", val: dil}}), nil
+	return appendJSON(nil, object{{key: "dil", val: dil}}), sm, nil
 }
 
 func errorAt(pos Pos, msg string) error { return &syntaxError{pos, msg} }
@@ -96,7 +109,7 @@ func lowerDeclaration(d *Declaration) (object, error) {
 	return out, nil
 }
 
-func lowerIntegration(in *Integration) (object, error) {
+func lowerIntegration(in *Integration, sm *SourceMap) (object, error) {
 	out := object{}
 	if in.HasID {
 		if _, dup := in.Attrs.get("id"); dup {
@@ -112,7 +125,7 @@ func lowerIntegration(in *Integration) (object, error) {
 	}
 	flows := []any{}
 	for _, f := range in.Flows {
-		fl, err := lowerFlow(f)
+		fl, err := lowerFlow(f, sm)
 		if err != nil {
 			return nil, err
 		}
@@ -125,8 +138,9 @@ func lowerIntegration(in *Integration) (object, error) {
 // Steps are written in the order of the text: the chain from the source,
 // each step before the routes that follow it, then each error handler before
 // its route. Link ids are generated.
-func lowerFlow(f *Flow) (object, error) {
+func lowerFlow(f *Flow, sm *SourceMap) (object, error) {
 	out := object{}
+	id := f.ID
 	if f.HasID {
 		out = append(out, member{key: "id", val: f.ID})
 	}
@@ -137,6 +151,7 @@ func lowerFlow(f *Flow) (object, error) {
 			if f.HasID {
 				return nil, errorAt(m.pos, "the flow has its id both after 'flow' and as an option")
 			}
+			id, _ = m.val.(string)
 			out = append(out, m)
 		case "name":
 			out = append(out, m)
@@ -147,7 +162,9 @@ func lowerFlow(f *Flow) (object, error) {
 	if options != nil {
 		out = append(out, member{key: "options", val: options})
 	}
-	l := &flowLowering{taken: map[string]bool{}, counters: map[string]int{}, steps: []any{}}
+	sm.addFlow(f, id)
+	sm.addOptions(id, "", options)
+	l := &flowLowering{taken: map[string]bool{}, counters: map[string]int{}, steps: []any{}, sm: sm, flow: id}
 	l.collect(f.Chain)
 	for _, h := range f.Handlers {
 		if h.HasID {
@@ -162,6 +179,7 @@ func lowerFlow(f *Flow) (object, error) {
 			id = l.generate("error")
 		}
 		s := object{{key: "id", val: id}, {key: "type", val: "error"}, {key: "uri", val: "failedexchange"}}
+		sm.addStep(l.flow, id, h.Pos, "on", h.Options)
 		if h.HasOptions {
 			s = append(s, member{key: "options", val: h.Options})
 		}
@@ -181,6 +199,8 @@ type flowLowering struct {
 	counters map[string]int  // per base, the last number generated
 	links    int
 	steps    []any
+	sm       *SourceMap // nil: no map
+	flow     string     // the id of the flow, for sm
 }
 
 // collect takes the ids written in the chain, so that generated ids differ.
@@ -279,6 +299,7 @@ func (l *flowLowering) chain(chain []*Step, in string, main bool) {
 			links = append(links, object{{key: "id", val: in}, {key: "bound", val: "out"}})
 		}
 		o := object{{key: "id", val: id}, {key: "type", val: typ}, {key: "uri", val: s.URI}}
+		l.sm.addStep(l.flow, id, s.URIPos, uriScheme(s.URI), s.Options)
 		if s.HasOptions {
 			o = append(o, member{key: "options", val: s.Options})
 		}

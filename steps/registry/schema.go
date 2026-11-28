@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	names "dif/internal/suggest"
 	stepdef "dif/steps/definition"
 )
 
@@ -160,7 +161,10 @@ func (s *schema) validateOptions(opts map[string]any, values bool) (stepdef.Para
 		showValue = func(any) string { return "[value omitted]" }
 	}
 	params := make(stepdef.Params, len(s.props))
-	var problems []string
+	var problems []OptionProblem
+	problem := func(name, kind, format string, args ...any) {
+		problems = append(problems, OptionProblem{Option: name, Kind: kind, Message: fmt.Sprintf(format, args...)})
+	}
 
 	for _, name := range s.names {
 		p := s.props[name]
@@ -175,15 +179,15 @@ func (s *schema) validateOptions(opts map[string]any, values bool) (stepdef.Para
 		if ok && p.enum != nil {
 			var inEnum bool
 			if c, inEnum = p.inEnum(c); !inEnum {
-				problems = append(problems, fmt.Sprintf("option %s: %s is not one of %s", name, showValue(c), showAll(p.enum)))
+				problem(name, OptionEnum, "option %s: %s is not one of %s", name, showValue(c), showAll(p.enum))
 				continue
 			}
 		}
 		switch {
 		case !ok:
-			problems = append(problems, fmt.Sprintf("option %s: want %s, got %s", name, p.typ, showValue(v)))
+			problem(name, OptionType, "option %s: want %s, got %s", name, p.typ, showValue(v))
 		case p.minimum != nil && toFloat(c) < *p.minimum:
-			problems = append(problems, fmt.Sprintf("option %s: %s is less than %v", name, showValue(c), *p.minimum))
+			problem(name, OptionRange, "option %s: %s is less than %v", name, showValue(c), *p.minimum)
 		default:
 			params[name] = c
 		}
@@ -198,24 +202,33 @@ func (s *schema) validateOptions(opts map[string]any, values bool) (stepdef.Para
 	slices.Sort(unknown)
 	for _, name := range unknown {
 		if !s.additional {
-			problems = append(problems, "unknown option "+name)
+			problem(name, OptionUnknown, "unknown option %s", name)
+			problems[len(problems)-1].Suggestions = closest(name, s.names)
 		} else {
 			params[name] = opts[name]
 		}
 	}
 
 	for _, name := range s.required {
-		if _, ok := params[name]; !ok && !slices.ContainsFunc(problems, func(p string) bool {
-			return strings.HasPrefix(p, "option "+name+":")
+		if _, ok := params[name]; !ok && !slices.ContainsFunc(problems, func(p OptionProblem) bool {
+			return p.Option == name && p.Kind != OptionUnknown
 		}) {
-			problems = append(problems, "missing required option "+name)
+			problem(name, OptionMissing, "missing required option %s", name)
 		}
 	}
 
 	if problems != nil {
-		return nil, fmt.Errorf("%s", strings.Join(problems, "; "))
+		return nil, &OptionErrors{Problems: problems}
 	}
 	return params, nil
+}
+
+// maxSuggestions is the number of names a problem suggests at most.
+const maxSuggestions = 3
+
+// closest returns the names that name probably meant, best first.
+func closest(name string, candidates []string) []string {
+	return names.Closest(name, candidates, maxSuggestions)
 }
 
 // inEnum returns the enum value that v is: v itself, or for a string the value

@@ -36,6 +36,7 @@ var commands = []cmdDoc{
 	{"DEVELOPMENT", "catalog", "[step]", "List available steps", "With [step], show its description and options."},
 	{"DEVELOPMENT", "init", "<flow.json> [--template hello|timer|file|http] [--id name]", "Create a starter flow", "Refuses to overwrite an existing file. Default template: hello. File input moves to inbox/.done. The http template serves HTTPS on 127.0.0.1:9002 and needs security/server-identity.p12 and DIF_SERVER_IDENTITY_PASSWORD."},
 	{"DEVELOPMENT", "validate", "<flow.json>... [--output text|json] [--strict]", "Validate flow structure, references and option schemas, and check the flow statically", "Offline validation does not construct processors. The static checks follow what is known about the message from step to step and report errors (every message fails at a step) and warnings; errors fail validation, warnings only with --strict. Expressions, processor-specific semantics and external resources are checked when loading a flow."},
+	{"DEVELOPMENT", "explain", "[code]", "Explain a diagnostic code of validate", "Says what a code such as unknown-option or body-mismatch means and what to do about it. Without a code, lists the codes."},
 	{"DEVELOPMENT", "describe", "<flow.json> [--output text|json]", "Describe steps, links, error handling, configuration and capabilities", "Groups include documents, imports, integrations and core references. Option values, URI paths and expression text are omitted to avoid exposing credentials. The capabilities list, per step, the addresses it can connect to or listen on, the files it can read or write and the environment variables it can read."},
 	{"DEVELOPMENT", "convert", "<file> [--to dil|json] [--output path]", "Convert a flow between DIL JSON and DIL text", "A .json file becomes DIL text, a .dil file DIL JSON; --to chooses the format. Writes to the screen, or to a new file with --output: convert never overwrites a file. DIL text is described in docs/dil-language.md; its comments are not kept in JSON."},
 	{"DEVELOPMENT", "test", "<file|dir>... [--output text|json]", "Run declarative flow tests hermetically", "Runs all test declarations in the specified files or directories under an empty capability sandbox. Live sources are bypassed, mocked steps are substituted without constructing real processors, and unmocked external steps are rejected."},
@@ -184,6 +185,20 @@ func stepText(s api.StepInfo) string {
 		rows[i] = []string{o.Name, o.Type, def, req, o.Description}
 	}
 	return text + "\n" + indent(renderTable([]string{"NAME", "TYPE", "DEFAULT", "REQUIRED", "DESCRIPTION"}, rows, nil, nil), "  ")
+}
+
+// codesText returns the diagnostic codes as a table, with the first line of
+// their explanation.
+func codesText() string {
+	codes := api.DiagnosticCodes()
+	rows := make([][]string, len(codes))
+	for i, c := range codes {
+		text, _ := api.ExplainDiagnostic(c)
+		first, _, _ := strings.Cut(text, "\n")
+		rows[i] = []string{c, first}
+	}
+	return "DIAGNOSTIC CODES\n\n" + renderTable([]string{"CODE", "MEANING"}, rows, nil, nil) +
+		"\n\nUse 'explain <code>' for what to do about one."
 }
 
 func count(n int64) string { return strconv.FormatInt(n, 10) }

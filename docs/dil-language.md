@@ -261,8 +261,41 @@ orders.dil:12:5: expected '->' before the next step, 'on error' or '}' to end th
 ```
 
 Errors never show the text of a string or a word, which may be a credential.
-Errors found later, by DIF's validation of the lowered JSON, name the steps by
-their ids, as for JSON; they do not point into the text.
+
+Errors found later, by DIF's validation of the lowered JSON, point into the
+text too. The lowering keeps a source map (`CompileWithMap`): where each flow,
+step and option was written, generated step ids and error handlers included.
+`validate` reports every unknown step and every option that does not match its
+step's schema, not only the first, and the static checks; each diagnostic has a
+code, the file, line and column of what it is about (the option, else the name
+of the step, its URI's scheme, else the flow) and, when there is one, a hint:
+
+```text
+$ dif validate --file orders.dil
+orders.dil:2:8: error unknown-option: flow orders, step in: rest: unknown option methd
+    2 |   rest(methd: "…", path: "…") as in
+      |        ^^^^^
+   hint: did you mean method?
+orders.dil:3:8: error unknown-step: flow orders, step charge: no step named htps
+    3 |     -> htps:/charge(connection: "…") as charge
+      |        ^^^^
+   hint: did you mean https?
+orders.dil: invalid: 2 errors
+Error: validation found 2 errors
+```
+
+The line under a diagnostic is masked: the contents of every string (quoted or
+raw, on every line of a raw string), every word with `@` and every comment are
+shown as `…`. A syntax error is shown the same way, with the code
+`syntax-error`. `--output json` has the same diagnostics with `file`, `line`,
+`col`, `length`, `option` and `hint`. Messages name steps and options as they
+are written, never values. `dif explain <code>` says what a code means and what
+to do; the codes are those of the README's [Static flow
+checking](../README.md#static-flow-checking) and [Diagnostics that point into
+the source](../README.md#diagnostics-that-point-into-the-source).
+
+DIL JSON has no source map: its diagnostics have the same codes and hints, but
+no positions.
 
 ## Tools
 
@@ -279,7 +312,10 @@ link, `type` of a flow, extra fields of a header) and the link ids. Comments in
 text are not kept in JSON. `init <name>.dil` creates a starter flow as text.
 
 From Go, `internal/dilsyntax` has `Compile` (text to JSON), `Print` (JSON to
-text), `Parse` and `Lower`.
+text), `Parse` and `Lower`; `CompileWithMap` and `LowerWithMap` also return the
+source map (`SourceMap`: `Flow`, `Step`, `Option` and `Declaration` give a
+`Span` of line, column and length), and `MaskedLine` a line of text with what
+may be a credential masked.
 
 ## Design decisions
 
