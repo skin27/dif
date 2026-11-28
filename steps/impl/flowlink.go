@@ -19,7 +19,8 @@ import (
 func linkEndpoint(flowID string) *memQueue { return queueNamed("flowlink:" + flowID) }
 
 // flowLinkSource emits the messages other flows send to this flow, and gives
-// a sender that waits the outcome.
+// a sender that waits the outcome; with exchange one-way, its message back at
+// once.
 type flowLinkSource struct {
 	queueSource
 }
@@ -33,7 +34,7 @@ func newFlowLinkSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if q.core.Durable() {
 		return nil, fmt.Errorf("flowlink endpoints must use memory storage")
 	}
-	return flowLinkSource{queueSource{q}}, nil
+	return flowLinkSource{queueSource{q: q, oneWay: p[stepdef.ExchangeOption] == stepdef.OneWay}}, nil
 }
 
 // flowLinkAction sends a copy of the message to the flow targetFlowId:

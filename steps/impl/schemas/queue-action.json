@@ -29,9 +29,19 @@
       "type": "string",
       "default": "activemq"
     },
+    "exchange": {
+      "title": "Exchange",
+      "description": "one-way (the default): the message passes on unchanged; request-reply: the outcome of the consumer replaces the message",
+      "type": "string",
+      "enum": [
+        "one-way",
+        "request-reply"
+      ],
+      "default": "one-way"
+    },
     "exchangePattern": {
       "title": "Exchange pattern",
-      "description": "InOut: the target flow's outcome replaces the message; InOnly: the message passes on unchanged",
+      "description": "The designer's spelling of exchange: InOnly is one-way, InOut request-reply",
       "type": "string",
       "enum": [
         "InOnly",

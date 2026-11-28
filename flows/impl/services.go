@@ -158,12 +158,13 @@ func checkSourceServiceMEP(source *flowdef.Node, mep string) error {
 	switch scheme {
 	case "https", "rest":
 		optMEP, _ := source.Options["exchangePattern"].(string)
-		srcInOnly := strings.EqualFold(optMEP, message.InOnly)
+		exchange, _ := source.Options["exchange"].(string) // one-way or request-reply, the same as exchangePattern
+		srcInOnly := strings.EqualFold(optMEP, message.InOnly) || strings.EqualFold(exchange, "one-way")
 		if mep == message.InOut && srcInOnly {
-			return fmt.Errorf("source %q has exchangePattern InOnly, incompatible with InOut service", source.ID)
+			return fmt.Errorf("source %q is one-way (exchangePattern InOnly), incompatible with InOut service", source.ID)
 		}
 		if mep == message.InOnly && !srcInOnly {
-			return fmt.Errorf("source %q has exchangePattern InOut, incompatible with InOnly service", source.ID)
+			return fmt.Errorf("source %q is request-reply (exchangePattern InOut), incompatible with InOnly service", source.ID)
 		}
 	case "as2":
 		if mep == message.InOnly {

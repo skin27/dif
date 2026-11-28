@@ -277,6 +277,28 @@ comma-separated text). Any other value of `headers` is an `option-enum` error at
 the parameter, or at the integration's field it comes from. See the README's
 [Headers at the endpoint boundary](../README.md#headers-at-the-endpoint-boundary).
 
+### The exchange of an endpoint
+
+```text
+flow intake {
+  rest(method: "post", path: "/orders", exchange: "one-way") as in
+    -> queue:orders
+}
+```
+
+Whether a sender waits for the reply is a parameter of the endpoint that has
+the choice, `exchange: "one-way"` or `"request-reply"`, on the `https`, `rest`
+and `flowlink` sources and the `flowlink` and `queue` steps. It is lowered as
+written, as any option; the designer's `exchangePattern: "InOnly"` (or
+`"InOut"`) means the same, and the two set to different exchanges are an
+`option-enum` error at `exchange`. `dif catalog <step>` shows the exchanges a
+step supports. The steps `setoneway` and `setrequestreply`, which change the
+exchange in the middle of a flow, still work; `validate` notes them
+(`exchange-step`), warns about a `return` whose reply nobody receives
+(`reply-unused`) and about a request-reply `flowlink` into a flow whose source is
+one-way (`exchange-mismatch`). See the README's [Exchange
+patterns](../README.md#exchange-patterns).
+
 ### Declarations
 
 Every `dil.core` kind has one generic form, `kind name { field: value ... }`,

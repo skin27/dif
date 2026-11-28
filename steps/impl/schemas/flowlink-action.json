@@ -12,7 +12,7 @@
     },
     "transport": {
       "title": "Transport",
-      "description": "sync (also direct, vm): wait until the target flow has processed the message; async (also seda and activemq, which queue-backed links of the designer have): do not wait, unless exchangePattern is InOut",
+      "description": "sync (also direct, vm): wait until the target flow has processed the message; async (also seda and activemq, which queue-backed links of the designer have): do not wait, unless the exchange is request-reply",
       "type": "string",
       "enum": [
         "sync",
@@ -24,9 +24,19 @@
       ],
       "default": "sync"
     },
+    "exchange": {
+      "title": "Exchange",
+      "description": "request-reply (the default): the target flow's outcome replaces the message; one-way: the message passes on unchanged",
+      "type": "string",
+      "enum": [
+        "request-reply",
+        "one-way"
+      ],
+      "default": "request-reply"
+    },
     "exchangePattern": {
       "title": "Exchange pattern",
-      "description": "InOut: the target flow's outcome replaces the message; InOnly: the message passes on unchanged",
+      "description": "The designer's spelling of exchange: InOut is request-reply, InOnly one-way",
       "type": "string",
       "enum": [
         "InOnly",

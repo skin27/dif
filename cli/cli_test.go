@@ -281,7 +281,7 @@ func TestStats(t *testing.T) {
 func TestCatalog(t *testing.T) {
 	useLogDir(t)
 	var stdout, stderr bytes.Buffer
-	if code := Run(nil, strings.NewReader("catalog\ncatalog content\ncatalog timer\ncatalog file\ncatalog nope\nexit\n"), &stdout, &stderr); code != 0 {
+	if code := Run(nil, strings.NewReader("catalog\ncatalog content\ncatalog timer\ncatalog file\ncatalog rest\ncatalog queue\ncatalog nope\nexit\n"), &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d (stderr: %s)", code, stderr.String())
 	}
 	out := stdout.String()
@@ -304,9 +304,12 @@ func TestCatalog(t *testing.T) {
 	}
 
 	for cmd, wants := range map[string][]string{
-		"catalog timer":   {"STEP: timer\nTYPE: SOURCE\n\nProduces a message on every tick.", "\nOptions:\n  NAME ", "\n  period        integer   1000      no         Milliseconds between two ticks\n"},
+		"catalog timer":   {"STEP: timer\nTYPE: SOURCE\nEXCHANGE: one-way\n\nProduces a message on every tick.", "\nOptions:\n  NAME ", "\n  period        integer   1000      no         Milliseconds between two ticks\n"},
 		"catalog content": {"STEP: content\nTYPE: ROUTER\nPATTERN: Content-Based Router\n\n"},
 		"catalog file":    {"STEP: file\nTYPE: SINK\n", "STEP: file\nTYPE: SOURCE\n", "\n  path ", " yes "},
+		"catalog rest":    {"STEP: rest\nTYPE: SOURCE\nPATTERN: Request-Reply\nEXCHANGE: request-reply (default), one-way; option exchange\n", "\n  exchange "},
+		"catalog queue": {"STEP: queue\nTYPE: ACTION\nPATTERN: Point-to-Point Channel\nEXCHANGE: one-way (default), request-reply; option exchange\n",
+			"STEP: queue\nTYPE: SOURCE\nPATTERN: Point-to-Point Channel\nEXCHANGE: request-reply, one-way (the sender's choice)\n"},
 	} {
 		got := block(t, out, cmd)
 		for _, want := range wants {

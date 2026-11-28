@@ -214,6 +214,13 @@ type Definition struct {
 	// is unknown to the checks.
 	Effect func(p Params) *Effect
 
+	// Exchanges are the exchanges (OneWay, RequestReply) the step supports as
+	// an endpoint, its default first: for a source, whether a sender can wait
+	// for the reply of the flow; for an outbound step, whether it waits for
+	// one. A step with a choice has the option ExchangeOption. nil leaves the
+	// step unknown to the checks of the exchange.
+	Exchanges []string
+
 	// Capabilities says which outside resources the step can touch, from its
 	// validated params; see Capability. nil leaves the step undeclared, which a
 	// policy refuses; a function that returns no capabilities declares none.

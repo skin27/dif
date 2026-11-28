@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -315,6 +316,48 @@ func TestFlowFilenamesDefaultToJSONInShell(t *testing.T) {
 	for _, path := range []string{one, two, explicit + ".json"} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("unexpected file %s: %v", path, err)
+		}
+	}
+}
+
+// TestCatalogExchanges checks that catalog shows the exchanges of an
+// endpoint, as text and in JSON, and none for a step that is no endpoint.
+func TestCatalogExchanges(t *testing.T) {
+	for _, tc := range []struct {
+		step, text string
+		json       []string
+	}{
+		{"rest", "EXCHANGE: request-reply (default), one-way; option exchange\n", []string{"request-reply", "one-way"}},
+		{"timer", "EXCHANGE: one-way\n", []string{"one-way"}},
+		{"log", "", nil},
+	} {
+		var out, diagnostic bytes.Buffer
+		if code := runUtility([]string{"catalog", tc.step}, &out, &diagnostic); code != 0 {
+			t.Fatalf("catalog %s: %d %s", tc.step, code, diagnostic.String())
+		}
+		if tc.text != "" && !strings.Contains(out.String(), tc.text) || tc.text == "" && strings.Contains(out.String(), "EXCHANGE:") {
+			t.Errorf("catalog %s = %q, want %q", tc.step, out.String(), tc.text)
+		}
+		out.Reset()
+		if code := runUtility([]string{"catalog", tc.step, "--output", "json"}, &out, &diagnostic); code != 0 {
+			t.Fatalf("catalog %s --output json: %d %s", tc.step, code, diagnostic.String())
+		}
+		var steps []struct {
+			Name, Kind string
+			Exchanges  []string
+		}
+		if err := json.Unmarshal(out.Bytes(), &steps); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range steps {
+			if s.Kind == "source" || tc.json == nil {
+				if !slices.Equal(s.Exchanges, tc.json) {
+					t.Errorf("catalog %s --output json: %s %v, want %v", tc.step, s.Kind, s.Exchanges, tc.json)
+				}
+			}
+		}
+		if tc.json == nil && strings.Contains(out.String(), "Exchanges") {
+			t.Errorf("catalog %s --output json has Exchanges: %s", tc.step, out.String())
 		}
 	}
 }

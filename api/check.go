@@ -38,7 +38,7 @@ func checkFlow(f *flowdef.Flow) (ds []Diagnostic) {
 		fc.PartitionReads = stepimpl.SimpleHeaderReads(f.PartitionExpr)
 		f = &fc
 	}
-	return flowcheck.Check(f, stepEffect)
+	return flowcheck.CheckSteps(f, flowcheck.Steps{Effect: stepEffect, Endpoint: steps.Endpoint})
 }
 
 // stepEffect is what the step of n does to a message: from the core map or

@@ -33,7 +33,7 @@ func newServiceSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if q.core.Durable() {
 		return nil, fmt.Errorf("service endpoints must use memory storage")
 	}
-	return serviceSource{queueSource{q}}, nil
+	return serviceSource{queueSource{q: q}}, nil
 }
 
 type serviceAction struct {

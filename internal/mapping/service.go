@@ -38,6 +38,7 @@ func (h *HeaderSpec) UnmarshalJSON(data []byte) error {
 type ServiceDefinition struct {
 	Name            string       `json:"name"`
 	ExchangePattern string       `json:"exchangePattern,omitempty"`
+	Exchange        string       `json:"exchange,omitempty"` // one-way or request-reply: the same as exchangePattern
 	Input           string       `json:"input,omitempty"`
 	Output          string       `json:"output,omitempty"`
 	Error           string       `json:"error,omitempty"`
@@ -154,6 +155,25 @@ func normalizeExchangePattern(s string) (string, error) {
 	}
 }
 
+// reconcileExchange returns the exchange pattern of a service whose exchange
+// field is exchange (one-way or request-reply), whose exchangePattern field is
+// pattern, normalized to mep; both set must agree.
+func reconcileExchange(exchange, pattern, mep string) (string, error) {
+	var x string
+	switch {
+	case strings.EqualFold(exchange, "one-way"):
+		x = "InOnly"
+	case strings.EqualFold(exchange, "request-reply"):
+		x = "InOut"
+	default:
+		return "", fmt.Errorf("exchange must be one-way or request-reply")
+	}
+	if pattern != "" && x != mep {
+		return "", fmt.Errorf("exchange contradicts exchangePattern; set only one of them")
+	}
+	return x, nil
+}
+
 func compileOptionalFormat(role, ref string, f *Format, l Limits) (*contract, string, error) {
 	if ref == "" {
 		if f != nil {
@@ -241,6 +261,9 @@ func CompileService(ctx context.Context, d ServiceDefinition, formats ServiceFor
 		return nil, fmt.Errorf("invalid service name")
 	}
 	mep, err := normalizeExchangePattern(d.ExchangePattern)
+	if err == nil && d.Exchange != "" {
+		mep, err = reconcileExchange(d.Exchange, d.ExchangePattern, mep)
+	}
 	if err != nil {
 		return nil, err
 	}
