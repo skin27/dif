@@ -178,10 +178,13 @@ func TestCMSEncryptAndDecrypt(t *testing.T) {
 				t.Error("decrypt by someone else, certificate unknown, worked")
 			}
 			// The same error for a key that does not unwrap and content that does not decrypt.
+			// CBC is not authenticated: about once in 256 times the damaged last
+			// block still ends in valid padding and decrypts without an error,
+			// but never to the content.
 			bad := append([]byte(nil), enc...)
 			bad[len(bad)-3] ^= 0xff
-			if _, err := cmsDecrypt(bad, alice.cert, alice.key); err == nil {
-				t.Error("damaged content decrypted")
+			if got, err := cmsDecrypt(bad, alice.cert, alice.key); err == nil && bytes.Equal(got, content) {
+				t.Error("damaged content decrypted to the content")
 			}
 		})
 	}
