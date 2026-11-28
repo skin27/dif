@@ -38,6 +38,14 @@ type Type struct {
 	// known about it.
 	Closed bool
 
+	// Vars are the flow-scoped variables that are or may be set, by lower-case
+	// name, matching the simple language's case-insensitive lookup.
+	Vars map[string]header
+
+	// VarsClosed: a variable that is not in Vars is not set. Flow entry starts
+	// with VarsClosed true because variables are cleared on entry.
+	VarsClosed bool
+
 	// familyFrom and mediaFrom are the steps that made the body's family and
 	// its Content-Type known, for the messages of the diagnostics.
 	familyFrom, mediaFrom string
@@ -62,6 +70,28 @@ func (t *Type) set(name string, p Presence) {
 		t.Headers = map[string]header{}
 	}
 	t.Headers[strings.ToLower(name)] = header{name, p}
+}
+
+// varPresence returns what is known about flow variable name: Set, Maybe, or 0
+// if it is not set; ok is false when nothing is known.
+func (t Type) varPresence(name string) (p Presence, ok bool) {
+	if v, found := t.Vars[strings.ToLower(name)]; found {
+		return v.presence, true
+	}
+	if t.VarsClosed {
+		return 0, true
+	}
+	return Maybe, false
+}
+
+func (t *Type) setVar(name string, p Presence) {
+	if name == "" {
+		return
+	}
+	if t.Vars == nil {
+		t.Vars = map[string]header{}
+	}
+	t.Vars[strings.ToLower(name)] = header{name, p}
 }
 
 // apply returns the type of the message after a step with effect e, which got
@@ -113,6 +143,28 @@ func apply(e *stepdef.Effect, in Type, step string) Type {
 		out.set("Content-Type", Set)
 		out.Body.Media, out.mediaFrom = normalMedia(e.Body.Media), step
 	}
+
+	switch e.Vars {
+	case stepdef.VarsKeep:
+		out.Vars = maps.Clone(in.Vars)
+		out.VarsClosed = in.VarsClosed
+	case stepdef.VarsRemove:
+		out.Vars = maps.Clone(in.Vars)
+		out.VarsClosed = in.VarsClosed
+		for k, v := range out.Vars {
+			out.Vars[k] = header{v.name, Maybe}
+		}
+	case stepdef.VarsClear:
+		out.VarsClosed = true
+	case stepdef.VarsUnknown:
+		// out.Vars stays nil, out.VarsClosed stays false
+	}
+	for _, name := range e.MaySetVars {
+		out.setVar(name, Maybe)
+	}
+	for _, name := range e.SetsVars {
+		out.setVar(name, Set)
+	}
 	return out
 }
 
@@ -149,13 +201,29 @@ func join(a, b Type) Type {
 			out.Headers[k] = header{h.name, p}
 		}
 	}
+	out.VarsClosed = a.VarsClosed && b.VarsClosed
+	for _, t := range []Type{a, b} {
+		for k, v := range t.Vars {
+			p := Maybe
+			if pa, _ := a.varPresence(k); pa == Set {
+				if pb, _ := b.varPresence(k); pb == Set {
+					p = Set
+				}
+			}
+			if out.Vars == nil {
+				out.Vars = map[string]header{}
+			}
+			out.Vars[k] = header{v.name, p}
+		}
+	}
 	return out
 }
 
 // equal reports whether a and b know the same.
 func equal(a, b Type) bool {
-	return a.Body == b.Body && a.Closed == b.Closed && a.familyFrom == b.familyFrom && a.mediaFrom == b.mediaFrom &&
-		maps.Equal(a.Headers, b.Headers)
+	return a.Body == b.Body && a.Closed == b.Closed && a.VarsClosed == b.VarsClosed &&
+		a.familyFrom == b.familyFrom && a.mediaFrom == b.mediaFrom &&
+		maps.Equal(a.Headers, b.Headers) && maps.Equal(a.Vars, b.Vars)
 }
 
 // normalMedia returns the media type of a Content-Type value, in lower case

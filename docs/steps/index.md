@@ -39,6 +39,7 @@ The steps to learn first, with examples to run.
 | - | [passthrough](passthrough.md) | action | Passes the message on unchanged |
 | - | [setbody](setbody.md) | action | Sets the body of the message by an expression |
 | - | [setheader](setheader.md) | action | Sets one header of the message by an expression |
+| - | [setvar](setvar.md) | action | Sets one flow-scoped variable by an expression |
 | - | [timer](timer.md) | source | Produces a message on every tick |
 | - | [validate](validate.md) | action | Validates a JSON body against a JSON Schema; an invalid message fails with every problem found |
 
@@ -56,6 +57,7 @@ Every other step: more protocols, formats and patterns.
 | Content Enricher | [ftpsenrich](ftpsenrich.md) | action | Replaces the body with the content of the first file of an FTPS directory that the options select (a content enricher that polls); sets file.name and Content-Type |
 | Content Enricher | [sftpenrich](sftpenrich.md) | action | Replaces the body with the content of the first file of an SFTP directory that the options select (a content enricher that polls); sets file.name and Content-Type |
 | Content Enricher | [smbenrich](smbenrich.md) | action | Replaces the body with the content of the first file of an SMB directory that the options select (a content enricher that polls); sets file.name and Content-Type |
+| Content Filter | [removevar](removevar.md) | action | Removes flow-scoped variables whose name matches a pattern |
 | Content-Based Router | [if](if.md) | router | Sends the message along the link with rule if when its condition (the link's language and expression) holds, else along the link without a condition; as an action, without one, the message stops |
 | Event Message | [setoneway](setoneway.md) | action | Kept for compatibility: the exchange belongs to the endpoint |
 | Idempotent Receiver | [idempotent](idempotent.md) | router | Guards its downstream branch with a completion-based idempotency key |

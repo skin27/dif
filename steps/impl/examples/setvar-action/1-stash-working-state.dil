@@ -1,0 +1,33 @@
+# Stash working state without leaking it as a wire header
+#
+# setvar stores a value in a flow-scoped variable that later steps read with
+# ${var.name} (in simple expressions) or vars.name (in difmap/1 mappings).
+# Unlike setheader, variables stay inside the flow and never leave as HTTP or
+# channel headers.
+
+connection crm {
+  type: "https"
+  url: "https://crm.example/api"
+}
+
+flow enrich-order(headers: "scoped") {
+  rest(method: "post", path: "/orders") as in
+    -> setvar(name: "customerId", language: "jsonpath", value: "$.customerId") as save-id
+    -> setvar(name: "originalOrder", language: "simple", value: "${body}") as save-order
+    -> https(connection: "crm", path: "/customers/${var.customerId}", httpMethod: "GET") as fetch-crm
+    -> setbody(language: "simple", expression: `{"customer":"${var.customerId}","order":${var.originalOrder},"profile":${body}}`) as merge
+}
+
+test "stashed variables combine with the CRM response without setting headers" {
+  flow: "enrich-order"
+  input: {body: `{"id":"ORD-1","customerId":"C042"}`}
+  mocks: [{step: "fetch-crm", body: `{"tier":"gold"}`, headers: {"http.status": 200}, called: 1}]
+  expect: {
+    status: "ok"
+    body: {
+      customer: "C042"
+      order: {id: "ORD-1", customerId: "C042"}
+      profile: {tier: "gold"}
+    }
+  }
+}

@@ -37,6 +37,7 @@ const (
 	CodeContentTypeMismatch = "content-type-mismatch"   // the step checks Content-Type, which is set to another media type
 	CodeFormatMismatch      = "format-mismatch"         // the step expects another named format of the same family
 	CodeHeaderNotSet        = "header-not-set"          // an expression reads a header that no step before it sets
+	CodeVarNotSet           = "var-not-set"             // an expression reads a flow variable that no step before it sets
 	CodeNoOtherwise         = "no-otherwise"            // a content router whose links all have a condition
 	CodeUnreachable         = "unreachable"             // steps after a step that stops every message
 	CodeHandlerMatchesNone  = "handler-matches-nothing" // an error handler whose errorStep or errorUri matches no step
@@ -130,11 +131,15 @@ func CheckSteps(f *flowdef.Flow, s Steps) []Diagnostic {
 	}
 	c := &checker{flow: f, effectOf: s.Effect, endpoint: s.Endpoint, effects: map[*flowdef.Node]*Effect{}, in: map[*flowdef.Node]Type{}, visits: map[*flowdef.Node]int{}}
 
-	// A source makes the message: before it there is nothing.
+	// A source makes the message: before it there is nothing, and flow-scoped
+	// variables always start empty on flow entry.
 	src := c.effect(f.Source)
-	c.reach(f.Source, Type{Closed: true})
-	out := apply(src, Type{Closed: true}, f.Source.ID)
-	if src != nil {
+	entry := Type{Closed: true, VarsClosed: true}
+	c.reach(f.Source, entry)
+	out := apply(src, entry, f.Source.ID)
+	if src == nil {
+		out.VarsClosed = true
+	} else {
 		// A message sent to the flow by hand carries the headers of its configured message.
 		for k := range f.Input {
 			if k != "body" && !strings.HasPrefix(k, "metadata.") {
@@ -268,6 +273,7 @@ func (c *checker) checkStep(n *flowdef.Node) {
 	if n != c.flow.Source {
 		c.checkBody(n, e.Requires, e.Tolerant, t)
 		c.checkReads(n, e.Reads, t)
+		c.checkVarReads(n, e.ReadsVars, t)
 	}
 	if e.Stops && len(n.Next) > 0 {
 		var ids []string
@@ -387,6 +393,41 @@ func (c *checker) checkReads(n *flowdef.Node, reads [][]string, t Type) {
 			hint = fmt.Sprintf("; did you mean %q?", s)
 		}
 		c.report(n.ID, Warning, CodeHeaderNotSet, "%s reads header %q, which no step before it sets%s", stepName(n), name, hint)
+	}
+}
+
+// checkVarReads reports the flow-scoped variables step n reads that no step
+// before it sets.
+func (c *checker) checkVarReads(n *flowdef.Node, reads [][]string, t Type) {
+	if !t.VarsClosed {
+		return
+	}
+	for _, varNames := range reads {
+		if len(varNames) == 0 {
+			continue
+		}
+		unset := true
+		for _, name := range varNames {
+			if p, _ := t.varPresence(name); p != 0 || name == "" {
+				unset = false
+			}
+		}
+		if !unset {
+			continue
+		}
+		name := varNames[0]
+		hint := ""
+		if s := suggest(name, t.Vars); s != "" {
+			hint = names.Phrase([]string{s})
+		}
+		c.diags = append(c.diags, Diagnostic{
+			Flow:     c.flow.ID,
+			Step:     n.ID,
+			Severity: Warning,
+			Code:     CodeVarNotSet,
+			Message:  fmt.Sprintf("%s reads variable %q, which no step before it sets", stepName(n), name),
+			Hint:     hint,
+		})
 	}
 }
 

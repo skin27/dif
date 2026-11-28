@@ -105,6 +105,12 @@ func (x *expr) eval(b *budget, e *environment) (v any, err error) {
 					return absent, nil
 				}
 				return normalize(v, b, 0)
+			case varValues:
+				v, found := o.get(key)
+				if !found {
+					return absent, nil
+				}
+				return normalizeVarValue(v, b)
 			}
 		}
 		if ar, ok := a.([]any); ok {
@@ -175,6 +181,11 @@ func (x *expr) eval(b *budget, e *environment) (v any, err error) {
 			}
 			if h, ok := v.(headerValues); ok {
 				v, err = h.materialize(b)
+				if err != nil {
+					return nil, err
+				}
+			} else if vs, ok := v.(varValues); ok {
+				v, err = vs.materialize(b)
 				if err != nil {
 					return nil, err
 				}
@@ -303,9 +314,21 @@ func equal(a, c any, b *budget) (bool, error) {
 			return false, e
 		}
 		a = v
+	} else if vs, ok := a.(varValues); ok {
+		v, e := vs.materialize(b)
+		if e != nil {
+			return false, e
+		}
+		a = v
 	}
 	if h, ok := c.(headerValues); ok {
 		v, e := h.materialize(b)
+		if e != nil {
+			return false, e
+		}
+		c = v
+	} else if vs, ok := c.(varValues); ok {
+		v, e := vs.materialize(b)
 		if e != nil {
 			return false, e
 		}
@@ -445,6 +468,8 @@ func call(name string, a []any, b *budget) (any, error) {
 					n++
 				}
 			}
+		case varValues:
+			n = len(v)
 		default:
 			return bad()
 		}

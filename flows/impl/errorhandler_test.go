@@ -117,3 +117,17 @@ func TestParseErrorHandlerHandledAsText(t *testing.T) {
 		t.Errorf("handler = %+v, %v; want unhandled", f.Error, err)
 	}
 }
+
+func TestParseErrorHandlerUseOriginalMessage(t *testing.T) {
+	f, err := Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"useOriginalMessage":true}}`)), newNoop)
+	if err != nil || !f.Error.UseOriginalMessage {
+		t.Fatalf("handler = %+v, %v; want UseOriginalMessage=true", f.Error, err)
+	}
+	f, err = Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"useOriginalMessage":"true"}}`)), newNoop)
+	if err != nil || !f.Error.UseOriginalMessage {
+		t.Fatalf("string bool handler = %+v, %v; want UseOriginalMessage=true", f.Error, err)
+	}
+	if _, err := Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"useOriginalMessage":"maybe"}}`)), newNoop); err == nil || !strings.Contains(err.Error(), "option useOriginalMessage") {
+		t.Fatalf("invalid useOriginalMessage err = %v", err)
+	}
+}

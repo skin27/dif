@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime"
 	"sync"
 	"time"
@@ -120,7 +121,13 @@ func (r *run) flow(ctx context.Context, f *flowdef.Flow, msg message.Message) (*
 	wire := msg[message.WireHeaders] == true
 	delete(msg, message.WireHeaders)
 	delete(msg, message.ExchangePattern) // the pattern of an exchange in another flow
+	msg.ClearVars()                      // flow-scoped variables never cross flow boundaries
 	msg[message.OriginalBody] = msg[message.Body]
+	if hasOriginalMessageHandler(f) {
+		r.origBody = snapshotValue(msg[message.Body])
+		r.origHeaders = snapshotUserHeaders(msg)
+		r.hasOrig = true
+	}
 	if f.ID != "" {
 		addTrail(msg, "flow:"+f.ID)
 	}
@@ -184,6 +191,11 @@ func releaseWith(ctx context.Context, f *flowdef.Flow, at *flowdef.Node, msg mes
 	msg.EnsureIdentity()
 	delete(msg, message.ExchangePattern) // the sender of the messages it comes from is not waiting for it
 	r := &run{trail: []string{at.Kind + ":" + at.ID}, errh: f.Error, matched: f.Handlers, stepObs: stepObs, trace: TraceFrom(ctx)}
+	if hasOriginalMessageHandler(f) {
+		r.origBody = snapshotValue(msg[message.Body])
+		r.origHeaders = snapshotUserHeaders(msg)
+		r.hasOrig = true
+	}
 	n, err := nextStep(at)
 	if err != nil {
 		return nil, err
@@ -223,15 +235,33 @@ func releasers(f *flowdef.Flow) []*flowdef.Node {
 
 // run is the state of one message execution (or one parallel branch).
 type run struct {
-	ctx      context.Context
-	contract *flowdef.Contract
-	trail    []string
-	errh     *flowdef.ErrorHandler   // the default error handler; nil if none
-	matched  []*flowdef.ErrorHandler // handlers for particular failures, tried before errh
-	replies  *replyState             // shared thread-safe reply coordinator; nil when nobody waits for a reply
-	stepObs  *stepObserver           // step-level event observer; nil when nobody listens
-	trace    *Trace                  // opt-in step-diff tracer; nil when not tracing
-	detached bool                    // true inside detached wiretap, after or onError paths
+	ctx         context.Context
+	contract    *flowdef.Contract
+	trail       []string
+	errh        *flowdef.ErrorHandler   // the default error handler; nil if none
+	matched     []*flowdef.ErrorHandler // handlers for particular failures, tried before errh
+	replies     *replyState             // shared thread-safe reply coordinator; nil when nobody waits for a reply
+	stepObs     *stepObserver           // step-level event observer; nil when nobody listens
+	trace       *Trace                  // opt-in step-diff tracer; nil when not tracing
+	detached    bool                    // true inside detached wiretap, after or onError paths
+	origBody    any                     // entry body snapshot when a handler uses UseOriginalMessage
+	origHeaders map[string]any          // entry user headers snapshot when a handler uses UseOriginalMessage
+	hasOrig     bool
+}
+
+func hasOriginalMessageHandler(f *flowdef.Flow) bool {
+	if f == nil {
+		return false
+	}
+	if f.Error != nil && f.Error.UseOriginalMessage {
+		return true
+	}
+	for _, h := range f.Handlers {
+		if h != nil && h.UseOriginalMessage {
+			return true
+		}
+	}
+	return false
 }
 
 // returned is the reply a return step fixed.
@@ -414,6 +444,25 @@ func (r *run) handle(ctx context.Context, err error) (out message.Message, unhan
 	}
 	r.replies.clearReturned() // the failure replaces a reply fixed before it; the error route may return its own
 	m := se.Message
+	if h.UseOriginalMessage && r.hasOrig {
+		restored := message.Message{}
+		for k, v := range m {
+			if message.IsMetadata(k) {
+				if k == message.Vars {
+					if vars, ok := v.(map[string]any); ok && vars != nil {
+						restored[k] = maps.Clone(vars)
+						continue
+					}
+				}
+				restored[k] = v
+			}
+		}
+		restored[message.Body] = snapshotValue(r.origBody)
+		for k, v := range r.origHeaders {
+			restored[k] = snapshotValue(v)
+		}
+		m = restored
+	}
 	m[ErrorMessage], m[ErrorStep] = se.Err.Error(), se.Step
 	m[ErrorClass], m[ErrorStackTrace] = errorClass(se.Err), err.Error()
 	var fe *flowdef.FaultError
@@ -488,17 +537,20 @@ func (r *run) runDetached(ctx context.Context, owner *flowdef.Node, hook string,
 	}
 }
 
-func (r *run) recordTrace(n *flowdef.Node, elapsed time.Duration, beforeBody any, beforeHeaders map[string]any, afterMsg message.Message, stepErr error) {
+func (r *run) recordTrace(n *flowdef.Node, elapsed time.Duration, beforeBody any, beforeHeaders, beforeVars map[string]any, afterMsg message.Message, stepErr error) {
 	if r.trace == nil {
 		return
 	}
 	var afterBody any
 	var afterHeaders map[string]any
+	var afterVars map[string]any
 	if afterMsg != nil {
 		afterBody = snapshotValue(afterMsg[message.Body])
 		afterHeaders = snapshotUserHeaders(afterMsg)
+		afterVars = snapshotVars(afterMsg)
 	}
 	added, changed, removed := diffHeaders(beforeHeaders, afterHeaders)
+	varsAdded, varsChanged, varsRemoved := diffHeaders(beforeVars, afterVars)
 	errText := ""
 	if stepErr != nil {
 		errText = stepErr.Error()
@@ -513,6 +565,9 @@ func (r *run) recordTrace(n *flowdef.Node, elapsed time.Duration, beforeBody any
 		HeadersAdded:   added,
 		HeadersChanged: changed,
 		HeadersRemoved: removed,
+		VarsAdded:      varsAdded,
+		VarsChanged:    varsChanged,
+		VarsRemoved:    varsRemoved,
 		Error:          errText,
 		Detached:       r.detached,
 	})
@@ -557,9 +612,11 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 		}
 		var beforeBody any
 		var beforeHeaders map[string]any
+		var beforeVars map[string]any
 		if r.trace != nil {
 			beforeBody = snapshotValue(msg[message.Body])
 			beforeHeaders = snapshotUserHeaders(msg)
+			beforeVars = snapshotVars(msg)
 		}
 
 		switch p := n.Processor.(type) {
@@ -574,7 +631,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 			})
 			if err != nil {
 				elapsed := elapsedSince(timed, start)
-				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, msg, err)
+				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, beforeVars, msg, err)
 				return r.failStep(ctx, n, msg, err, elapsed, tries)
 			}
 			msg = out
@@ -582,12 +639,12 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 		case stepdef.SinkProcessor:
 			if tries, err := r.retry(ctx, n, func() error { return p.Consume(ctx, msg) }); err != nil {
 				elapsed := elapsedSince(timed, start)
-				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, msg, err)
+				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, beforeVars, msg, err)
 				return r.failStep(ctx, n, msg, err, elapsed, tries)
 			}
 		case stepdef.Looper:
 			r.trail = append(r.trail, n.Kind+":"+n.ID)
-			return r.loop(ctx, n, msg, p, timed, start, beforeBody, beforeHeaders)
+			return r.loop(ctx, n, msg, p, timed, start, beforeBody, beforeHeaders, beforeVars)
 		case stepdef.RouterProcessor:
 			var routes []stepdef.Route
 			tries, err := r.retry(ctx, n, func() (err error) {
@@ -596,11 +653,11 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 			})
 			if err != nil {
 				elapsed := elapsedSince(timed, start)
-				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, msg, err)
+				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, beforeVars, msg, err)
 				return r.failStep(ctx, n, msg, err, elapsed, tries)
 			}
 			elapsed := elapsedSince(timed, start)
-			r.recordTrace(n, elapsed, beforeBody, beforeHeaders, msg, nil)
+			r.recordTrace(n, elapsed, beforeBody, beforeHeaders, beforeVars, msg, nil)
 			if r.stepObs != nil {
 				r.stepObs.completed(n.ID, n.URI, elapsed)
 			}
@@ -615,7 +672,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 			msg[message.StepDuration] = elapsed.Milliseconds()
 			msg[message.StepTarget] = n.ID
 		}
-		r.recordTrace(n, elapsed, beforeBody, beforeHeaders, msg, nil)
+		r.recordTrace(n, elapsed, beforeBody, beforeHeaders, beforeVars, msg, nil)
 		if r.stepObs != nil {
 			r.stepObs.completed(n.ID, n.URI, elapsed)
 		}
@@ -697,7 +754,7 @@ func (r *run) route(ctx context.Context, n *flowdef.Node, msg message.Message, r
 		}
 		elapsed := elapsedSince(timed, start)
 		if r.trace != nil {
-			r.recordTrace(n, elapsed, snapshotValue(msg[message.Body]), snapshotUserHeaders(msg), msg, err)
+			r.recordTrace(n, elapsed, snapshotValue(msg[message.Body]), snapshotUserHeaders(msg), snapshotVars(msg), msg, err)
 		}
 		return r.failStep(ctx, n, msg, err, elapsed, 1)
 	}
@@ -707,7 +764,7 @@ func (r *run) route(ctx context.Context, n *flowdef.Node, msg message.Message, r
 
 // loop runs the rounds of Looper n, which msg entered, and returns the message
 // that comes out of the last one.
-func (r *run) loop(ctx context.Context, n *flowdef.Node, msg message.Message, l stepdef.Looper, timed bool, start time.Time, beforeBody any, beforeHeaders map[string]any) (message.Message, error) {
+func (r *run) loop(ctx context.Context, n *flowdef.Node, msg message.Message, l stepdef.Looper, timed bool, start time.Time, beforeBody any, beforeHeaders, beforeVars map[string]any) (message.Message, error) {
 	prev := msg
 	for round := 0; ; round++ {
 		var routes []stepdef.Route
@@ -718,7 +775,7 @@ func (r *run) loop(ctx context.Context, n *flowdef.Node, msg message.Message, l 
 		})
 		if err != nil {
 			elapsed := elapsedSince(timed, start)
-			r.recordTrace(n, elapsed, beforeBody, beforeHeaders, prev, err)
+			r.recordTrace(n, elapsed, beforeBody, beforeHeaders, beforeVars, prev, err)
 			return r.failStep(ctx, n, prev, err, elapsed, tries)
 		}
 		if prev, _, err = r.runRoutes(ctx, n, prev, routes, false); err != nil {
@@ -726,7 +783,7 @@ func (r *run) loop(ctx context.Context, n *flowdef.Node, msg message.Message, l 
 		}
 		if last {
 			elapsed := elapsedSince(timed, start)
-			r.recordTrace(n, elapsed, beforeBody, beforeHeaders, prev, nil)
+			r.recordTrace(n, elapsed, beforeBody, beforeHeaders, beforeVars, prev, nil)
 			if r.stepObs != nil {
 				r.stepObs.completed(n.ID, n.URI, elapsed)
 			}

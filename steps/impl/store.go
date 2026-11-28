@@ -217,14 +217,19 @@ func (c *compiler) storeReference(b *block, rest string) (evalFn, error) {
 // or makes a body nothing is known of.
 func storeEffect(p stepdef.Params) *stepdef.Effect {
 	e := keepAll
-	e.Reads = readsIn("simple", optString(p, "key"), false)
+	key := optString(p, "key")
+	e.Reads = readsIn("simple", key, false)
+	e.ReadsVars = varReadsIn("simple", key, false)
 	def, hasDefault := p["default"].(string)
 	switch op := optString(p, "operation"); {
 	case op == "put":
-		e.Reads = append(e.Reads, readsIn("simple", optString(p, "value"), false)...)
+		val := optString(p, "value")
+		e.Reads = append(e.Reads, readsIn("simple", val, false)...)
+		e.ReadsVars = append(e.ReadsVars, varReadsIn("simple", val, false)...)
 	case op == "get":
 		if hasDefault {
 			e.Reads = append(e.Reads, readsIn("simple", def, false)...)
+			e.ReadsVars = append(e.ReadsVars, varReadsIn("simple", def, false)...)
 		}
 		if header := optString(p, "headerName"); header == "" {
 			e.KeepBody = false

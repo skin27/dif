@@ -195,6 +195,16 @@ type compiler struct {
 	// reads, if not nil, collects the headers the expression reads, for the
 	// static checks of a flow (see headerReads).
 	reads *[][]string
+
+	// varReads, if not nil, collects the flow variables the expression reads,
+	// for the static checks of a flow (see SimpleVarReads).
+	varReads *[][]string
+
+	// varSets, if not nil, collects variables assigned in an $init block.
+	varSets *[]string
+
+	// initVars tracks lower-cased variable names assigned earlier in the same $init block.
+	initVars map[string]bool
 }
 
 // expression is a compiled template.

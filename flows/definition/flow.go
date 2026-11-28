@@ -152,6 +152,11 @@ type ErrorHandler struct {
 	// enclosing integration rather than declared on the flow itself.
 	FromIntegration bool
 
+	// UseOriginalMessage: restore the body and user headers the message had
+	// when it entered the flow before running Route, while preserving error.*
+	// headers and metadata.* (such as metadata.trail and metadata.traceid).
+	UseOriginalMessage bool
+
 	// Backoff multiplies the delay of each new try (1 or less: the delay stays),
 	// and MaxDelay, if positive, is the longest delay.
 	Backoff  float64

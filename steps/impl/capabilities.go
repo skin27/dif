@@ -53,6 +53,8 @@ var stepCapabilities = map[string]func(stepdef.Params) []stepdef.Capability{
 	"setbody/action":              none,
 	"mapper/action":               none,
 	"setheader/action":            none,
+	"setvar/action":               none,
+	"removevar/action":            none,
 	"passthrough/action":          none,
 	"setheaders/action":           none,
 	"base64totext/action":         none,

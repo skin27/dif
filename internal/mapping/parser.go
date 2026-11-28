@@ -159,7 +159,7 @@ func lex(src string, l Limits) ([]token, error) {
 	return append(out, token{kind: "eof", line: line, col: col}), nil
 }
 func compileExpression(src string, l Limits) (*expr, error) {
-	return compileScoped(src, l, map[string]bool{"payload": true, "headers": true}, nil)
+	return compileScoped(src, l, map[string]bool{"payload": true, "headers": true, "vars": true}, nil)
 }
 func compileScoped(src string, l Limits, scope map[string]bool, resolve Resolver) (*expr, error) {
 	ts, e := lex(src, l)
@@ -282,7 +282,7 @@ func (p *parser) expression(min int) (*expr, error) {
 			old := p.scope
 			p.scope = copyScope(old)
 			for _, name := range names {
-				if name == "payload" || name == "headers" {
+				if name == "payload" || name == "headers" || name == "vars" {
 					return nil, syntax(t, "reserved lambda parameter")
 				}
 				p.scope[name] = true

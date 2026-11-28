@@ -155,6 +155,8 @@ var explanations = map[string]string{
 		"Map the body to the format the step expects, or check that both formats describe the same data.",
 	flowcheck.CodeHeaderNotSet: "an expression reads a header that no step before it sets, so it is empty when the step runs.\n" +
 		"Set the header before the step (setheader), check its spelling, or send it with the message.",
+	flowcheck.CodeVarNotSet: "an expression reads a flow variable that no step before it sets, so it is empty when the step runs.\n" +
+		"Set the variable before the step (setvar), or check its spelling; flow variables are cleared when a message enters a flow.",
 	flowcheck.CodeNoOtherwise: "every outbound link of a content router has a condition, so a message that matches none stops there.\n" +
 		"Add a link without a condition (otherwise) to take the other messages.",
 	flowcheck.CodeUnreachable: "a step stops every message, so the steps after it never run.\n" +

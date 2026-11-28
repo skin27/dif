@@ -125,7 +125,13 @@ func (a serviceAction) Process(ctx context.Context, m message.Message) (message.
 		case r.err != nil:
 			return nil, fmt.Errorf("service %s: %w", a.name, r.err)
 		case a.inOut:
-			return r.m, nil
+			// Restore caller's flow-scoped variables; target service's variables never leak back.
+			out := r.m.Copy()
+			out.ClearVars()
+			for k, v := range m.VarsCopy() {
+				out.SetVar(k, v)
+			}
+			return out, nil
 		}
 		return m, nil
 	case <-wait.Done():

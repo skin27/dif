@@ -21,6 +21,16 @@ const (
 	HeadersRemove  = "remove" // some of them may be removed; none appears
 )
 
+// Variable effects: what a step does to flow-scoped variables it does not name
+// in SetsVars or MaySetVars. The zero value keeps existing variables intact,
+// since ordinary steps do not touch flow variables.
+const (
+	VarsKeep    = ""        // existing variables stay as they are (default)
+	VarsRemove  = "remove"  // some existing variables may be removed; none appears
+	VarsClear   = "clear"   // all existing variables are cleared
+	VarsUnknown = "unknown" // anything may happen to them; nothing is known after the step
+)
+
 // BodyType is what is known about a message body; "" where nothing is.
 type BodyType struct {
 	Family string // FamilyJSON, FamilyXML, ...
@@ -49,6 +59,10 @@ type Effect struct {
 	// the link conditions of a router count.
 	Reads [][]string
 
+	// ReadsVars are the flow-scoped variables the step reads, each reference as
+	// the names it may read (${var.a.b} reads a.b, else a; difmap/1 vars.a reads a).
+	ReadsVars [][]string
+
 	// KeepBody: the body stays as it is (its family, format and media type). Else
 	// Body is what it is after the step; Body.Media is the Content-Type the step
 	// sets.
@@ -61,6 +75,13 @@ type Effect struct {
 	Headers string
 	Sets    []string
 	MaySet  []string
+
+	// Vars is what happens to flow-scoped variables (VarsKeep by default, ...);
+	// then the step sets the variables in SetsVars, and those in MaySetVars may
+	// or may not be set after it. Variable names are not told apart by case.
+	Vars       string
+	SetsVars   []string
+	MaySetVars []string
 
 	// Links holds, for a router, the effect on its outbound links, in the order
 	// of the node's links; a nil entry, or one past the end, is this Effect.

@@ -93,11 +93,20 @@ func (c *compiler) exception(b *block, rest string) (evalFn, error) {
 	return nil, unsupported(b, "use ${exception}, ${exception.message}, ${exception.class} or ${exception.stacktrace}")
 }
 
-// Variables live on the message, as metadata, so that a later step reads what
-// an earlier one set.
+// Variables live on the message under message.Vars (setvar) or legacy
+// metadata.variable.<name> ($init blocks), so a later step reads what an
+// earlier one set.
 const variablePrefix = message.MetadataPrefix + "variable."
 
-func variableValue(m message.Message, name string) any { return m[variablePrefix+name] }
+func variableValue(m message.Message, name string) any {
+	if v, ok := m.Var(name); ok {
+		return v
+	}
+	if v, ok := m[variablePrefix+name]; ok {
+		return v
+	}
+	return nil
+}
 
 // variablesOf returns all variables of m by name.
 func variablesOf(m message.Message) jmap {
@@ -106,6 +115,9 @@ func variablesOf(m message.Message) jmap {
 		if name, ok := strings.CutPrefix(k, variablePrefix); ok {
 			vars[name] = v
 		}
+	}
+	for k, v := range m.VarsCopy() {
+		vars[k] = v
 	}
 	return vars
 }
@@ -164,7 +176,15 @@ func (c *compiler) compileInit(expr string) (expression, error) {
 		if err != nil {
 			return expression{}, fmt.Errorf("init block %s: %w", name, err)
 		}
-		assigns = append(assigns, assignment{name[1:], fn})
+		varName := name[1:]
+		if c.initVars == nil {
+			c.initVars = map[string]bool{}
+		}
+		c.initVars[strings.ToLower(varName)] = true
+		if c.varSets != nil {
+			*c.varSets = append(*c.varSets, varName)
+		}
+		assigns = append(assigns, assignment{varName, fn})
 	}
 
 	// $name in the expression is ${variable.name}, the longest name first.

@@ -81,6 +81,8 @@ func Register(r *registry.Registry) error {
 		{"setbody", stepdef.Action, "", newSetBodyAction, nil},
 		{"mapper", stepdef.Action, messageTranslator, newMapperAction, nil},
 		{"setheader", stepdef.Action, "", newSetHeaderAction, nil},
+		{"setvar", stepdef.Action, "", newSetVarAction, nil},
+		{"removevar", stepdef.Action, contentFilter, newRemoveVarAction, nil},
 		{"passthrough", stepdef.Action, "", newPassthrough, nil},
 		{"setheaders", stepdef.Action, "", newSetHeadersAction, nil},
 		{"base64totext", stepdef.Action, messageTranslator, newBase64ToTextAction, nil},

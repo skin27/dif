@@ -75,7 +75,7 @@ func (c *compiler) reference(b *block, ref string) (evalFn, error) {
 		return c.bodyAs(b, head, rest)
 	case "header", "headers", "in.header", "in.headers":
 		return c.named(b, head, rest, headerValue, func(m message.Message) any { return headersOf(m) })
-	case "variable", "variables":
+	case "var", "vars", "variable", "variables":
 		return c.named(b, head, rest, variableValue, func(m message.Message) any { return variablesOf(m) })
 	case "exception":
 		return c.exception(b, rest)
@@ -208,18 +208,23 @@ func (c *compiler) named(b *block, head, rest string, get func(message.Message, 
 		return nil, unsupported(b, "")
 	}
 	header := strings.HasSuffix(head, "header") || strings.HasSuffix(head, "headers")
+	variable := head == "var" || head == "vars" || head == "variable" || head == "variables"
 	switch rest[0] {
 	case '.', ':', '?':
 		rest = rest[1:]
 		if plural && (rest == "size" || rest == "length" || rest == "size()" || rest == "length()") {
 			return func(e *env) (any, error) { return int64(len(elementsOfMap(all(e.m)))), nil }, nil
 		}
-		if header {
+		if header || variable {
 			name, suffix := splitHeaderName(rest)
 			if suffix == "" {
 				name = ""
 			}
-			c.recordRead(rest, name)
+			if header {
+				c.recordRead(rest, name)
+			} else {
+				c.recordVarRead(rest, name)
+			}
 		}
 	case '[':
 		inside, after, ok := matchBracket(rest)
@@ -228,6 +233,8 @@ func (c *compiler) named(b *block, head, rest string, get func(message.Message, 
 		}
 		if header {
 			c.recordRead(inside)
+		} else if variable {
+			c.recordVarRead(inside)
 		}
 		key, err := c.keyName(b, inside)
 		if err != nil {

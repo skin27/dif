@@ -28,14 +28,28 @@ type Info struct {
 	OutputOrigin string `json:"outputOrigin,omitempty"`
 }
 type Plan struct {
-	info    Info
-	in, out contract
-	code    *expr
-	sheet   *xslt.Stylesheet
-	limits  Limits
+	info     Info
+	in, out  contract
+	code     *expr
+	varReads [][]string
+	sheet    *xslt.Stylesheet
+	limits   Limits
 }
 
 func (p *Plan) Info() Info { return p.info }
+
+// VarReads returns the static vars.<name> accesses in a difmap/1 plan, for
+// static flow checking.
+func (p *Plan) VarReads() [][]string {
+	if len(p.varReads) == 0 {
+		return nil
+	}
+	out := make([][]string, len(p.varReads))
+	for i, r := range p.varReads {
+		out[i] = append([]string(nil), r...)
+	}
+	return out
+}
 
 // ValidateFormat validates even unused named formats without constructing steps.
 func ValidateFormat(f Format, l Limits) error {
@@ -84,7 +98,10 @@ func CompileWithFunctions(ctx context.Context, d Definition, in, out Format, ori
 		if d.Expression == "" {
 			return nil, fmt.Errorf("mapping expression is required")
 		}
-		p.code, e = compileScoped(d.Expression, l, map[string]bool{"payload": true, "headers": true}, resolve)
+		p.code, e = compileScoped(d.Expression, l, map[string]bool{"payload": true, "headers": true, "vars": true}, resolve)
+		if e == nil {
+			p.varReads = collectVarReads(p.code)
+		}
 	case "xslt":
 		if p.in.media != "application/xml" || p.out.media != "application/xml" || d.SourceRef == "" || d.Expression == "" {
 			return nil, fmt.Errorf("XSLT requires XML contracts and sourceRef")
@@ -114,6 +131,12 @@ func CompileWithFunctions(ctx context.Context, d Definition, in, out Format, ori
 
 // Apply returns a complete serialized result, never mutating body or headers.
 func (p *Plan) Apply(ctx context.Context, body any, contentType string, headers map[string]any) (result string, err error) {
+	return p.ApplyWithVars(ctx, body, contentType, headers, varsFromMap(headers))
+}
+
+// ApplyWithVars returns a complete serialized result, exposing vars as the
+// top-level read-only vars binding in difmap/1 alongside payload and headers.
+func (p *Plan) ApplyWithVars(ctx context.Context, body any, contentType string, headers, vars map[string]any) (result string, err error) {
 	defer func() {
 		if err != nil {
 			err = fmt.Errorf("map %q (%s): %w", p.info.Name, p.info.Origin, err)
@@ -138,7 +161,11 @@ func (p *Plan) Apply(ctx context.Context, body any, contentType string, headers 
 	}
 	value := input
 	if p.code != nil {
-		value, e = p.code.eval(b, &environment{values: map[string]any{"payload": input, "headers": headerValues(headers)}})
+		vv := varValues(vars)
+		if vv == nil {
+			vv = varValues{}
+		}
+		value, e = p.code.eval(b, &environment{values: map[string]any{"payload": input, "headers": headerValues(headers), "vars": vv}})
 	} else if p.sheet != nil {
 		// Retain the stylesheet's serialization, including QName-valued text
 		// and namespace prefixes. Validate the complete result before publishing.
@@ -217,4 +244,33 @@ func (p *Plan) transform(input any, headers map[string]any, b *budget) (string, 
 		return "", fmt.Errorf("XSLT serialization failed")
 	}
 	return out.s.String(), nil
+}
+
+// collectVarReads walks a compiled difmap/1 expression and returns the names
+// accessed statically via vars.<name> or vars["<name>"], in source order.
+func collectVarReads(root *expr) [][]string {
+	var reads [][]string
+	seen := map[string]bool{}
+	var walk func(x *expr)
+	walk = func(x *expr) {
+		if x == nil {
+			return
+		}
+		if x.op == "select" && len(x.args) == 2 &&
+			x.args[0].op == "variable" && len(x.args[0].names) == 1 && x.args[0].names[0] == "vars" &&
+			x.args[1].op == "literal" {
+			if name, ok := x.args[1].value.(string); ok && name != "" {
+				lower := strings.ToLower(name)
+				if !seen[lower] {
+					seen[lower] = true
+					reads = append(reads, []string{name})
+				}
+			}
+		}
+		for _, a := range x.args {
+			walk(a)
+		}
+	}
+	walk(root)
+	return reads
 }

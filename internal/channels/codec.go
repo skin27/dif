@@ -45,10 +45,18 @@ func encodeValue(v any, depth int) (value, error) {
 			w.Map[k] = child
 		}
 	case message.Message:
-		var err error
-		w, err = encodeValue(map[string]any(x), depth+1)
-		w.Type = "message"
-		return w, err
+		w.Type, w.Nil, w.Map = "message", x == nil, map[string]value{}
+		for k, item := range x {
+			if k == message.Vars {
+				continue // flow-scoped variables never cross channel boundaries
+			}
+			child, err := encodeValue(item, depth+1)
+			if err != nil {
+				return w, fmt.Errorf("header %q: %w", k, err)
+			}
+			w.Map[k] = child
+		}
+		return w, nil
 	case []any:
 		w.Type, w.Nil = "list", x == nil
 		for _, item := range x {
@@ -196,5 +204,6 @@ func decodeMessage(data []byte) (message.Message, error) {
 	if !ok {
 		return nil, fmt.Errorf("invalid durable message")
 	}
+	m.ClearVars()
 	return m, nil
 }
