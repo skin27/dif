@@ -34,13 +34,14 @@ func newRestSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 		return nil, err
 	}
 	return httpsSource{
-		addr:     p["address"].(string),
-		path:     "/" + path,
-		oneWay:   p["exchangePattern"] == message.InOnly,
-		method:   restMethod(p["method"].(string)),
-		produces: p["produces"].(string),
-		identity: abs,
-		cert:     cert,
+		addr:         p["address"].(string),
+		path:         "/" + path,
+		oneWay:       p["exchangePattern"] == message.InOnly,
+		exposeErrors: p["exposeErrors"].(bool),
+		method:       restMethod(p["method"].(string)),
+		produces:     p["produces"].(string),
+		identity:     abs,
+		cert:         cert,
 	}, nil
 }
 
@@ -61,12 +62,18 @@ func newRestAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if err != nil {
 		return nil, err
 	}
+	scope, err := newHeaderScope(p)
+	if err != nil {
+		return nil, err
+	}
 	return restAction{
 		httpsAction: httpsAction{
 			url:            u.String(),
 			method:         restMethod(p["method"].(string)),
 			client:         client,
 			throwOnFailure: p["throwExceptionOnFailure"].(bool),
+			scope:          scope,
+			accept:         p["consumes"].(string),
 		},
 		produces: p["produces"].(string),
 		consumes: p["consumes"].(string),

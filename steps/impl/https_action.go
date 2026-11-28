@@ -23,6 +23,9 @@ import (
 // with the response. The message body is sent (with POST, PUT, PATCH and
 // DELETE) and its string headers become HTTP headers, except those that
 // excludeHeaders matches; metadata and http.* headers are never sent directly.
+// In a flow with scoped headers, the headers a wire source brought in are not
+// sent unless the flow changed them or forwardHeaders names them (see
+// headerScope).
 // Trace identity is mapped explicitly to DIF-Trace-Id. With authMethod Basic
 // the credentials are sent with every request. The response sets the body,
 // http.status and Content-Type. Cookies of the cookie store go along, and
@@ -40,6 +43,8 @@ type httpsAction struct {
 	basicAuth      bool
 	user, password string
 	exclude        *regexp.Regexp // names of the headers not to send; nil for none
+	scope          headerScope    // which headers that came in over a wire go on
+	accept         string         // the Accept header the step itself sends; "" for none
 	retries        int
 	retryInterval  time.Duration
 }
@@ -86,6 +91,9 @@ func newHTTPSAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 			return nil, fmt.Errorf("option excludeHeaders: %w", err)
 		}
 		a.exclude = re
+	}
+	if a.scope, err = newHeaderScope(p); err != nil {
+		return nil, err
 	}
 	if a.client, err = httpsClient(p); err != nil {
 		return nil, err
@@ -191,10 +199,13 @@ func (a httpsAction) Process(ctx context.Context, m message.Message) (message.Me
 	for k, v := range m {
 		s, ok := v.(string)
 		if !ok || k == message.Body || message.IsMetadata(k) || strings.HasPrefix(k, "http.") || strings.EqualFold(k, traceIDHeader) ||
-			notForwarded[http.CanonicalHeaderKey(k)] || !validHeader(k, s) {
+			notForwarded[http.CanonicalHeaderKey(k)] || !validHeader(k, s) || a.scope.withholds(m, k, s) {
 			continue
 		}
 		req.Header.Set(k, s)
+	}
+	if a.accept != "" {
+		req.Header.Set("Accept", a.accept)
 	}
 	writeIdentityHeaders(req.Header, m)
 	cookies.addTo(req)

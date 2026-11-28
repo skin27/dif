@@ -42,6 +42,12 @@
 			"type": "string",
 			"default": "0.0.0.0:9002"
 		},
+		"exposeErrors": {
+			"title": "Expose errors",
+			"description": "Answer a failed flow with the error's text; false answers 500 with only the Message-Id to quote",
+			"type": "boolean",
+			"default": false
+		},
 		"serverIdentityFile": {
 			"title": "Server identity",
 			"description": "PKCS#12 keystore with the server's private key and certificate",

@@ -25,12 +25,19 @@ import (
 // body and its headers are message headers; the reply is the final body with
 // the message's headers (see writeMessageHeaders), its Content-Type and its
 // identity headers. A one-way (InOnly) source replies at once with the
-// request instead.
+// request instead. A flow that fails is answered with 500 and the id of the
+// message, its error's text only with exposeErrors; a service contract's
+// input errors (400) and faults keep their detail.
+//
+// The headers of the request (and its query parameters) are also recorded as
+// the message's inbound headers (message.Inbound), which a flow with scoped
+// headers does not send on.
 type httpsSource struct {
 	addr, path          string
 	matchPrefix         bool
 	oneWay              bool
 	preserveHTTPHeaders bool
+	exposeErrors        bool   // answer an unhandled failure with its text instead of a generic one
 	method              string // the only HTTP method served; "" for any
 	produces            string // Content-Type of a reply that sets none; "" for text
 	identity            string // absolute path of the keystore
@@ -52,6 +59,7 @@ func newHTTPSSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 		matchPrefix:         p["matchPrefix"].(bool) || p["matchOnUriPrefix"].(bool),
 		oneWay:              p["exchangePattern"] == message.InOnly,
 		preserveHTTPHeaders: p["preserveHttpHeaders"].(bool),
+		exposeErrors:        p["exposeErrors"].(bool),
 		identity:            abs,
 		cert:                cert,
 	}, nil
@@ -139,6 +147,7 @@ func (s httpsSource) handler(emit stepdef.Emit) http.HandlerFunc {
 			m[message.TraceID] = id
 		}
 		delete(m, http.CanonicalHeaderKey(traceIDHeader))
+		m.RecordInbound() // the request's headers and query parameters, before identity and http.*
 		m.EnsureIdentity()
 		m[message.WireHeaders] = true
 		if s.preserveHTTPHeaders {
@@ -159,6 +168,7 @@ func (s httpsSource) handler(emit stepdef.Emit) http.HandlerFunc {
 			return
 		}
 
+		id, _ := m[message.MessageID].(string) // the flow may change the message
 		done := make(chan outcome, 1)
 		if emit(m, func(out message.Message, err error) { done <- outcome{out, err} }) != nil {
 			http.Error(w, "flow is not running", http.StatusServiceUnavailable)
@@ -177,13 +187,30 @@ func (s httpsSource) handler(emit stepdef.Emit) http.HandlerFunc {
 					writeReplyStatus(w, http.StatusInternalServerError, fe.Message, "")
 					return
 				}
-				http.Error(w, o.err.Error(), http.StatusInternalServerError)
+				// An unhandled failure is in the flow's log and its error
+				// registry; its text may tell the caller about the inside
+				// (addresses, paths, queries), so the caller gets the id
+				// of the message to quote, unless exposeErrors.
+				if s.exposeErrors {
+					http.Error(w, o.err.Error(), http.StatusInternalServerError)
+				} else {
+					http.Error(w, internalError(id), http.StatusInternalServerError)
+				}
 				return
 			}
 			writeReply(w, o.m, s.produces)
 		case <-r.Context().Done(): // the client went away
 		}
 	}
+}
+
+// internalError is the body of the reply to a request whose flow failed,
+// without the error's text: the id of the message, to quote.
+func internalError(messageID string) string {
+	if messageID == "" || !validHeader("Message-Id", messageID) {
+		return "internal error"
+	}
+	return "internal error (Message-Id " + messageID + ")"
 }
 
 // addQueryHeaders adds the query parameters as headers, as Camel's HTTP

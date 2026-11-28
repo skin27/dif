@@ -80,4 +80,17 @@ type Effect struct {
 	// ReplyNeeds is, for a source, the body the reply of the flow must have, as
 	// a service contract checks it; "" where there is no such check.
 	ReplyNeeds BodyType
+
+	// Wire says whether the step moves message headers across the boundary of
+	// the process: WireIn for a source that makes the headers of what it
+	// receives (an HTTP request's) message headers, WireOut for a step that
+	// sends message headers out (as an HTTP call's request headers); "" for
+	// neither.
+	Wire string
 }
+
+// Wire directions of an Effect.
+const (
+	WireIn  = "in"  // the step takes headers from the wire
+	WireOut = "out" // the step sends headers to the wire
+)

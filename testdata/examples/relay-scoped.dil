@@ -1,0 +1,18 @@
+# Endpoint boundary: nothing the client sent crosses to the ERP system unless
+# the flow declares it. With headers: "scoped" the https call does not send the
+# request headers the flow passes on unchanged (Authorization, Cookie,
+# User-Agent, ...); it sends what the flow set (X-Tenant), what forwardHeaders
+# names (X-Request-Id) and what describes the body (Content-Type). Without it
+# (headers: "open", the default) `dif validate` warns header-leak at erp. See
+# "Headers at the endpoint boundary" in the README.
+
+connection erp {
+  type: "https"
+  url: "https://erp.example/api"
+}
+
+flow relay(headers: "scoped") {
+  rest(method: "post", path: "/orders") as in
+    -> setheader(name: "X-Tenant", language: "constant", value: "acme") as tenant
+    -> https:/orders(connection: "erp", httpMethod: "POST", forwardHeaders: ["X-Request-Id"]) as erp
+}

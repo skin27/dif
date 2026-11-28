@@ -419,7 +419,8 @@ var protocol = map[string]bool{"destination": true, "content-length": true, "con
 
 // inbound builds a message as the https source does: the body, content-type
 // as Content-Type, the other headers as user headers (never metadata), and
-// identity headers kept when given and created otherwise.
+// identity headers kept when given and created otherwise. The headers are
+// recorded as the message's inbound headers (message.Inbound).
 func inbound(f *Frame) message.Message {
 	m := message.Message{message.Body: string(f.Body)}
 	for _, h := range f.Headers {
@@ -436,6 +437,7 @@ func inbound(f *Frame) message.Message {
 			m[key] = h.Value
 		}
 	}
+	m.RecordInbound() // what a flow with scoped headers does not send on
 	m[message.Timestamp] = time.Now().Format(time.RFC3339Nano)
 	m.EnsureIdentity()
 	m[message.WireHeaders] = true

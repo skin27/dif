@@ -59,6 +59,7 @@ type dilIntegration struct {
 	Name    string `json:"name"`
 	Type    string `json:"type"`
 	Version any    `json:"version"`
+	Headers any    `json:"headers,omitempty"` // the default of its flows' options.headers
 	Flows   struct {
 		Flow oneOrMany[dilFlow] `json:"flow"`
 	} `json:"flows"`
@@ -75,6 +76,7 @@ type dilFlow struct {
 		Version      any    `json:"version"` // a number or a text
 		Concurrency  any    `json:"concurrency,omitempty"`
 		PartitionBy  string `json:"partitionBy,omitempty"`
+		Headers      any    `json:"headers,omitempty"` // "open" (the default) or "scoped"
 	} `json:"options"`
 	Steps struct {
 		Step oneOrMany[dilStep] `json:"step"`

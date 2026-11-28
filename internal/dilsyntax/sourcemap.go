@@ -90,6 +90,25 @@ func (m *SourceMap) addOptions(flow, id string, options object) {
 	}
 }
 
+// addInherited maps the fields of an integration that its flow does not set
+// as options of its own as options of the flow, for the defaults an
+// integration gives its flows.
+func (m *SourceMap) addInherited(flow string, fields object) {
+	if m == nil {
+		return
+	}
+	for _, o := range fields {
+		key := [3]string{flow, "", o.key}
+		if _, own := m.options[key]; !own && o.at.Line > 0 && inheritedFields[o.key] {
+			m.options[key] = span(o.at, o.key)
+		}
+	}
+}
+
+// inheritedFields are the integration fields that are defaults of the flow
+// options of the same name.
+var inheritedFields = map[string]bool{"headers": true}
+
 func (m *SourceMap) addDeclaration(d *Declaration) {
 	if m == nil {
 		return

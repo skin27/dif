@@ -30,7 +30,7 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	// The sender of a request decides its headers (HeadersAdd); a service
 	// contract the flow is bound to narrows them.
 	"https/source": httpsSourceEffect,
-	"rest/source":  fixed(stepdef.Effect{Headers: stepdef.HeadersAdd}),
+	"rest/source":  fixed(stepdef.Effect{Headers: stepdef.HeadersAdd, Wire: stepdef.WireIn}),
 
 	// Steps that leave the message as it is.
 	"log/action":                  fixed(keepAll),
@@ -131,7 +131,7 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"ftpsenrich/action":   fixed(enrichFile),
 	"sftpenrich/action":   fixed(enrichFile),
 	"smbenrich/action":    fixed(enrichFile),
-	"https/action":        fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}}),
+	"https/action":        fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}, Wire: stepdef.WireOut}),
 	"rest/action":         restEffect,
 	"graphql/action":      fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status", message.ContentType}}),
 	"soap/action":         fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}}),
@@ -243,7 +243,7 @@ func converter(from, to, media string) stepdef.Effect {
 }
 
 func httpsSourceEffect(p stepdef.Params) *stepdef.Effect {
-	e := &stepdef.Effect{Headers: stepdef.HeadersAdd}
+	e := &stepdef.Effect{Headers: stepdef.HeadersAdd, Wire: stepdef.WireIn}
 	if b, _ := p["preserveHttpHeaders"].(bool); b {
 		e.Sets = []string{"http.method", "http.path", "http.query", "http.uri"}
 	}
@@ -251,7 +251,7 @@ func httpsSourceEffect(p stepdef.Params) *stepdef.Effect {
 }
 
 func restEffect(p stepdef.Params) *stepdef.Effect {
-	e := &stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}}
+	e := &stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}, Wire: stepdef.WireOut}
 	if optString(p, "consumes") != "" {
 		e.Sets = append(e.Sets, "Accept")
 	}
