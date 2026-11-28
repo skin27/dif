@@ -63,10 +63,11 @@ and list elements are optional.
 
 Keywords are words with a meaning in one position only: `import`, `as`,
 `integration`, `flow`, `on error`, the declaration kinds, `header` (in a
-message), `source`/`action`/`router`/`sink` (before a step) and `_` (a branch
-without a rule). Anywhere else they are ordinary words. A name that is not a
-word, or that would be taken for a keyword, is written as a string:
-`"my flow"`, `"https://host/path#part"`, `-> "sink"`.
+message), `source`/`action`/`router`/`sink` (before a step), `catch` (right
+after a step) and `_` (a branch without a rule). Anywhere else they are
+ordinary words. A name that is not a word, or that would be taken for a
+keyword, is written as a string: `"my flow"`, `"https://host/path#part"`,
+`-> "sink"`.
 
 ## Grammar
 
@@ -77,16 +78,20 @@ File         = { Import | Declaration | Integration | Flow } .
 Import       = "import" Name "as" Name .
 Declaration  = Kind [ Name ] "{" { ( Field | Header ) [ "," ] } "}" .
 Kind         = "function" | "processor" | "interceptor" | "format" | "map"
-             | "service" | "message" | "resource" | "connection" | "store" .
+             | "service" | "message" | "resource" | "connection" | "store"
+             | "test" .
 Header       = "header" Name ":" [ word ] string .        (* in a message only *)
 Integration  = "integration" [ Name ] [ Params ] "{" { Flow } "}" .
 Flow         = "flow" [ Name ] [ Params ] "{" { Chain | Handler } "}" .
                                                           (* at most one Chain *)
 Handler      = "on" "error" [ Params ] [ "as" Name ] [ "{" Chain "}" ] .
 Chain        = Step { "->" Step } .            (* a Step with a Block ends it *)
-Step         = [ StepType ] Name [ Params ] [ "as" Name ] [ Block ] .
+Step         = [ StepType ] Name [ Params ] [ "as" Name ] [ Catch ] [ Block ] .
 StepType     = "source" | "action" | "router" | "sink" .
                                    (* only when a word or string follows *)
+Catch        = "catch" [ Params ] [ "as" Name ] [ "{" [ Chain ] "}" ] .
+                 (* not on a step of an error route; Params without errorStep;
+                    the first "{" after catch is its route, "{}" none *)
 Block        = "{" { Branch } "}" .
 Branch       = ( "_" | Name ) [ [ word ] string ] "->" Chain .
 Params       = "(" { Field [ "," ] } ")" .
@@ -117,11 +122,13 @@ collection as an array.
 | `A -> B` | a link from `A` to `B`: an outbound link on `A` and an inbound link with the same generated id on `B` (`l1`, `l2`, ... per flow) |
 | `R { rule lang "expr" -> C ... }` | `R` gets one outbound link per branch, in the order written, with `rule`, `language` and `expression` when not empty; each leads to the first step of its chain `C` |
 | `on error(o: v ...) as E { C }` | a step `{"id": "E", "type": "error", "uri": "failedexchange", "options": {...}}` whose outbound link leads to the first step of the error route `C` |
+| `S catch(o: v ...) as E { C }` | the same error step, with `"errorStep": "S"` (the id of the step, generated or not) before the options `o` |
 
 Steps are written in the order of the text: the chain from the source, each
-step before the routes that follow it, then each error handler before its
-route. The order of error handlers is kept (the first that takes an error is
-used).
+step before the routes that follow it, then the catches of the steps in the
+order of their steps, then each error handler of the flow; every handler comes
+before its route. The order of error handlers is kept (the first that takes an
+error is used), and catches come first.
 
 ### Step types
 
@@ -144,7 +151,8 @@ type of the JSON.
 
 `as <id>` names a step. Without it, the lowering generates an id from the scheme
 of the URI and a counter per flow: `setbody-1`, `setbody-2`, `service-1`,
-`error-1` for an error handler, skipping ids written in the flow. Generated ids
+`error-1` for an error handler, `catch-1` for a catch, skipping ids written in
+the flow. Generated ids
 are deterministic, but they change when steps are added before them: give an
 id with `as` to every step that something refers to (error handlers with
 `errorStep`, interceptors with `pointcut.steps`, flowlinks, logs you search).
@@ -192,6 +200,61 @@ on error(maximumRedeliveries: 3, redeliveryDelay: 500) as retry
 
 A flow may have several; see the README's [Error handlers by
 error](../README.md#error-handlers-by-error).
+
+The handler of one step is written at the step, with `catch`, instead of
+elsewhere in the flow with an `errorStep` to keep in step with its id:
+
+```text
+flow orders {
+  rest(method: "post", path: "/orders") as in
+    -> https:/charge(connection: "payments") as charge
+         catch(maximumRedeliveries: 3, redeliveryDelay: 500) { queue:failed-charges }
+    -> queue:orders
+
+  on error as fallback { deadletter }
+}
+```
+
+When `charge` fails it is tried again 3 times, and then the message goes to
+`queue:failed-charges`; when any other step fails, `fallback` takes it. One
+rule decides: **the catch at the step first, then the flow's handlers in the
+order written.**
+
+- A catch is syntax only. It is lowered to the error step of `on error`, with
+  `errorStep` set to the id of its step (a generated one too) and placed before
+  every handler of the flow; the example is the same JSON as
+  `on error(errorStep: "charge", maximumRedeliveries: 3, redeliveryDelay: 500)`
+  written first. Its id is given with `as`, or generated: `catch-1`, ...
+- It takes the options of `on error` (`maximumRedeliveries`, `redeliveryDelay`,
+  `backoffMultiplier`, `maximumRedeliveryDelay`, `handled`, and the match
+  options `errorClass`, `errorUri` and `errorMessage`, which narrow it further),
+  but not `errorStep`: setting it is a syntax error at the option.
+- A step has at most one catch, written after its options and id. A router's
+  catch comes before its branches and takes the failures of the router step
+  itself, not of its branches: `content as r catch { log } { when ... }`. As
+  the first `{` after `catch` is its route, a router whose catch has no route
+  writes an empty one: `content as r catch(maximumRedeliveries: 2) {} { ... }`.
+- A catch may stand on any step of the flow's tree, the source and the steps
+  of branches included (a failure in a branch goes to the error route as any
+  failure does). It may not stand on a step of an error route, of `on error` or
+  of a catch: a failure in an error route fails the message and is never
+  routed again, so such a catch would never run. A step id with `*` or `?`,
+  which `errorStep` reads as a pattern, cannot have a catch: give the step
+  another id with `as`.
+- `catch` is a keyword only right after a step. Where a step starts it is a
+  name, so a step named catch is written as before: `-> catch`, `-> sink catch`
+  or `-> "catch"` (`-> catch catch { log }` is a step named catch with a
+  catch). A branch rule named catch that follows a step is quoted, as the
+  printer does: `"catch" -> ...`.
+- The static checks see the error step: two catches never shadow each other,
+  as they match different steps; an `on error` with the same `errorStep` after
+  a catch is reported as `handler-shadowed`.
+
+`dif convert` prints an error step of DIL JSON as the catch of its step when it
+can be read back the same: its `errorStep` is exactly the id of one step of the
+flow's tree (not of an error route, without `*` or `?`), and it is one of the
+handlers at the start of the flow's list whose steps come in the order of the
+text. Every other handler is printed as `on error`.
 
 ### Declarations
 
@@ -308,8 +371,9 @@ no positions.
 
 Converting JSON to text writes what DIF reads and leaves out what it ignores:
 the fields DIL exports but DIF does not read (`transport` and `pattern` of a
-link, `type` of a flow, extra fields of a header) and the link ids. Comments in
-text are not kept in JSON. `init <name>.dil` creates a starter flow as text.
+link, `type` of a flow, extra fields of a header) and the link ids. An error
+step for one step is written as that step's `catch` (see [Error
+handlers](#error-handlers)). Comments in text are not kept in JSON. `init <name>.dil` creates a starter flow as text.
 
 From Go, `internal/dilsyntax` has `Compile` (text to JSON), `Print` (JSON to
 text), `Parse` and `Lower`; `CompileWithMap` and `LowerWithMap` also return the

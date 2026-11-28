@@ -62,6 +62,8 @@ func completionSuggestions(line string) ([]string, error) {
 				choices = append(choices, "--force")
 			case "log":
 				choices = append(choices, "--lines")
+			case "errors":
+				choices = append(choices, "--last", "--output")
 			}
 		case args[0] == "catalog":
 			for _, s := range api.StepCatalog() {

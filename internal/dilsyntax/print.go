@@ -236,13 +236,15 @@ func (p *printer) flow(indent int, x any) error {
 		return nil
 	}
 	p.line(indent, head+" {")
+	g.catches = catches(g)
 	if g.source != nil {
 		if err := p.chain(g, g.source, indent+2, true, false); err != nil {
 			return fmt.Errorf("flow %q: %w", id, err)
 		}
 	}
-	for _, h := range g.handlers {
-		if g.source != nil || h != g.handlers[0] {
+	handlers := g.handlers[len(g.catches):]
+	for i, h := range handlers {
+		if g.source != nil || i > 0 {
 			p.blank()
 		}
 		line := "on error"
@@ -295,20 +297,33 @@ func (p *printer) chain(g *graph, s *gstep, indent int, main, branch bool) error
 			head += p.params(s.options, at)
 		}
 		head += " as " + name(s.id)
+		c := g.catches[s]
 		if !block {
 			p.line(at, head)
+			if c != nil {
+				if err := p.catch(g, c, catchIndent(at, head), false); err != nil {
+					return err
+				}
+			}
 			if len(s.outs) == 0 {
 				return nil
 			}
 			s = s.outs[0].target
 			continue
 		}
-		p.line(at, head+" {")
+		if c != nil {
+			p.line(at, head)
+			if err := p.catch(g, c, catchIndent(at, head), true); err != nil {
+				return err
+			}
+		} else {
+			p.line(at, head+" {")
+		}
 		for _, l := range s.outs {
 			rule := "_"
 			if l.rule != "" {
 				rule = name(l.rule)
-				if l.rule == "_" || l.rule == "as" {
+				if l.rule == "_" || l.rule == "as" || l.rule == "catch" {
 					rule = quote(l.rule)
 				}
 			}
@@ -329,6 +344,95 @@ func (p *printer) chain(g *graph, s *gstep, indent int, main, branch bool) error
 		p.line(at, "}")
 		return nil
 	}
+}
+
+// catchIndent is where the catch of a step whose line is head, at indent, is
+// written: on the next line, under the step's name.
+func catchIndent(indent int, head string) int {
+	if strings.HasPrefix(head, "-> ") {
+		return indent + 5
+	}
+	return indent + 2
+}
+
+// catch prints error handler h as the catch of its step, at indent: its
+// options but errorStep, its id and its route. block ends it with the '{' of
+// the step's routes; a catch without a route then has an empty one, {}.
+func (p *printer) catch(g *graph, h *gstep, indent int, block bool) error {
+	line := "catch"
+	options := slices.DeleteFunc(slices.Clone(h.options), func(m member) bool { return m.key == "errorStep" })
+	if len(options) > 0 {
+		line += p.params(options, indent)
+	}
+	line += " as " + name(h.id)
+	after := ""
+	if block {
+		after = " {"
+	}
+	if len(h.outs) == 0 {
+		if block {
+			line += " {}"
+		}
+		p.line(indent, line+after)
+		return nil
+	}
+	p.line(indent, line+" {")
+	if err := p.chain(g, h.outs[0].target, indent+2, false, false); err != nil {
+		return err
+	}
+	p.line(indent, "}"+after)
+	return nil
+}
+
+// catches returns the error handlers that are printed as the catch of a step,
+// by step. They are the handlers at the start of the flow's list whose
+// errorStep is exactly the id of one step of the tree from the source (not of
+// an error route), each at a step after that of the one before it: lowering
+// writes the catches first, in the order of their steps, so that the printed
+// text reads back as the same list of handlers. The others print as on error.
+func catches(g *graph) map[*gstep]*gstep {
+	out := map[*gstep]*gstep{}
+	if g.source == nil {
+		return out
+	}
+	order := map[*gstep]int{}
+	var walk func(s *gstep)
+	walk = func(s *gstep) {
+		for s != nil {
+			if _, seen := order[s]; seen {
+				return // no tree; the printer reports it
+			}
+			order[s] = len(order)
+			if len(s.outs) != 1 {
+				for _, l := range s.outs {
+					walk(l.target)
+				}
+				return
+			}
+			s = s.outs[0].target
+		}
+	}
+	walk(g.source)
+	byID := map[string]*gstep{}
+	for _, s := range g.steps {
+		if byID[s.id] != nil {
+			byID[s.id] = &gstep{} // an id of two steps: in no order, so no catch
+			continue
+		}
+		byID[s.id] = s
+	}
+	last := -1
+	for _, h := range g.handlers {
+		id, _ := h.options.str("errorStep")
+		s := byID[id]
+		i, inTree := order[s]
+		if id == "" || strings.ContainsAny(id, "*?") || !inTree || i <= last {
+			break
+		}
+		out[s] = h
+		last = i
+	}
+	return out
 }
 
 // params prints a parameter list: on one line when it is short, otherwise one
@@ -501,6 +605,7 @@ type graph struct {
 	steps    []*gstep
 	source   *gstep
 	handlers []*gstep
+	catches  map[*gstep]*gstep // the handlers printed as the catch of a step, by step
 	seen     map[*gstep]bool
 }
 

@@ -100,7 +100,9 @@ Exit codes are 0 for orderly termination, 1 for startup/runtime/drain failure,
 and 2 for invalid arguments or service configuration.
 
 The optional monitoring listener provides `/livez`, `/readyz`, `/startupz`,
-`/status` and `/metrics`. It is read-only and unauthenticated; restrict network
+`/status`, `/metrics` and `/errors` (the last failures as JSON, oldest first;
+`?flow=<id>` and `?last=<n>` narrow it, see [Error registry](#error-registry)).
+It is read-only and unauthenticated; restrict network
 access. Readiness becomes false during shutdown, external producers stop, and
 internal consumers stay running until accepted work drains. The default 25s
 shutdown budget includes source cleanup and HTTP draining. At the deadline,
@@ -149,6 +151,7 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `stats`                  | Completed, failed and total messages per flow, with a total row         |
 | `stats <flow>`           | State, message counts, startup time and uptime of one flow              |
 | `status`                 | Show the number of flows and the message counts on one line             |
+| `errors [flow] [--last n] [--output text\|json]` | Table of the last failures, oldest first: time, flow, step, error class, the error handler that took it, how often the step was tried, the outcome (`handled` or `failed`) and the message id; `--output json` adds the error text and the full ids (see [Error registry](#error-registry)) |
 | `catalog`                | List the steps flows can use: name, type (source, action, router, sink), the Enterprise Integration Pattern it implements and description |
 | `catalog <step>`         | Describe a step, its pattern and its options (type, default, required), from its schema |
 | `init <flow.json> [--template hello\|timer\|file\|http] [--id name]` | Create a starter flow; never overwrite an existing file |
@@ -489,7 +492,9 @@ A file ending in `.dil` is DIL text; a name without an extension still means
 `.json`. `dif convert` converts a file between the two forms. The language
 reference, with its grammar and how each construct becomes DIL JSON, is
 [docs/dil-language.md](docs/dil-language.md); the examples are
-`testdata/hello.dil` and [`api/testdata/dil/`](api/testdata/dil/README.md).
+`testdata/hello.dil`, `testdata/examples/orders-catch.dil` (a `catch` at a
+step, see [Error handlers by error](#error-handlers-by-error)) and
+[`api/testdata/dil/`](api/testdata/dil/README.md).
 
 ## Core formats and mappings
 
@@ -754,6 +759,58 @@ has:
 `orderId` (unhandled, logged) and answers `payload refused` for a poisoned
 body (handled). `describe` lists every handler and what it matches on, never
 the patterns.
+
+In DIL text, the handler of one step is written at that step, with `catch`
+(see [Error handlers](docs/dil-language.md#error-handlers)):
+
+```text
+flow orders {
+  rest(method: "post", path: "/orders") as in
+    -> https:/charge(connection: "payments") as charge
+         catch(maximumRedeliveries: 3, redeliveryDelay: 500) { queue:failed-charges }
+    -> queue:orders
+
+  on error as fallback { deadletter }
+}
+```
+
+`charge` is tried 4 times in all, then the message goes to
+`queue:failed-charges`; a failure of any other step goes to `fallback`. A catch
+is an error step with `errorStep` set to its step's id, placed before the flow's
+handlers, so it wins: the catch at the step first, then the flow's handlers in
+the order written. `testdata/examples/orders-catch.dil` is this flow.
+
+#### Error registry
+
+Counters and events say that messages fail; the error registry says which. It
+keeps the last 1,000 failed and handled exchanges of the flows of a process
+(of an `api.Runtime`, for `dif run`), in memory, and drops the oldest. Each
+record has the time, flow, failing step, error class, error text (at most 500
+characters), the id of the error handler that took the failure (empty if none),
+how often the step was tried, the outcome (`handled`: an error route took it;
+`failed`: the message failed) and the message and correlation ids. It never
+holds the body or headers of the message. The error text comes from the step,
+so it may quote the failing system or an option of the step; the shell's table
+leaves it out.
+
+```text
+> errors orders --last 2
+
+TIME       FLOW     STEP     CLASS                       HANDLER    TRIES   OUTCOME   MESSAGE-ID
+────────────────────────────────────────────────────────────────────────────────────────────────
+09:14:02   orders   charge   *net.OpError                catch-1        4   handled   0f3a9c…
+09:15:40   orders   in       *definition.ContractError   fallback       1   handled   77b1d2…
+
+2 errors; use --output json for the error text and the full ids
+```
+
+The shell has `errors [flow] [--last n] [--output json]`, `dif run` serves the
+same records as JSON at `/errors` on its monitoring address (`?flow=` and
+`?last=`), and Go code calls `api.Errors(flow, last)` (flows loaded without a
+runtime) or `Runtime.Errors(flow, last)`. The registry is an `engine.Observer`
+(`engine.ErrorRegistry`); `engine.Observers` combines it with the observer of
+the [event](#events) sources. Messages that handle an event are not recorded,
+as they make no events.
 
 An error route can end in a **dead letter queue**: the `deadletter` step puts
 the message, with its `error.*` headers, on an in-memory queue, and another
@@ -1531,7 +1588,7 @@ does.
 | `flow.started`, `flow.paused`, `flow.resumed`, `flow.stopped` | the flow changes state; a stop event comes when the run has ended |
 | `source.failed` | the source of the flow failed |
 | `exchange.completed` | a message was processed to its end |
-| `exchange.handled` | a step failed and an error route took the message |
+| `exchange.handled` | a step failed and an error route took the message (the [error registry](#error-registry) records these and `exchange.failed`) |
 | `exchange.failed` | a message failed (no error route, or the handler is unhandled) |
 | `step.completed` | a step succeeded |
 | `step.failed` | a step failed (after retries exhaust) |

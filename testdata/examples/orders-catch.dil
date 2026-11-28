@@ -1,0 +1,18 @@
+# Error flow at the step: the charge is tried again three times, and if it
+# keeps failing the order goes to the failed-charges queue. A failure of any
+# other step goes to the dead letter channel. See "Error handlers" in
+# docs/dil-language.md.
+
+connection payments {
+  type: "https"
+  url: "https://payments.example/v1"
+}
+
+flow orders {
+  rest(method: "post", path: "/orders") as in
+    -> https:/charge(connection: "payments") as charge
+         catch(maximumRedeliveries: 3, redeliveryDelay: 500) { queue:failed-charges }
+    -> queue:orders
+
+  on error as fallback { deadletter }
+}

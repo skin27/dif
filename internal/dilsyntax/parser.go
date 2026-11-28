@@ -60,8 +60,8 @@ type Flow struct {
 	Handlers []*Handler
 }
 
-// Step is: [kind] uri [(option: value ...)] [as id] [{ branch ... }]. Only the
-// last step of a chain has a block.
+// Step is: [kind] uri [(option: value ...)] [as id] [catch] [{ branch ... }].
+// Only the last step of a chain has a block.
 type Step struct {
 	Pos        Pos
 	Kind       string // source, action, router or sink; empty when inferred
@@ -70,7 +70,8 @@ type Step struct {
 	Options    object
 	HasOptions bool
 	ID         string
-	HasID      bool // false: the id is generated
+	HasID      bool     // false: the id is generated
+	Catch      *Handler // the error handler of the step itself; nil if none
 	Block      bool
 	Branches   []*Branch
 }
@@ -85,7 +86,9 @@ type Branch struct {
 	Chain      []*Step
 }
 
-// Handler is an error handler: on error [(option: value ...)] [as id] [{ chain }].
+// Handler is an error handler: on error [(option: value ...)] [as id] [{ chain }],
+// or, at a step, catch [(option: value ...)] [as id] [{ chain }]. Pos is where
+// its keyword (on or catch) is.
 type Handler struct {
 	Pos        Pos
 	ID         string
@@ -151,9 +154,10 @@ func Parse(name string, src []byte) (*File, error) {
 }
 
 type parser struct {
-	toks  []token
-	i     int
-	depth int
+	toks    []token
+	i       int
+	depth   int
+	inRoute int // > 0 while reading the route of an error handler, where a step has no catch
 }
 
 func (p *parser) peek() token { return p.toks[p.i] }
@@ -318,10 +322,38 @@ func (p *parser) flow() (*Flow, error) {
 func (p *parser) handler() (*Handler, error) {
 	h := &Handler{Pos: p.next().pos}
 	p.next() // error
+	return h, p.handlerRest(h, false)
+}
+
+// catch reads the error handler of a step: catch [params] [as id] [{ chain }].
+// It takes the options of on error but errorStep, which is its step's id. An
+// empty route, {}, is no route: a router writes it to start its block after.
+func (p *parser) catch() (*Handler, error) {
+	t := p.next()
+	if p.inRoute > 0 {
+		return nil, p.errorf(t.pos, "a step of an error route cannot have a catch: a failure in an error route is not handled again")
+	}
+	h := &Handler{Pos: t.pos}
+	if err := p.handlerRest(h, true); err != nil {
+		return nil, err
+	}
+	for _, m := range h.Options {
+		if m.key == "errorStep" {
+			return nil, p.errorf(m.pos, "a catch takes the failures of its own step: it cannot set errorStep (use 'on error' for a pattern)")
+		}
+	}
+	if p.isWord("catch") {
+		return nil, p.errorf(p.peek().pos, "a step has at most one catch")
+	}
+	return h, nil
+}
+
+// handlerRest reads what follows the keyword of an error handler.
+func (p *parser) handlerRest(h *Handler, catch bool) error {
 	if p.peek().kind == tokLParen {
 		var err error
 		if h.Options, err = p.params("option"); err != nil {
-			return nil, err
+			return err
 		}
 		h.HasOptions = true
 	}
@@ -329,22 +361,28 @@ func (p *parser) handler() (*Handler, error) {
 		p.next()
 		id, err := p.name("an id after 'as'")
 		if err != nil {
-			return nil, err
+			return err
 		}
 		h.ID, h.HasID = id.text, true
 	}
 	if p.peek().kind == tokLBrace {
 		p.next()
+		if catch && p.peek().kind == tokRBrace {
+			p.next() // an empty route
+			return nil
+		}
+		p.inRoute++
 		route, err := p.chain()
+		p.inRoute--
 		if err != nil {
-			return nil, err
+			return err
 		}
 		h.Route = route
 		if _, err := p.expect(tokRBrace, "'}' to end the error route"); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return h, nil
+	return nil
 }
 
 // chain reads steps connected by ->. A step with a block ends the chain.
@@ -397,6 +435,13 @@ func (p *parser) step() (*Step, error) {
 		}
 		s.ID, s.HasID = id.text, true
 	}
+	// catch is a keyword only here, right after a step; where a step starts it
+	// is a step's name, as in "-> catch".
+	if p.isWord("catch") {
+		if s.Catch, err = p.catch(); err != nil {
+			return nil, err
+		}
+	}
 	if p.peek().kind == tokLBrace {
 		p.next()
 		s.Block = true
@@ -408,6 +453,9 @@ func (p *parser) step() (*Step, error) {
 			s.Branches = append(s.Branches, b)
 		}
 		p.next()
+		if p.isWord("catch") {
+			return nil, p.errorf(p.peek().pos, "a router's catch comes before its routes: write it before '{' (a branch rule named catch is quoted)")
+		}
 	}
 	return s, nil
 }

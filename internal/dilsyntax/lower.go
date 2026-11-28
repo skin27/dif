@@ -173,25 +173,48 @@ func lowerFlow(f *Flow, sm *SourceMap) (object, error) {
 		l.collect(h.Route)
 	}
 	l.chain(f.Chain, "", true)
+	// The catches of the steps come before the flow's handlers, so that they
+	// are tried first: each takes only the failures of its own step.
+	for _, c := range l.catches {
+		if strings.ContainsAny(c.step, "*?") {
+			return nil, errorAt(c.h.Pos, "a catch needs a step id without * or ?, which errorStep reads as a pattern: give the step another id with 'as'")
+		}
+		options := append(object{{key: "errorStep", val: c.step}}, c.h.Options...)
+		l.handler(c.h, "catch", options)
+	}
 	for _, h := range f.Handlers {
-		id := h.ID
-		if !h.HasID {
-			id = l.generate("error")
-		}
-		s := object{{key: "id", val: id}, {key: "type", val: "error"}, {key: "uri", val: "failedexchange"}}
-		sm.addStep(l.flow, id, h.Pos, "on", h.Options)
+		var options object
 		if h.HasOptions {
-			s = append(s, member{key: "options", val: h.Options})
+			options = h.Options
 		}
-		var link string
-		if h.Route != nil {
-			link = l.link()
-			s = append(s, member{key: "links", val: object{{key: "link", val: []any{object{{key: "id", val: link}, {key: "bound", val: "out"}}}}}})
-		}
-		l.steps = append(l.steps, s)
-		l.chain(h.Route, link, false)
+		l.handler(h, "on", options)
 	}
 	return append(out, member{key: "steps", val: object{{key: "step", val: l.steps}}}), nil
+}
+
+// handler appends error handler h, written with keyword (on or catch), with
+// its options (nil: none), and then its route.
+func (l *flowLowering) handler(h *Handler, keyword string, options object) {
+	id := h.ID
+	if !h.HasID {
+		base := "error"
+		if keyword == "catch" {
+			base = "catch"
+		}
+		id = l.generate(base)
+	}
+	s := object{{key: "id", val: id}, {key: "type", val: "error"}, {key: "uri", val: "failedexchange"}}
+	l.sm.addStep(l.flow, id, h.Pos, keyword, options)
+	if options != nil {
+		s = append(s, member{key: "options", val: options})
+	}
+	var link string
+	if h.Route != nil {
+		link = l.link()
+		s = append(s, member{key: "links", val: object{{key: "link", val: []any{object{{key: "id", val: link}, {key: "bound", val: "out"}}}}}})
+	}
+	l.steps = append(l.steps, s)
+	l.chain(h.Route, link, false)
 }
 
 type flowLowering struct {
@@ -199,8 +222,15 @@ type flowLowering struct {
 	counters map[string]int  // per base, the last number generated
 	links    int
 	steps    []any
-	sm       *SourceMap // nil: no map
-	flow     string     // the id of the flow, for sm
+	catches  []stepCatch // the catches of the chain's steps, in the order of the steps
+	sm       *SourceMap  // nil: no map
+	flow     string      // the id of the flow, for sm
+}
+
+// stepCatch is the catch of a step, and the id of the step.
+type stepCatch struct {
+	h    *Handler
+	step string
 }
 
 // collect takes the ids written in the chain, so that generated ids differ.
@@ -208,6 +238,12 @@ func (l *flowLowering) collect(chain []*Step) {
 	for _, s := range chain {
 		if s.HasID {
 			l.taken[s.ID] = true
+		}
+		if s.Catch != nil {
+			if s.Catch.HasID {
+				l.taken[s.Catch.ID] = true
+			}
+			l.collect(s.Catch.Route)
 		}
 		for _, b := range s.Branches {
 			l.collect(b.Chain)
@@ -275,6 +311,9 @@ func (l *flowLowering) chain(chain []*Step, in string, main bool) {
 		id := s.ID
 		if !s.HasID {
 			id = l.generate(idBase(s.URI))
+		}
+		if s.Catch != nil {
+			l.catches = append(l.catches, stepCatch{s.Catch, id})
 		}
 		var links []any
 		if in != "" {
