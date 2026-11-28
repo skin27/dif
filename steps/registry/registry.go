@@ -132,6 +132,17 @@ func (r *Registry) ValidateRedacted(n *flowdef.Node) error {
 	return err
 }
 
+// ResolvedOptions validates a node's options against its schema (applying URI
+// path, typed connection fields, and schema defaults) without decrypting
+// ENC(...) values or constructing a processor.
+func (r *Registry) ResolvedOptions(n *flowdef.Node) (stepdef.Params, error) {
+	_, params, err := r.parametersWithValues(n, false)
+	if err != nil {
+		return nil, err
+	}
+	return params, nil
+}
+
 func (r *Registry) parameters(n *flowdef.Node) (entry, stepdef.Params, error) {
 	return r.parametersWithValues(n, true)
 }
