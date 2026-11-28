@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"dif/api"
+	"dif/internal/catalogdocs"
 	names "dif/internal/suggest"
 )
 
@@ -39,13 +40,7 @@ func exampleArgument(args []string) []string {
 // tierSteps returns the steps of a tier; aliases are left out, as the step
 // they are another name of is listed.
 func tierSteps(steps []api.StepInfo, tier string) []api.StepInfo {
-	var out []api.StepInfo
-	for _, s := range steps {
-		if s.Tier == tier && s.AliasOf == "" {
-			out = append(out, s)
-		}
-	}
-	return out
+	return catalogdocs.TierSteps(steps, tier)
 }
 
 // suggestSteps returns the names of steps that name probably meant.
@@ -165,101 +160,8 @@ func stepText(s api.StepInfo, first int) string {
 	return text
 }
 
-// exchangeText says which exchanges a step supports as an endpoint: the
-// default first, marked so when the flow chooses one with the option exchange,
-// or the sender's choice when it supports both without it. "" when the step
-// declares none.
-func exchangeText(s api.StepInfo) string {
-	if len(s.Exchanges) == 0 {
-		return ""
-	}
-	if len(s.Exchanges) == 1 {
-		return s.Exchanges[0]
-	}
-	for _, o := range s.Options {
-		if o.Name == "exchange" {
-			return s.Exchanges[0] + " (default), " + strings.Join(s.Exchanges[1:], ", ") + "; option exchange"
-		}
-	}
-	return strings.Join(s.Exchanges, ", ") + " (the sender's choice)"
-}
-
-// capabilitiesText says what a step touches outside the process with its
-// default options.
-func capabilitiesText(s api.StepInfo) string {
-	switch {
-	case s.Capabilities == nil:
-		return "undeclared (a policy refuses the step)"
-	case len(s.Capabilities) == 0:
-		return "none (it touches nothing outside the process)"
-	}
-	return strings.Join(s.Capabilities, ", ") + " (with its default options)"
-}
-
-// effectText says what is known of what a step does to a message, with its
-// default options; "" when nothing is.
-func effectText(s api.StepInfo) string {
-	e := s.Effect
-	if e == nil {
-		return ""
-	}
-	var parts []string
-	if e.Needs != "" {
-		need := "needs a " + e.Needs + " body"
-		if e.Tolerant {
-			need += " (another gives a useless result)"
-		}
-		parts = append(parts, need)
-	}
-	switch {
-	case e.KeepsBody:
-		parts = append(parts, "keeps the body")
-	case e.Makes != "" && e.Media != "":
-		parts = append(parts, "makes a "+e.Makes+" body ("+e.Media+")")
-	case e.Makes != "":
-		parts = append(parts, "makes a "+e.Makes+" body")
-	}
-	if s.Kind != "source" {
-		switch e.Headers {
-		case "keep":
-			parts = append(parts, "keeps the other headers")
-		case "add":
-			parts = append(parts, "may add headers")
-		case "remove":
-			parts = append(parts, "may remove headers")
-		}
-	}
-	if e.Stops {
-		parts = append(parts, "drops the message")
-	} else if e.Reply {
-		parts = append(parts, "may choose the reply or end the message before the end of the flow")
-	}
-	return strings.Join(parts, "; ")
-}
-
-// defaultText is the default of an option as the catalog shows it.
-func defaultText(o api.OptionInfo) string {
-	switch {
-	case o.Default == "":
-		return `""`
-	case o.Default != nil:
-		return fmt.Sprint(o.Default)
-	}
-	return "-"
-}
-
-// valuesText is what values an option may have, when its schema restricts
-// them: its enum, or its minimum.
-func valuesText(o api.OptionInfo) string {
-	if len(o.Enum) > 0 {
-		values := make([]string, len(o.Enum))
-		for i, v := range o.Enum {
-			values[i] = fmt.Sprint(v)
-		}
-		return strings.Join(values, ", ")
-	}
-	if o.Minimum != nil {
-		return ">= " + strconv.FormatFloat(*o.Minimum, 'f', -1, 64)
-	}
-	return ""
-}
+func exchangeText(s api.StepInfo) string     { return catalogdocs.ExchangeText(s) }
+func capabilitiesText(s api.StepInfo) string { return catalogdocs.CapabilitiesText(s) }
+func effectText(s api.StepInfo) string       { return catalogdocs.EffectText(s) }
+func defaultText(o api.OptionInfo) string    { return catalogdocs.DefaultText(o) }
+func valuesText(o api.OptionInfo) string     { return catalogdocs.ValuesText(o) }
