@@ -1694,6 +1694,11 @@ In the `dil.core` of a document:
 - Several interceptors on a step run in the order they are declared. An
   interceptor does not intercept the steps another one added, nor the steps of
   an error route.
+- A step that calls a processor with `steps` is selected as one step, by the id
+  and the scheme (`processor`) of the call: advice `before` runs before its first
+  step, advice `after` after its last, with the duration of the whole block and
+  the call's id as `metadata.step.target`; `onError` runs for the step of the
+  block that fails (see [A step of several steps](docs/functions-language.md#a-step-of-several-steps)).
 - The steps it adds have ids that start with `intercept:` (`intercept:<name>:<step>`),
   show in the trail of a message and in `describe`, are marked as added by an
   interceptor in its JSON output, and have their capabilities enforced by any
@@ -2508,11 +2513,46 @@ when the checked-in pages differ. See [test/README.md](test/README.md).
 ## Typed functions and reusable actions
 
 DIL core supports scoped typed functions in `functions.function`, callable from
-Simple and difmap/1, and parameterized single-action definitions in
-`processors.processor`. Functions retain exact numbers and imported private scopes;
-processor arguments bind before action construction. See the
-[language reference](docs/functions-language.md) and
+Simple and difmap/1, and parameterized reusable steps in `processors.processor`:
+one `action`, or `steps`, several actions in a row. Functions retain exact numbers
+and imported private scopes; processor arguments bind before action construction.
+See the [language reference](docs/functions-language.md) and
 [runnable examples](api/testdata/functions/README.md).
+
+A processor with `steps` is a step assembled from blocks: a specialist writes the
+chain once and every flow uses it as one step, with one id and one `catch`.
+
+```text
+# library.dil
+processor intake-order {
+  parameters: [{name: "channel", type: "string", default: "web"}]
+  steps: [
+    {id: "check", uri: "jsonvalidator:ref:OrderInSchema"}
+    {id: "stamp", uri: "setheader", options: {name: "X-Channel", language: "constant", value: {$param: "channel"}}}
+    {id: "shape", uri: "mapper:ConfirmOrder"}
+  ]
+}
+
+# orders.dil
+import "library.dil" as lib
+
+flow web-orders {
+  rest(method: "post", path: "/orders") as in
+    -> processor:lib:intake-order(arguments: {channel: "web"}) as intake
+         catch(maximumRedeliveries: 2) { deadletter }
+    -> queue:orders
+}
+```
+
+DIF expands the call into the steps `intake/check`, `intake/stamp` and
+`intake/shape`, which the trail, `trace`, `describe`, the error registry and the
+capability manifest show; a policy checks each of them. The `catch` of `intake`
+takes a failure of any of them and retries only the step that failed; the steps
+before it are not run again and not undone. In a `test`, a mock of `intake` mocks
+the whole block and a mock of `intake/shape` one step; `dif debug --break intake`
+pauses before each. See [A step of several
+steps](docs/functions-language.md#a-step-of-several-steps) and the
+[runnable example](api/testdata/blocks/README.md).
 
 ## Typed connections
 

@@ -158,6 +158,16 @@ id with `as` to every step that something refers to (error handlers with
 `errorStep`, interceptors with `pointcut.steps`, flowlinks, logs you search).
 `dif convert` always writes the ids.
 
+A step that calls a processor with `steps` (`processor:<name>`) stands for
+several steps. They get the id of the call, a slash and their own id in the
+processor: the call `intake` becomes `intake/check`, `intake/stamp` and
+`intake/shape`, or `intake/1`, `intake/2`, ... for steps without an id. Those
+are the ids in the trail, in `trace`, `describe` and the error registry.
+`errorStep: "intake"`, and a `catch` at the call, take a failure of any of them;
+a diagnostic about one of them points at the call. A slash is still an ordinary
+character of an id: a step you name `a/b` is not part of a step `a`. See
+[A step of several steps](functions-language.md#a-step-of-several-steps).
+
 ### Routers and branches
 
 ```text
@@ -342,6 +352,16 @@ processor text {
   action: {uri: "setbody", options: {language: "constant", expression: {$param: "value"}}}
 }
 
+# A step of several steps: a flow calls it as one, processor:intake-order.
+processor intake-order {
+  parameters: [{name: "channel", type: "string", default: "web"}]
+  steps: [
+    {id: "check", uri: "jsonvalidator:ref:OrderInSchema"}
+    {id: "stamp", uri: "setheader", options: {name: "X-Channel", value: {$param: "channel"}}}
+    {id: "shape", uri: "mapper:ConfirmOrder"}
+  ]
+}
+
 message ValidOrder {
   body: '{"sku":"BOOK-1","quantity":2}'
   header Idempotency-Key: "idem-100"
@@ -354,6 +374,12 @@ A `store` is lowered to `dil.core.stores.store[]`: a named key-value store with
 last put; `0`, the default, keeps it) and `maxKeys` (`0`: 100,000). Steps use it
 as `store:rates` and expressions as `${store:rates:<key>}`; see the README's
 [Stores](../README.md#stores).
+
+A `processor` has one `action` or a list of `steps`. A flow uses either as one
+step, `-> processor:intake-order(arguments: {channel: "web"}) as intake`; the
+steps of a processor with `steps` become the steps `intake/check`,
+`intake/stamp` and `intake/shape` of the flow. Neither form needs syntax of its
+own. See [Reusable actions](functions-language.md#reusable-actions).
 
 The only sugar is the `header` line of a message, for `headers.header[]`; a
 message may instead have a `headers` field, not both.
