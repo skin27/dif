@@ -65,6 +65,7 @@ func Register(r *registry.Registry) error {
 		{"reply", stepdef.Sink, requestReply, newReplySink, nil},
 		{"topic", stepdef.Source, "Publish-Subscribe Channel", newTopicSource, nil},
 		{"event", stepdef.Source, "Publish-Subscribe Channel", newEventSource, nil},
+		{"subscribe", stepdef.Source, "Publish-Subscribe Channel", newSubscribeSource, nil},
 		{"googledrive", stepdef.Source, pollingConsumer, newDriveSource, nil},
 		{"ftp", stepdef.Source, pollingConsumer, newRemoteSource(ftpProtocol), nil},
 		{"ftps", stepdef.Source, pollingConsumer, newRemoteSource(ftpsProtocol), nil},
@@ -187,7 +188,7 @@ func Register(r *registry.Registry) error {
 			bindings = append(bindings, mapping.BindingKey)
 		case "service":
 			bindings = append(bindings, ChannelRuntimeKey, mapping.ServiceBindingKey)
-		case "queue", "topic", "event", "flowlink", "deadletter", "idempotent", "request", "reply":
+		case "queue", "topic", "event", "subscribe", "flowlink", "deadletter", "idempotent", "request", "reply":
 			bindings = append(bindings, ChannelRuntimeKey)
 		}
 		schema, err := schemas.ReadFile("schemas/" + b.name + "-" + b.kind + ".json")

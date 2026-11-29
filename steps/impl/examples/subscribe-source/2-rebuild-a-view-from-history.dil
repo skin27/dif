@@ -1,0 +1,43 @@
+# Build a view of what a step ever emitted
+#
+# customer-totals keeps a total per customer in a store. It is deployed
+# after orders, and orders is not changed for it: with from: "beginning" the
+# subscription reads the message history from the oldest order it retains,
+# so the view covers the orders that were processed before it existed. The
+# store is in memory, and the subscription has no name: the view is built
+# again from the history at every start. Run it in a service whose
+# configuration has channels.history.
+#
+# For a view that survives a restart, declare the store durable and give the
+# subscription a name, such as name: "customer-totals": it then continues
+# where it was instead of starting again. Every order comes at least once, in
+# order and one at a time, with the same Message-Id each time.
+
+store totals { }
+
+flow orders {
+  rest(method: "post", path: "/orders", exchange: "one-way") as in
+    -> setheader(name: "customerId", language: "simple", value: "${jq('.customer')}") as customer
+    -> setheader(name: "amount", language: "simple", value: "${jq('.amount')}") as enrich
+    -> log(showBody: true) as archive
+}
+
+flow customer-totals {
+  subscribe:orders/enrich(from: "beginning") as in
+    -> store:totals(operation: "get", key: "${header.customerId}", headerName: "total", default: "0") as current
+    -> setheader(name: "total", language: "simple", value: "${sum(${header.total},${header.amount})}") as add
+    -> store:totals(operation: "put", key: "${header.customerId}", value: "${header.total}") as save
+    -> log(showHeaders: true) as updated
+}
+
+test "the first order of a customer is its total" {
+  flow: "customer-totals"
+  input: {headers: {customerId: "C042", amount: "40"}}
+  expect: {headers: {total: "40"}}
+}
+
+test "an order names its customer and its amount" {
+  flow: "orders"
+  input: {body: `{"id":"S-2","customer":"C042","amount":25}`}
+  expect: {headers: {customerId: "C042", amount: "25"}}
+}

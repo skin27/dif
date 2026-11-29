@@ -7,8 +7,8 @@ import stepdef "dif/steps/definition"
 // stepdef.Definition.Channels). Each entry says, from the options alone, what
 // the constructed processor reports through LocalChannel and LocalTargets: a
 // test holds the two together. A name that the constructor refuses is no
-// channel. The flowlink, service and event steps are not here: their flows
-// are linked by flow id, service and event type.
+// channel. The flowlink, service, event and subscribe steps are not here:
+// their flows are linked by flow id, service, event type and step.
 var stepChannels = map[string]func(stepdef.Params) (string, []string){
 	"queue/source": func(p stepdef.Params) (string, []string) {
 		return channelKey("queue:", p["path"]), nil

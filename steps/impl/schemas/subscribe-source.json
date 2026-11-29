@@ -1,0 +1,47 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:subscribe-source",
+	"title": "subscribe source",
+	"description": "Receives every message that leaves a step of another flow, without that flow knowing: subscribe:<flow>/<step>. Without a name and with from: latest the subscription is live: it gets what leaves the step while its flow runs, at most once, and needs no message history. With a name, from: beginning, or both, it reads the message history from a position of its own, at least once and in order, one message at a time, and needs a service with channels.history. The message is a child of the one that left the step, with its body and headers as they were there and the headers subscription.flow, subscription.step, subscription.status and subscription.time.",
+	"type": "object",
+	"properties": {
+		"path": {
+			"title": "Step",
+			"description": "The step to subscribe to, from the URI: subscribe:<flow>/<step>, cut at the first slash; the id of the flow's source gives every message the flow receives",
+			"type": "string"
+		},
+		"flow": {
+			"title": "Flow id",
+			"description": "The id of the flow, instead of the URI (with step); needed for a flow id that holds a slash",
+			"type": "string",
+			"default": ""
+		},
+		"step": {
+			"title": "Step id",
+			"description": "The id of the step, instead of the URI (with flow)",
+			"type": "string",
+			"default": ""
+		},
+		"status": {
+			"title": "Status",
+			"description": "What to receive: completed (the messages that left the step; a router gives one per route it takes), failed (the messages as they were when the step failed, with the error.* headers) or any",
+			"type": "string",
+			"enum": ["completed", "failed", "any"],
+			"default": "completed"
+		},
+		"from": {
+			"title": "From",
+			"description": "Where a subscription without a saved position starts: latest (what leaves the step from now on) or beginning (the oldest message the history retains)",
+			"type": "string",
+			"enum": ["latest", "beginning"],
+			"default": "latest"
+		},
+		"name": {
+			"title": "Name",
+			"description": "Makes the position durable: the subscription continues after a restart where it was. Letters, digits, _, . and -; one name is one position in one stream",
+			"type": "string",
+			"default": ""
+		}
+	},
+	"additionalProperties": false
+}

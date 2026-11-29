@@ -95,6 +95,7 @@ Every other step: more protocols, formats and patterns.
 | Polling Consumer | [sftp](sftp.md) | source | Polls a directory of an SFTP server and produces a message for every file |
 | Polling Consumer | [smb](smb.md) | source | Polls a directory of an SMB server and produces a message for every file |
 | Publish-Subscribe Channel | [event](event.md) | source | Receives the events of the flows of this process: flow.started, flow.paused, flow.resumed, flow.stopped, source.failed, exchange.completed, exchange.handled, exchange.failed, step.completed and step.failed, or \* for all |
+| Publish-Subscribe Channel | [subscribe](subscribe.md) | source | Receives every message that leaves a step of another flow, without that flow knowing: subscribe:&lt;flow&gt;/&lt;step&gt; |
 | Request-Reply | [as2](as2.md) | action | Sends the body to a trading partner by AS2 (RFC 4130): compressed, signed and encrypted as as2MessageStructure says, in a POST to the partner, and checks the receipt (MDN) in the response |
 | Request-Reply | [as2](as2.md) | source | Receives documents by AS2 (RFC 4130): an HTTP server on serverPortNumber that decrypts, checks the signature, decompresses and makes a message of every document; the body is the document, with the headers AS2-From, AS2-To, AS2-Message-Id, Subject, file.name, AS2-Signed, AS2-Encrypted, AS2-Compressed and AS2-Signer |
 | Request-Reply | [graphql](graphql.md) | action | Posts a GraphQL query to an endpoint and replaces the body with the response; an error status fails the message |

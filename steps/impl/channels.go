@@ -18,6 +18,7 @@ type Channels struct {
 	mu     sync.Mutex
 	queues map[string]*memQueue
 	topics map[string]*memTopic
+	subs   subscriptions // of the subscribe sources: who listens to which step
 }
 
 func NewChannels(config channels.Config) (*Channels, error) {

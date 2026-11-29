@@ -31,6 +31,9 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	// contract the flow is bound to narrows them.
 	"https/source": httpsSourceEffect,
 	"rest/source":  fixed(stepdef.Effect{Headers: stepdef.HeadersAdd, Wire: stepdef.WireIn}),
+	// The headers of the message that left the step subscribed to, whatever
+	// they are, and those of the subscription.
+	"subscribe/source": subscribeEffect,
 
 	// Steps that leave the message as it is.
 	"log/action":                  fixed(keepAll),

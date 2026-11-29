@@ -33,7 +33,9 @@ var stepExchanges = map[string][]string{
 	// Channels whose publisher never waits.
 	"topic/source": oneWayOnly,
 	"event/source": oneWayOnly,
-	"reply/source": oneWayOnly, // the outcome of an asynchronous request; its requester has gone on
+	// A subscriber is not who the flow it listens to answers.
+	"subscribe/source": oneWayOnly,
+	"reply/source":     oneWayOnly, // the outcome of an asynchronous request; its requester has gone on
 	// AS2 always answers with an MDN, after the flow.
 	"as2/source": requestReplyOnly,
 	// A choice of the flow (option exchange): request-reply by default.
