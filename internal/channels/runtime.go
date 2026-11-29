@@ -25,6 +25,7 @@ type Config struct {
 	Topics          map[string]TopicConfig       `json:"topics,omitempty"`
 	Idempotency     map[string]IdempotencyConfig `json:"idempotency,omitempty"`
 	STOMP           *STOMPConfig                 `json:"stomp,omitempty"`
+	History         *HistoryConfig               `json:"history,omitempty"`
 }
 
 type QueueConfig struct {
@@ -196,6 +197,9 @@ func configure(c Config, openStorage bool) (*Runtime, error) {
 		r.topics[name] = &Topic{r: r, name: name, capacity: cfg.Capacity, served: cfg.Served}
 	}
 	if err := r.configureSTOMP(); err != nil {
+		return nil, err
+	}
+	if err := r.configureHistory(); err != nil {
 		return nil, err
 	}
 	// Copy the namespace map: callers may reuse or modify their Config after Open.

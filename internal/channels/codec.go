@@ -207,3 +207,23 @@ func decodeMessage(data []byte) (message.Message, error) {
 	m.ClearVars()
 	return m, nil
 }
+
+// EncodeValue encodes one message value (a body, a header, a metadata value)
+// with the type-preserving encoding of the channel journal. It fails for a
+// value of a type that encoding does not carry.
+func EncodeValue(v any) ([]byte, error) {
+	w, err := encodeValue(v, 0)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+// DecodeValue decodes a value EncodeValue encoded, with the type it had.
+func DecodeValue(data []byte) (any, error) {
+	var w value
+	if err := json.Unmarshal(data, &w); err != nil {
+		return nil, err
+	}
+	return decodeValue(w)
+}

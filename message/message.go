@@ -81,6 +81,13 @@ const (
 	// Child so parallel router branches never share a map.
 	Vars = MetadataPrefix + "vars"
 
+	// State is the id of the state of the message in the message history: of
+	// the last transition recorded for it. It is set only when history is on,
+	// is opaque outside internal/history, travels with the message through
+	// Copy, Child and durable channels, and is the parent of the next
+	// transition. See docs/message-history.md.
+	State = MetadataPrefix + "state"
+
 	// ExchangePattern is InOnly once the exchange of the message in its
 	// current flow is one-way: its sender, if it waits for a reply, gets one
 	// at once and the flow goes on without it. InOut, request-reply, is the
