@@ -58,11 +58,14 @@ func (o *eventObserver) Observe(e engine.Event) {
 // subscriber's buffer was full or the channels had failed.
 func (r *Runtime) DroppedEvents() int64 { return r.events.dropped.Load() }
 
-// newFlow wraps the runner of f, which reports its events to o and its
-// failures to errs.
-func newFlow(f *flowdef.Flow, onResult func(*Result, error), o *eventObserver, errs *engine.ErrorRegistry) *Flow {
+// newFlow wraps the runner of f, which reports its events to o, its failures
+// to errs and, if rec is not nil, the transitions of its messages to rec.
+func newFlow(f *flowdef.Flow, onResult func(*Result, error), o *eventObserver, errs *engine.ErrorRegistry, rec engine.Recorder) *Flow {
 	runner := engine.NewRunner(f, onResult)
 	runner.SetObserver(engine.Observers(o, errs))
+	if rec != nil {
+		runner.SetRecorder(rec)
+	}
 	return &Flow{Runner: runner}
 }
 

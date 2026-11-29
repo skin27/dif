@@ -462,7 +462,7 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 		if runtime != nil {
 			events, errs = runtime.events, runtime.errors
 		}
-		loaded.Flows = append(loaded.Flows, newFlow(f, callback, events, errs))
+		loaded.Flows = append(loaded.Flows, newFlow(f, callback, events, errs, runtime.recorderFor(f)))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
