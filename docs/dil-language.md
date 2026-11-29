@@ -96,12 +96,14 @@ Flow         = "flow" [ Name ] [ Params ] "{" { Chain | Handler } "}" .
 Handler      = "on" "error" [ Params ] [ "as" Name ] [ "{" Chain "}" ] .
 Chain        = Step { Link Step } .            (* a Step with a Block ends it *)
 Link         = "->" | "-[" Name "]" "->" .
-Step         = [ StepType ] Name [ Params ] [ "as" Name ] [ Catch ] [ Block ] .
+Step         = [ StepType ] Name [ Params ] [ "as" Name ] { Catch | Compensate } [ Block ] .
 StepType     = "source" | "action" | "router" | "sink" .
                                    (* only when a word or string follows *)
 Catch        = "catch" [ Params ] [ "as" Name ] [ "{" [ Chain ] "}" ] .
-                 (* not on a step of an error route; Params without errorStep;
+                 (* not on a step of an error or compensate route; Params without errorStep;
                     the first "{" after catch is its route, "{}" none *)
+Compensate   = "compensate" [ Params ] [ "as" Name ] "{" Chain "}" .
+                 (* not on a step of an error or compensate route; Params: retry options only *)
 Block        = "{" { Branch } "}" .
 Branch       = ( "_" | Name ) [ [ word ] string ] Link Chain .
 Params       = "(" { Field [ "," ] } ")" .
@@ -127,13 +129,14 @@ collection as an array.
 | `header Name: "v"` in a message | `{"name": "Name", "value": "v"}` in the message's `headers.header[]`; `header Name: simple "${...}"` adds `"language": "simple"` |
 | `integration I(f: v ...) { ... }` | `{"id": "I", "f": v, ..., "flows": {"flow": [...]}}` in `dil.integrations.integration[]`; its field `headers` is the default of its flows' `headers` option |
 | `flow F(...)` outside an integration | a flow of one integration without fields, placed where the first such flow is written |
-| `flow F(name: n, o: v ...)` | `{"id": "F", "name": n, "options": {"o": v, ...}, "steps": {"step": [...]}}`: `name` (and `id`) are the flow's own fields, every other parameter one of its `options` (`inputMessage`, `service`, `tenant`, `environment`, `version`, `concurrency`, `partitionBy`, `headers`, `history`, `resume`) |
+| `flow F(name: n, o: v ...)` | `{"id": "F", "name": n, "options": {"o": v, ...}, "steps": {"step": [...]}}`: `name` (and `id`) are the flow's own fields, every other parameter one of its `options` (`inputMessage`, `service`, `tenant`, `environment`, `version`, `concurrency`, `partitionBy`, `headers`, `history`, `resume`, `rollback`) |
 | `uri(o: v ...) as S` | a step `{"id": "S", "type": ..., "uri": "uri", "options": {"o": v, ...}}` |
 | `A -> B` | a link from `A` to `B`: an outbound link on `A` and an inbound link with the same generated id on `B` (`l1`, `l2`, ... per flow) |
 | `A -[F]-> B` | the same link, with `"format": "F"` on the outbound link |
 | `R { rule lang "expr" -> C ... }` | `R` gets one outbound link per branch, in the order written, with `rule`, `language`, `expression` and optional `format` (`-[F]->`) when not empty; each leads to the first step of its chain `C` |
 | `on error(o: v ...) as E { C }` | a step `{"id": "E", "type": "error", "uri": "failedexchange", "options": {...}}` whose outbound link leads to the first step of the error route `C` |
 | `S catch(o: v ...) as E { C }` | the same error step, with `"errorStep": "S"` (the id of the step, generated or not) before the options `o` |
+| `S compensate(o: v ...) as K { C }` | a `"compensate": {"id": "K", "options": {...}, "link": "lN"}` object on step `S`, where `lN` is the inbound link of the first step of compensation chain `C` |
 
 Steps are written in the order of the text: the chain from the source, each
 step before the routes that follow it, then the catches of the steps in the

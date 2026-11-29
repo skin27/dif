@@ -32,7 +32,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runDebugUtility(args, stdin, stdout, stderr)
 	case "mcp":
 		return runMCPCommand(args[1:], stdin, stdout, stderr)
-	case "version", "describe", "diagram", "catalog", "init", "convert", "export", "test", "trace", "explain", "history", "replay", "view":
+	case "version", "describe", "diagram", "catalog", "init", "convert", "export", "test", "trace", "explain", "history", "replay", "rollback", "view":
 		return runUtility(args, stdout, stderr)
 	case "--version":
 		return runUtility(append([]string{"version"}, args[1:]...), stdout, stderr)
@@ -73,6 +73,9 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 	}
 	if doc.name == "replay" {
 		return runReplayUtility(args, stdout, stderr)
+	}
+	if doc.name == "rollback" {
+		return runRollbackUtility(args, stdout, stderr)
 	}
 	if doc.name == "view" {
 		return runViewUtility(args, stdout, stderr)
@@ -503,6 +506,9 @@ func describeFlow(out io.Writer, info *api.FlowInfo) {
 	if info.Resume {
 		fmt.Fprintln(out, "RESUME: true")
 	}
+	if info.Rollback != "" {
+		fmt.Fprintf(out, "ROLLBACK: %s\n", info.Rollback)
+	}
 	if svc := info.Service; svc != nil {
 		fmt.Fprintf(out, "SERVICE: %s; pattern: %s; origin: %s\n", svc.Name, svc.ExchangePattern, svc.Origin)
 	}
@@ -529,6 +535,9 @@ func describeFlow(out io.Writer, info *api.FlowInfo) {
 		}
 		if svc := s.Service; svc != nil && s.Kind != "source" {
 			fmt.Fprintf(out, "SERVICE: %s; step: %s; pattern: %s; origin: %s\n", svc.Name, s.ID, svc.ExchangePattern, svc.Origin)
+		}
+		if c := s.Compensate; c != nil {
+			fmt.Fprintf(out, "COMPENSATE: %s; step: %s; retries: %d; delay: %d ms; route: %s\n", c.ID, s.ID, c.Redeliveries, c.DelayMillis, c.Target)
 		}
 	}
 	describeError := func(e *api.ErrorInfo) {

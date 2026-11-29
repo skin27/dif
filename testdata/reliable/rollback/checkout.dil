@@ -1,0 +1,32 @@
+# Checkout flow with automatic compensating rollback and store undo.
+# Orders that fail at ship automatically refund the charge, release the
+# warehouse reservation, and restore the local inventory store entry.
+
+store inventory {
+  durable: true
+}
+
+store rollback-log {
+  durable: true
+}
+
+flow checkout(history: true, rollback: "auto") {
+  rest(method: "post", path: "/checkout") as in
+    -> setheader(name: "sku", language: "simple", value: "${jq('.sku')}") as read-sku
+    -> setheader(name: "newQty", language: "simple", value: "${jq('.newQty')}") as read-qty
+    -> setheader(name: "allowShip", language: "simple", value: "${jq('.allowShip')}") as read-ship
+    -> store:inventory(operation: "put", key: "${header.sku}", value: "${header.newQty}", compensate: true) as reserve-local
+    -> setheader(name: "reservationId", language: "simple", value: "RES-${header.sku}") as reserve
+         compensate(maximumRedeliveries: 2, redeliveryDelay: 250) as undo-reserve {
+           store:rollback-log(operation: "put", key: "release:${header.Message-Id}", value: "${header.reservationId}:${header.rollback.mode}") as record-release
+             -> log(showHeaders: true) as release-warehouse
+         }
+    -> setheader(name: "chargeId", language: "simple", value: "CHG-${header.sku}") as charge
+         compensate as undo-charge {
+           store:rollback-log(operation: "put", key: "refund:${header.Message-Id}", value: "${header.chargeId}:${header.rollback.failedStep}") as record-refund
+             -> log(showHeaders: true) as refund-payment
+         }
+    -> simplevalidator(expression: "${header.allowShip} == 'yes'") as ship
+    -> setbody(language: "simple", expression: '{"status":"shipped","reservationId":"${header.reservationId}","chargeId":"${header.chargeId}"}') as reply
+    -> log as complete
+}

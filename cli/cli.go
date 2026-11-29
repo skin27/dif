@@ -242,6 +242,8 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 				con.fail("mcp runs as a top-level stdio server; start it from the command line: dif mcp [--root dir]")
 			case "replay":
 				con.say("%s", replayHint)
+			case "rollback":
+				con.say("%s", rollbackHint)
 			case "view":
 				handleShellView(rest, con)
 			case "load", "run":

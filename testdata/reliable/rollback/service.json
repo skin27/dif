@@ -1,0 +1,13 @@
+{
+  "files": [
+    "testdata/reliable/rollback/checkout.dil"
+  ],
+  "monitorAddress": "127.0.0.1:9090",
+  "shutdownTimeout": "10s",
+  "channels": {
+    "directory": "data/channels/rollback-example",
+    "history": {
+      "retention": 604800000
+    }
+  }
+}
