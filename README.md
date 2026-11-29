@@ -226,6 +226,7 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `errors [flow] [--last n] [--output text\|json]` | Table of the last failures, oldest first: time, flow, step, error class, the error handler that took it, how often the step was tried, the outcome (`handled` or `failed`) and the message id; `--output json` adds the error text and the full ids (see [Error registry](#error-registry)) |
 | `history [message-id] [--dir path \| --config file] [--at step \| --state id] [filters] [--output text\|json]` | Read the message history a service recorded: what happened to a message step by step and what each step changed, the message as it left a step or was in a state, or the transitions that match `--flow`, `--step`, `--status`, `--correlation`, `--since` and `--where key=value` (also top-level `dif history`, see [Message history](#message-history)); flows loaded in the shell are not recorded |
 | `replay` | Says how to replay messages: `dif replay` is a top-level command that asks a running service (`dif run`) to continue failed messages from its message history, see [Replay and resume](#replay-and-resume); the shell keeps no history |
+| `rollback` | Says how to roll back messages: `dif rollback` is a top-level command that asks a running service (`dif run`) to walk a message's durable history backward and run `compensate` routes in reverse order (`POST /rollback`, authenticated with `DIF_REPLAY_TOKEN`), see [Compensating rollback](#compensating-rollback) |
 | `catalog [--tier core\|extended]` | List the steps flows can use: name, type (source, action, router, sink), tier, the Enterprise Integration Pattern it implements and description; `--tier core` lists the steps to learn first (see [Step catalog](#step-catalog)) |
 | `catalog <step>`         | Describe a step: its pattern, tier, the exchanges it supports as an endpoint (see [Exchange patterns](#exchange-patterns)), its capabilities, the connections it takes, what the static checks know of its effect, its options (type, default, required, allowed values) and the titles of its examples |
 | `catalog <step> --example [n]` | Print example `n` (default 1) of the step as DIL text and nothing else: a complete flow with its own `test`, to save and run with `test` |
@@ -2491,6 +2492,54 @@ view customer-totals {
   are served behind `DIF_REPLAY_TOKEN`. `dif diagram` renders views as cylinder
   nodes linked from their source steps/flows, and `dif export` emits Camel
   comments and refuses with `--strict`.
+
+### Compensating rollback
+
+Steps can declare a `compensate` route (alongside or instead of `catch`) and
+`store` steps can set `compensate: true` to turn a flow's versioned state graph
+into a transactional Saga. Runnable example:
+[testdata/reliable/rollback](testdata/reliable/rollback/README.md).
+
+```dil
+flow checkout(history: true, rollback: "auto") {
+  rest(method: "post", path: "/checkout") as in
+    -> store:inventory(operation: "put", key: "${header.sku}", value: "${header.newQty}", compensate: true) as reserve-local
+    -> https:/reserve(connection: "warehouse") as reserve
+         compensate(maximumRedeliveries: 2, redeliveryDelay: 250) as undo-reserve {
+           https:/release(connection: "warehouse") as release-warehouse
+         }
+    -> https:/charge(connection: "payments") as charge
+         compensate as undo-charge {
+           https:/refund(connection: "payments") as refund-payment
+         }
+    -> https:/ship(connection: "shipping") as ship
+    -> log as complete
+}
+```
+
+- **Flow option `rollback`:** `"auto"` (default whenever any step has
+  `compensate`) automatically unwinds completed compensable steps in strict
+  reverse order (LIFO) when a step fails without a matching `catch` or
+  `on error` route. `"manual"` skips automatic rollback so operators trigger it
+  explicitly with `dif rollback`.
+- **Exact historical state & headers:** Each compensation route receives the
+  exact message state as it left the compensated step, plus `rollback.step`,
+  `rollback.failedStep`, `rollback.error`, `rollback.targetState`, and
+  `rollback.mode` (`"auto"` or `"manual"`). Compensation routes support retry
+  options (`maximumRedeliveries`, `redeliveryDelay`, `backoffMultiplier`,
+  `maximumRedeliveryDelay`) and perform best-effort unwind even if one
+  compensation fails.
+- **Automatic `store` undo:** `store:<name>(operation: "put" | "remove", ...,
+  compensate: true)` captures the prior key value (or absence) before mutating
+  the store and restores/removes it automatically on rollback.
+- **Immutable history & manual/post-crash `dif rollback`:** Rollback records
+  `compensating`, `compensated`, `compensation.failed`, `exchange.rolled_back`,
+  and `exchange.rollback_failed` transitions linking `joins` to the compensated
+  step's state id. `dif rollback <message-id> [--to <step>] [--flow <id>]
+  [--incomplete] [--force] [--dry-run] --address host:port` invokes
+  `POST /rollback` (behind `DIF_REPLAY_TOKEN`), reconstructing each step's
+  output state from durable history and skipping any step already recorded as
+  `compensated` for idempotent crash recovery.
 
 ### Flow links
 

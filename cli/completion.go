@@ -36,7 +36,7 @@ func completionSuggestions(line string) ([]string, error) {
 			choices = []string{"text", "json"}
 		case previous == "--to" && args[0] == "export":
 			choices = []string{camel.FormatYAML, camel.FormatXML}
-		case previous == "--to":
+		case previous == "--to" && args[0] == "convert":
 			choices = []string{"dil", "json", "yaml", "xml"}
 		case previous == "--queue-scheme":
 			choices = []string{camel.QueueSchemeSEDA, camel.QueueSchemeJMS, camel.QueueSchemeActiveMQ}
@@ -97,6 +97,8 @@ func completionSuggestions(line string) ([]string, error) {
 				choices = append(choices, "--dir", "--config", "--at", "--state", "--flow", "--step", "--status", "--correlation", "--since", "--where", "--last", "--all", "--output")
 			case "replay":
 				choices = append(choices, "--address", "--flow", "--status", "--incomplete", "--step", "--since", "--until", "--limit", "--from", "--state", "--after", "--set", "--unset", "--body", "--dry-run", "--force", "--timeout", "--output")
+			case "rollback":
+				choices = append(choices, "--address", "--flow", "--to", "--incomplete", "--force", "--dry-run", "--timeout", "--output")
 			}
 		case args[0] == "catalog":
 			for _, s := range api.StepCatalog() {

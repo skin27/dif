@@ -53,6 +53,9 @@ func validateIntegrationSteps(in dilIntegration) error {
 			return fmt.Errorf("integration %q: duplicate step id %q", group, s.ID)
 		}
 		stepIDs[s.ID] = true
+		if s.Compensate != nil {
+			return fmt.Errorf("integration %q step %s: a step of an error route cannot have a compensate", group, s.ID)
+		}
 		switch s.Type {
 		case "error":
 			h, link, err := errorHandler(s, nil)
@@ -171,6 +174,9 @@ func mergeIntegrationSteps(df *dilFlow, in dilIntegration) {
 		}
 		for _, id := range s.ErrorLinks {
 			usedLinkIDs[id] = true
+		}
+		if s.Compensate != nil && s.Compensate.Link != "" {
+			usedLinkIDs[s.Compensate.Link] = true
 		}
 	}
 	linkMap := map[string]string{}

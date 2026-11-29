@@ -36,6 +36,12 @@
 			"title": "Default",
 			"description": "get: simple expression for the value of a key that is not set; without it nothing changes",
 			"type": "string"
+		},
+		"compensate": {
+			"title": "Compensate",
+			"description": "put or remove: restore the prior value (or remove an added key) if the flow rolls back",
+			"type": "boolean",
+			"default": false
 		}
 	},
 	"required": ["operation", "key"],

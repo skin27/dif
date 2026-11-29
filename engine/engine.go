@@ -22,7 +22,8 @@ type Result struct {
 	Message  message.Message
 	Trail    []string // "kind:id" of every step the message passed, in order
 	Duration time.Duration
-	Err      error // the failure the error route handled; nil if no step failed
+	Err      error            // the failure the error route handled; nil if no step failed
+	Rollback *RollbackOutcome // non-nil when compensating rollback ran
 }
 
 // Headers the engine sets on a message it sends along the error route.
@@ -98,7 +99,7 @@ func executeWith(ctx context.Context, f *flowdef.Flow, msg message.Message, repl
 		replies.ctx = ctx
 	}
 	r := newRun(ctx, f, f.Source.Kind+":"+f.Source.ID, replies, stepObs, hist, tap) // the source produced msg
-	res, err := r.flow(ctx, f, msg)
+	res, err := r.flow(r.ctx, f, msg)
 	hist.settle(res, err) // before the sender gets the message
 	if replies != nil {
 		err = replies.deliverFinal(res, err)
@@ -116,9 +117,10 @@ func newRun(ctx context.Context, f *flowdef.Flow, first string, replies *replySt
 	if dbg != nil {
 		debugMu = &sync.Mutex{}
 	}
-	return &run{
+	r := &run{
 		ctx:      ctx,
 		flowID:   f.ID,
+		rollback: f.Rollback,
 		contract: f.Contract,
 		trail:    []string{first},
 		errh:     f.Error,
@@ -131,6 +133,11 @@ func newRun(ctx context.Context, f *flowdef.Flow, first string, replies *replySt
 		debugger: dbg,
 		debugMu:  debugMu,
 	}
+	if f.Rollback != RollbackModeManual {
+		r.comp = &compStack{}
+		r.ctx = stepdef.WithUndoRecorder(ctx, r.recordUndo)
+	}
+	return r
 }
 
 // checkOutput holds the outcome of an execution nobody waits for to the
@@ -229,10 +236,17 @@ func (r *run) finish(ctx context.Context, start time.Time, n *flowdef.Node, msg 
 		if err != nil {
 			handled, unhandled, herr := r.handle(ctx, err)
 			if herr != nil {
+				if rb := r.autoRollback(ctx, herr); rb != nil {
+					return &Result{Trail: r.trail, Duration: time.Since(start), Err: herr, Rollback: rb}, herr
+				}
 				return nil, herr
 			}
 			res := &Result{Message: handled, Trail: r.trail, Duration: time.Since(start), Err: err}
 			if unhandled {
+				if rb := r.autoRollback(ctx, err); rb != nil {
+					res.Trail = r.trail
+					res.Rollback = rb
+				}
 				return res, err // the error route ran, but the message still fails
 			}
 			return res, nil
@@ -261,7 +275,7 @@ func releaseWith(ctx context.Context, f *flowdef.Flow, at *flowdef.Node, msg mes
 	}
 	hist.begin(at, StatusReleased, msg)
 	tap.left(at, StatusReleased, msg, nil)
-	res, err := r.released(ctx, at, msg)
+	res, err := r.released(r.ctx, at, msg)
 	hist.settle(res, err)
 	return res, err
 }
@@ -343,6 +357,9 @@ func releasers(f *flowdef.Flow) []*flowdef.Node {
 		for _, onErr := range n.OnError {
 			walk(onErr)
 		}
+		if n.Compensate != nil {
+			walk(n.Compensate.Route)
+		}
 	}
 	walk(f.Source)
 	for _, h := range f.ErrorHandlers() {
@@ -353,26 +370,30 @@ func releasers(f *flowdef.Flow) []*flowdef.Node {
 
 // run is the state of one message execution (or one parallel branch).
 type run struct {
-	ctx         context.Context
-	flowID      string
-	contract    *flowdef.Contract
-	trail       []string
-	trailBase   []string                // read-only prefix inherited by parallel/detached sub-runs when debugging
-	errh        *flowdef.ErrorHandler   // the default error handler; nil if none
-	matched     []*flowdef.ErrorHandler // handlers for particular failures, tried before errh
-	replies     *replyState             // shared thread-safe reply coordinator; nil when nobody waits for a reply
-	stepObs     *stepObserver           // step-level event observer; nil when nobody listens
-	hist        *recording              // message history of the execution; nil when it is not recorded
-	tap         *tapRef                 // receives what leaves the steps; nil when the flow has no tap
-	full        bool                    // the next transition of this run is recorded whole: it starts a detached observer chain
-	trace       *Trace                  // opt-in step-diff tracer; nil when not tracing
-	debugger    Debugger                // opt-in step-through debugger; nil when not debugging
-	debugMu     *sync.Mutex             // serializes debugger callbacks across parallel branches
-	detached    bool                    // true inside detached wiretap, after or onError paths
-	origBody    any                     // entry body snapshot when a handler uses UseOriginalMessage
-	origHeaders map[string]any          // entry user headers snapshot when a handler uses UseOriginalMessage
-	hasOrig     bool
-	first       *firstState // set: the execution starts with a replay or a resume, not with a received message
+	ctx          context.Context
+	flowID       string
+	rollback     string // "", "auto", or "manual"
+	contract     *flowdef.Contract
+	trail        []string
+	trailBase    []string                // read-only prefix inherited by parallel/detached sub-runs when debugging
+	errh         *flowdef.ErrorHandler   // the default error handler; nil if none
+	matched      []*flowdef.ErrorHandler // handlers for particular failures, tried before errh
+	replies      *replyState             // shared thread-safe reply coordinator; nil when nobody waits for a reply
+	stepObs      *stepObserver           // step-level event observer; nil when nobody listens
+	hist         *recording              // message history of the execution; nil when it is not recorded
+	tap          *tapRef                 // receives what leaves the steps; nil when the flow has no tap
+	full         bool                    // the next transition of this run is recorded whole: it starts a detached observer chain
+	trace        *Trace                  // opt-in step-diff tracer; nil when not tracing
+	debugger     Debugger                // opt-in step-through debugger; nil when not debugging
+	debugMu      *sync.Mutex             // serializes debugger callbacks across parallel branches
+	detached     bool                    // true inside detached wiretap, after or onError paths
+	inCompensate bool                    // true while executing a compensation route
+	comp         *compStack              // shared execution-local compensation stack; nil when rollback is manual
+	pendingUndo  func(context.Context) error
+	origBody     any            // entry body snapshot when a handler uses UseOriginalMessage
+	origHeaders  map[string]any // entry user headers snapshot when a handler uses UseOriginalMessage
+	hasOrig      bool
+	first        *firstState // set: the execution starts with a replay or a resume, not with a received message
 }
 
 func hasOriginalMessageHandler(f *flowdef.Flow) bool {
@@ -883,6 +904,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 			if r.hist != nil { // the router chose its routes; route records where the message goes
 				r.hist.step(n, StatusCompleted, before, msg, r.takeFull(), r.detached, elapsed, nil, tries)
 			}
+			r.pushCompensation(n, msg)
 			r.tap.completed(n, msg) // nothing for a router: routed tells where its messages go
 			r.trail = append(r.trail, n.Kind+":"+n.ID)
 			return r.route(ctx, n, msg, routes, timed, start)
@@ -918,6 +940,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 		if r.hist != nil { // before the observers: their copies continue from this state
 			r.hist.step(n, StatusCompleted, before, msg, r.takeFull(), r.detached, elapsed, nil, tries)
 		}
+		r.pushCompensation(n, msg)
 		r.tap.completed(n, msg)
 		r.trail = append(r.trail, n.Kind+":"+n.ID)
 		if len(n.After) > 0 {
@@ -936,8 +959,12 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 // chosen again after every failure. It stops when ctx is done. It returns how
 // often it called do.
 func (r *run) retry(ctx context.Context, n *flowdef.Node, do func() error) (int, error) {
+	r.pendingUndo = nil
 	err := do()
 	if err == nil || (r.errh == nil && len(r.matched) == 0) {
+		if err != nil {
+			r.pendingUndo = nil
+		}
 		return 1, err
 	}
 	tries := 1
@@ -953,10 +980,15 @@ func (r *run) retry(ctx context.Context, n *flowdef.Node, do func() error) (int,
 		case <-t.C:
 		case <-ctx.Done():
 			t.Stop()
+			r.pendingUndo = nil
 			return tries, err
 		}
+		r.pendingUndo = nil
 		err = do()
 		tries++
+	}
+	if err != nil {
+		r.pendingUndo = nil
 	}
 	return tries, err
 }
@@ -1052,6 +1084,7 @@ func (r *run) loop(ctx context.Context, n *flowdef.Node, msg message.Message, l 
 			if r.hist != nil {
 				r.hist.step(n, StatusCompleted, nil, prev, false, r.detached, elapsed, nil, 1)
 			}
+			r.pushCompensation(n, prev)
 			r.tap.completed(n, prev)
 			return prev, nil
 		}
@@ -1196,20 +1229,27 @@ func (r *run) runRoutesParallel(ctx context.Context, n *flowdef.Node, msg messag
 				defer branchCancel()
 			}
 			sub := &run{
-				ctx:       branchCtx,
-				flowID:    r.flowID,
-				contract:  r.contract,
-				trailBase: baseTrail,
-				errh:      r.errh,
-				matched:   r.matched,
-				replies:   r.replies,
-				stepObs:   r.stepObs,
-				hist:      r.hist,
-				tap:       r.tap,
-				trace:     r.trace,
-				debugger:  r.debugger,
-				debugMu:   r.debugMu,
-				detached:  r.detached || route.Detached,
+				ctx:          branchCtx,
+				flowID:       r.flowID,
+				rollback:     r.rollback,
+				contract:     r.contract,
+				trailBase:    baseTrail,
+				errh:         r.errh,
+				matched:      r.matched,
+				replies:      r.replies,
+				stepObs:      r.stepObs,
+				hist:         r.hist,
+				tap:          r.tap,
+				trace:        r.trace,
+				debugger:     r.debugger,
+				debugMu:      r.debugMu,
+				detached:     r.detached || route.Detached,
+				inCompensate: r.inCompensate,
+				comp:         r.comp,
+			}
+			if sub.comp != nil && !sub.detached && !sub.inCompensate {
+				branchCtx = stepdef.WithUndoRecorder(branchCtx, sub.recordUndo)
+				sub.ctx = branchCtx
 			}
 			var out message.Message
 			var err error

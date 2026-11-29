@@ -21,8 +21,9 @@ type FlowInfo struct {
 	Source        string              `json:"source"`
 	Concurrency   int                 `json:"concurrency,omitempty"`
 	Partitioned   bool                `json:"partitioned,omitempty"`
-	History       *bool               `json:"history,omitempty"` // the flow's history option; nil if it has none
-	Resume        bool                `json:"resume,omitempty"`  // the flow's resume option
+	History       *bool               `json:"history,omitempty"`  // the flow's history option; nil if it has none
+	Resume        bool                `json:"resume,omitempty"`   // the flow's resume option
+	Rollback      string              `json:"rollback,omitempty"` // the flow's rollback option ("auto", "manual", or "")
 	Service       *ServiceInfo        `json:"service,omitempty"`
 	Steps         []NodeInfo          `json:"steps"`
 	Error         *ErrorInfo          `json:"error,omitempty"`
@@ -33,13 +34,14 @@ type FlowInfo struct {
 }
 
 type NodeInfo struct {
-	Processor *flowimpl.ProcessorInfo `json:"processor,omitempty"`
-	Mapping   *MapInfo                `json:"mapping,omitempty"`
-	Service   *ServiceInfo            `json:"service,omitempty"`
-	ID        string                  `json:"id"`
-	Kind      string                  `json:"kind"`
-	Step      string                  `json:"step"`
-	Links     []LinkInfo              `json:"links"`
+	Processor  *flowimpl.ProcessorInfo `json:"processor,omitempty"`
+	Mapping    *MapInfo                `json:"mapping,omitempty"`
+	Service    *ServiceInfo            `json:"service,omitempty"`
+	ID         string                  `json:"id"`
+	Kind       string                  `json:"kind"`
+	Step       string                  `json:"step"`
+	Links      []LinkInfo              `json:"links"`
+	Compensate *CompensationInfo       `json:"compensate,omitempty"`
 	// Interceptor is the step an interceptor added; empty for the flow's own steps.
 	Interceptor bool `json:"interceptor,omitempty"`
 	// Block is the id of the block the step is a step of: the call of a processor
@@ -70,6 +72,13 @@ type LinkInfo struct {
 	Rule     string `json:"rule,omitempty"`
 	Language string `json:"language,omitempty"`
 	Format   string `json:"format,omitempty"`
+}
+
+type CompensationInfo struct {
+	ID           string `json:"id"`
+	Redeliveries int    `json:"redeliveries"`
+	DelayMillis  int64  `json:"delayMillis"`
+	Target       string `json:"target"`
 }
 
 type ErrorInfo struct {
@@ -143,6 +152,7 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 		info.History = &on
 	}
 	info.Resume = f.Resume
+	info.Rollback = f.Rollback
 	if sb, ok := f.Source.Bindings[flowimpl.FlowServiceBindingKey].(*mapping.ServiceBinding); ok && sb != nil {
 		info.Service = cloneServiceInfo(sb.Plan.Info())
 	}
@@ -201,6 +211,18 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 		for _, target := range n.OnError {
 			node.Links = append(node.Links, LinkInfo{Target: target.ID, Rule: "onError"})
 		}
+		if n.Compensate != nil && n.Compensate.Route != nil {
+			if n.Compensate.ID == "" || ids[n.Compensate.ID] {
+				return fmt.Errorf("compensate id %q is empty or duplicated", n.Compensate.ID)
+			}
+			ids[n.Compensate.ID] = true
+			node.Compensate = &CompensationInfo{
+				ID:           n.Compensate.ID,
+				Redeliveries: n.Compensate.Redeliveries,
+				DelayMillis:  n.Compensate.RedeliveryDelay.Milliseconds(),
+				Target:       n.Compensate.Route.ID,
+			}
+		}
 		info.Steps = append(info.Steps, node)
 		entry := stepsForInspection(n)
 		for _, option := range entry.Options {
@@ -226,6 +248,11 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 		}
 		for _, onErr := range n.OnError {
 			if err := visit(onErr); err != nil {
+				return err
+			}
+		}
+		if n.Compensate != nil && n.Compensate.Route != nil {
+			if err := visit(n.Compensate.Route); err != nil {
 				return err
 			}
 		}

@@ -168,7 +168,10 @@ func runHistoryUtility(args []string, stdout, stderr io.Writer) int {
 	}
 	if f.CorrelationID == "" && f.Flow == "" && f.Step == "" && len(f.Status) == 0 && len(f.Where) == 0 {
 		// Nothing asked for: the exchanges, one line per message.
-		f.Status = []string{history.StatusExchangeCompleted, history.StatusExchangeHandled, history.StatusExchangeFailed}
+		f.Status = []string{
+			history.StatusExchangeCompleted, history.StatusExchangeHandled, history.StatusExchangeFailed,
+			history.StatusExchangeRolledBack, history.StatusExchangeRollbackFailed,
+		}
 	}
 	list, err := reader.Last(ctx, f, last)
 	if err != nil {
@@ -260,6 +263,16 @@ func (v historyView) timeline(messageID string, list []api.HistoryTransition, st
 			if end.Step != "" {
 				outcome += " at " + end.Step
 			}
+		case history.StatusExchangeRolledBack:
+			outcome = "ROLLED BACK"
+			if end.Step != "" {
+				outcome += " (failed at " + end.Step + ")"
+			}
+		case history.StatusExchangeRollbackFailed:
+			outcome = "ROLLBACK FAILED"
+			if end.Step != "" {
+				outcome += " (failed at " + end.Step + ")"
+			}
 		}
 		flow := "flow " + first.Flow
 		if first.Version != "" {
@@ -293,13 +306,27 @@ func (v historyView) detail(tr api.HistoryTransition, bodies map[string]int64) s
 		if tr.Note != "" {
 			parts = append(parts, tr.Note)
 		}
+	case tr.Status == history.StatusCompensating:
+		if len(tr.Joins) > 0 {
+			parts = append(parts, "from state "+tr.Joins[0])
+		}
+		if tr.Note != "" {
+			parts = append(parts, tr.Note)
+		} else if tr.Handler != "" {
+			parts = append(parts, tr.Handler)
+		}
+	case tr.Status == history.StatusCompensated:
+		if tr.Note != "" {
+			parts = append(parts, tr.Note)
+		}
+		parts = append(parts, "in "+durationText(tr.Duration))
 	case tr.Link >= 0:
 		parts = append(parts, fmt.Sprintf("link %d", tr.Link))
 	}
 	if tr.Status == history.StatusCaught && tr.Handler != "" {
 		parts = append(parts, "by "+tr.Handler)
 	}
-	if len(tr.Joins) > 0 {
+	if len(tr.Joins) > 0 && tr.Status != history.StatusCompensating && tr.Status != history.StatusCompensated && tr.Status != history.StatusCompensationFailed {
 		parts = append(parts, plural(len(tr.Joins), "joined state"))
 	}
 	if tr.Error != "" && !tr.End() {
@@ -310,6 +337,9 @@ func (v historyView) detail(tr api.HistoryTransition, bodies map[string]int64) s
 		parts = append(parts, text)
 	}
 	if tr.End() {
+		if tr.Note != "" {
+			parts = append(parts, tr.Note)
+		}
 		parts = append(parts, "in "+durationText(tr.Duration))
 	}
 	before, known := bodies[tr.Parent]
@@ -521,5 +551,7 @@ func readableMessage(m api.Message, all bool) map[string]any {
 var historyStatuses = []string{
 	history.StatusReceived, history.StatusReleased, history.StatusCompleted, history.StatusRouted, history.StatusGathered,
 	history.StatusFailed, history.StatusCaught, history.StatusReplayed, history.StatusResumed,
+	history.StatusCompensating, history.StatusCompensated, history.StatusCompensationFailed,
 	history.StatusExchangeCompleted, history.StatusExchangeHandled, history.StatusExchangeFailed,
+	history.StatusExchangeRolledBack, history.StatusExchangeRollbackFailed,
 }

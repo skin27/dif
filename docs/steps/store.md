@@ -17,6 +17,7 @@ Gets, puts or removes an entry of a store that dil.core.stores declares (store:&
 
 | Name | Type | Default | Required | Values | Description |
 |---|---|---|---|---|---|
+| `compensate` | boolean | `false` |  |  | put or remove: restore the prior value (or remove an added key) if the flow rolls back |
 | `default` | string |  |  |  | get: simple expression for the value of a key that is not set; without it nothing changes |
 | `headerName` | string |  |  |  | get: the header that gets the value; without it, the body does |
 | `key` | string |  | yes |  | Simple expression for the key, such as ${header.orderId}; 1 to 4096 bytes |

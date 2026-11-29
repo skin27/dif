@@ -261,7 +261,7 @@ func (w *Writer) Append(e Entry) string {
 	w.offset += size
 	w.inSegment++
 	w.records++
-	if e.Commit || e.Status == StatusFailed || len(w.buf) >= flushBytes {
+	if e.Commit || e.Status == StatusFailed || e.Status == StatusCompensated || e.Status == StatusCompensationFailed || len(w.buf) >= flushBytes {
 		w.flush()
 	}
 	target := w.written

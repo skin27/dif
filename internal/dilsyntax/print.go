@@ -335,10 +335,16 @@ func (p *printer) chain(g *graph, s *gstep, indent int, main, branch bool, inFor
 		}
 		head += " as " + name(s.id)
 		c := g.catches[s]
+		comp := s.comp
 		if !block {
 			p.line(at, head)
 			if c != nil {
 				if err := p.catch(g, c, catchIndent(at, head), false); err != nil {
+					return err
+				}
+			}
+			if comp != nil {
+				if err := p.compensate(g, comp, catchIndent(at, head), false); err != nil {
 					return err
 				}
 			}
@@ -349,19 +355,33 @@ func (p *printer) chain(g *graph, s *gstep, indent int, main, branch bool, inFor
 			s = s.outs[0].target
 			continue
 		}
-		if c != nil {
+		switch {
+		case c != nil && comp != nil:
+			p.line(at, head)
+			if err := p.catch(g, c, catchIndent(at, head), false); err != nil {
+				return err
+			}
+			if err := p.compensate(g, comp, catchIndent(at, head), true); err != nil {
+				return err
+			}
+		case c != nil:
 			p.line(at, head)
 			if err := p.catch(g, c, catchIndent(at, head), true); err != nil {
 				return err
 			}
-		} else {
+		case comp != nil:
+			p.line(at, head)
+			if err := p.compensate(g, comp, catchIndent(at, head), true); err != nil {
+				return err
+			}
+		default:
 			p.line(at, head+" {")
 		}
 		for _, l := range s.outs {
 			rule := "_"
 			if l.rule != "" {
 				rule = name(l.rule)
-				if l.rule == "_" || l.rule == "as" || l.rule == "catch" {
+				if l.rule == "_" || l.rule == "as" || l.rule == "catch" || l.rule == "compensate" {
 					rule = quote(l.rule)
 				}
 			}
@@ -422,6 +442,28 @@ func (p *printer) catch(g *graph, h *gstep, indent int, block bool) error {
 	p.line(indent, line+" {")
 	if err := p.chain(g, h.outs[0].target, indent+2, false, false, ""); err != nil {
 		return err
+	}
+	p.line(indent, "}"+after)
+	return nil
+}
+
+// compensate prints the compensating rollback route of a step at indent.
+// block ends it with the '{' of a router step's branches.
+func (p *printer) compensate(g *graph, c *gcomp, indent int, block bool) error {
+	line := "compensate"
+	if len(c.options) > 0 {
+		line += p.params(c.options, indent)
+	}
+	if c.id != "" {
+		line += " as " + name(c.id)
+	}
+	p.line(indent, line+" {")
+	if err := p.chain(g, c.target, indent+2, false, false, ""); err != nil {
+		return err
+	}
+	after := ""
+	if block {
+		after = " {"
 	}
 	p.line(indent, "}"+after)
 	return nil
@@ -656,7 +698,14 @@ type gstep struct {
 	id, typ, uri string
 	options      object // nil: none
 	outs         []*glink
+	comp         *gcomp
 	hasIn        bool
+}
+
+type gcomp struct {
+	id      string
+	options object // nil: none
+	target  *gstep
 }
 
 type glink struct {
@@ -676,7 +725,13 @@ func newGraph(f object, integration bool) (*graph, error) {
 		id   string
 		link *glink
 	}
+	type pendingComp struct {
+		from *gstep
+		id   string
+		comp *gcomp
+	}
 	var outs []pending
+	var compOuts []pendingComp
 	var allSteps []*gstep
 	var nonErrorSteps []*gstep
 	hasExplicitNonErrorLink := false
@@ -745,6 +800,35 @@ func newGraph(f object, integration bool) (*graph, error) {
 			default:
 				return nil, fmt.Errorf("step %q: a link's bound is not in or out", s.id)
 			}
+		}
+		if v, ok := o.get("compensate"); ok && v != nil {
+			co, ok := v.(object)
+			if !ok {
+				return nil, fmt.Errorf("step %q: compensate is not an object", s.id)
+			}
+			gc := &gcomp{}
+			if cid, present := co.get("id"); present && cid != nil {
+				text, ok := cid.(string)
+				if !ok {
+					return nil, fmt.Errorf("step %q: compensate id is not text", s.id)
+				}
+				gc.id = text
+			}
+			if copts, present := co.get("options"); present && copts != nil {
+				if gc.options, ok = copts.(object); !ok {
+					return nil, fmt.Errorf("step %q: compensate options is not an object", s.id)
+				}
+				if len(gc.options) == 0 {
+					gc.options = nil
+				}
+			}
+			clink, ok := co.str("link")
+			if !ok || clink == "" {
+				return nil, fmt.Errorf("step %q: compensate needs a link", s.id)
+			}
+			s.comp = gc
+			compOuts = append(compOuts, pendingComp{s, clink, gc})
+			hasExplicitNonErrorLink = true
 		}
 		allSteps = append(allSteps, s)
 	}
@@ -823,6 +907,12 @@ func newGraph(f object, integration bool) (*graph, error) {
 		}
 		if f := inFormat[o.id]; f != "" && o.link.format == "" {
 			o.link.format = f
+		}
+	}
+	for _, c := range compOuts {
+		c.comp.target = byIn[c.id]
+		if c.comp.target == nil {
+			return nil, fmt.Errorf("step %q: compensate link %q has no target", c.from.id, c.id)
 		}
 	}
 	if !integration && g.source == nil && len(g.steps) > 0 {

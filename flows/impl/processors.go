@@ -387,6 +387,9 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 		for _, id := range s.ErrorLinks {
 			usedLinks[id] = true
 		}
+		if s.Compensate != nil && s.Compensate.Link != "" {
+			usedLinks[s.Compensate.Link] = true
+		}
 	}
 	out := make(oneOrMany[dilStep], 0, len(df.Steps.Step))
 	for _, s := range df.Steps.Step {
@@ -560,7 +563,7 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 					usedLinks[link] = true
 					inner.Links.Link = append(inner.Links.Link, dilLink{ID: link, Bound: "out"})
 					ins = oneOrMany[dilLink]{{ID: link}}
-					inner.Type, inner.Measure, inner.AfterLinks, inner.WovenOut = flowdef.Action, false, nil, false
+					inner.Type, inner.Measure, inner.AfterLinks, inner.WovenOut, inner.Compensate = flowdef.Action, false, nil, false, nil
 				}
 				inner.BlockErrorLinks = nil
 			}

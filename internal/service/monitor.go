@@ -51,6 +51,7 @@ func (s *Service) Handler() http.Handler {
 	s.mu.RUnlock()
 	if token != "" {
 		mux.HandleFunc("/replay", func(w http.ResponseWriter, r *http.Request) { s.serveReplay(w, r, token) })
+		mux.HandleFunc("/rollback", func(w http.ResponseWriter, r *http.Request) { s.serveRollback(w, r, token) })
 		mux.HandleFunc("/views", func(w http.ResponseWriter, r *http.Request) { s.serveViewsList(w, r, token) })
 		mux.HandleFunc("/views/", func(w http.ResponseWriter, r *http.Request) { s.serveViewQuery(w, r, token) })
 	}

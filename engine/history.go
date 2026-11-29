@@ -11,20 +11,25 @@ import (
 
 // Statuses of a Transition.
 const (
-	StatusReceived  = "received"  // the message entered the flow at its source
-	StatusReleased  = "released"  // a step passed on a message by itself (a stepdef.Releaser)
-	StatusCompleted = "completed" // the step ran; for a router: it chose its routes
-	StatusRouted    = "routed"    // a router sent the message along link Link
-	StatusGathered  = "gathered"  // a router combined the outcomes of its routes
-	StatusFailed    = "failed"    // the step failed, after Attempts tries
-	StatusCaught    = "caught"    // error handler Step took the failure: the message as it enters the error route
-	StatusReplayed  = "replayed"  // a replay made the message enter the flow at Step, or (Link 0) after it
-	StatusResumed   = "resumed"   // a redelivered message continues after Step, where an execution before it got to
+	StatusReceived           = "received"            // the message entered the flow at its source
+	StatusReleased           = "released"            // a step passed on a message by itself (a stepdef.Releaser)
+	StatusCompleted          = "completed"           // the step ran; for a router: it chose its routes
+	StatusRouted             = "routed"              // a router sent the message along link Link
+	StatusGathered           = "gathered"            // a router combined the outcomes of its routes
+	StatusFailed             = "failed"              // the step failed, after Attempts tries
+	StatusCaught             = "caught"              // error handler Step took the failure: the message as it enters the error route
+	StatusReplayed           = "replayed"            // a replay made the message enter the flow at Step, or (Link 0) after it
+	StatusResumed            = "resumed"             // a redelivered message continues after Step, where an execution before it got to
+	StatusCompensating       = "compensating"        // compensation of Step started
+	StatusCompensated        = "compensated"         // Step was compensated successfully
+	StatusCompensationFailed = "compensation.failed" // compensation of Step failed
 
 	// The end of an execution; the same texts as the exchange events.
-	StatusExchangeCompleted = string(stepdef.EventExchangeCompleted)
-	StatusExchangeHandled   = string(stepdef.EventExchangeHandled)
-	StatusExchangeFailed    = string(stepdef.EventExchangeFailed)
+	StatusExchangeCompleted      = string(stepdef.EventExchangeCompleted)
+	StatusExchangeHandled        = string(stepdef.EventExchangeHandled)
+	StatusExchangeFailed         = string(stepdef.EventExchangeFailed)
+	StatusExchangeRolledBack     = "exchange.rolled_back"
+	StatusExchangeRollbackFailed = "exchange.rollback_failed"
 )
 
 // maxJoins bounds the states a Transition names as joined.
@@ -252,10 +257,94 @@ func (h *recording) caught(eh *flowdef.ErrorHandler, before, after message.Messa
 		Handler: eh.ID, Time: time.Now(), Before: before, After: after})
 }
 
+func targetJoins(targetState string) []string {
+	if targetState == "" {
+		return nil
+	}
+	return []string{targetState}
+}
+
+// compensating records that compensation of step n started, carrying the
+// reconstructed post-step message state (after) as a snapshot. When h has no
+// execution yet (manual rollback), this transition starts the execution.
+func (h *recording) compensating(n *flowdef.Node, handler, parent, targetState string, after message.Message, note string) string {
+	if h == nil {
+		return ""
+	}
+	if h.exec == "" && after != nil && h.id.message == "" {
+		text := func(key string) string { s, _ := after[key].(string); return s }
+		h.id = exchangeIdentity{text(message.MessageID), text(message.CorrelationID), text(message.TraceID)}
+	}
+	id := h.record(Transition{
+		Parent: parent, Joins: targetJoins(targetState),
+		Step: n.ID, Kind: n.Kind, URI: n.URI, Link: -1,
+		Status: StatusCompensating, Handler: handler, Note: note,
+		Time: time.Now(), After: after, Full: true,
+		MessageID: h.id.message, CorrelationID: h.id.correlation, TraceID: h.id.trace,
+	})
+	if h.exec == "" {
+		if id == "" {
+			h.rec = nil
+		} else {
+			h.exec = id
+		}
+	}
+	if id != "" {
+		h.last = id
+	}
+	return id
+}
+
+// compensated records that step n was compensated successfully.
+func (h *recording) compensated(n *flowdef.Node, handler, parent, targetState string, d time.Duration, attempts int, after message.Message, note string) string {
+	if h == nil {
+		return ""
+	}
+	id := h.record(Transition{
+		Parent: parent, Joins: targetJoins(targetState),
+		Step: n.ID, Kind: n.Kind, URI: n.URI, Link: -1,
+		Status: StatusCompensated, Handler: handler, Attempts: attempts, Note: note,
+		Time: time.Now().Add(-d), Duration: d, After: after,
+		MessageID: h.id.message, CorrelationID: h.id.correlation, TraceID: h.id.trace,
+	})
+	if id != "" {
+		h.last = id
+	}
+	return id
+}
+
+// compensationFailed records that compensating step n failed.
+func (h *recording) compensationFailed(n *flowdef.Node, handler, parent, targetState string, d time.Duration, attempts int, err error, note string) string {
+	if h == nil {
+		return ""
+	}
+	t := Transition{
+		Parent: parent, Joins: targetJoins(targetState),
+		Step: n.ID, Kind: n.Kind, URI: n.URI, Link: -1,
+		Status: StatusCompensationFailed, Handler: handler, Attempts: attempts, Note: note,
+		Time: time.Now().Add(-d), Duration: d,
+		MessageID: h.id.message, CorrelationID: h.id.correlation, TraceID: h.id.trace,
+	}
+	if err != nil {
+		t.Error, t.ErrorClass = truncate(err.Error(), maxErrorText), errorClass(err)
+	}
+	id := h.record(t)
+	if id != "" {
+		h.last = id
+	}
+	return id
+}
+
 // settle notes the state the execution ended in, from its outcome. It reads
 // the message of the outcome, so it is called before a sender gets that.
 func (h *recording) settle(res *Result, err error) {
 	if h == nil {
+		return
+	}
+	if res != nil && res.Rollback != nil {
+		if res.Rollback.LastState != "" {
+			h.last = res.Rollback.LastState
+		}
 		return
 	}
 	var se *StepError
@@ -272,16 +361,23 @@ func (h *recording) settle(res *Result, err error) {
 }
 
 // end records how the execution ended: completed, handled by an error route,
-// or failed. It changes nothing in the message and reads none. An execution
-// without this transition is in flight, or was interrupted.
-func (h *recording) end(res *Result, err error, started time.Time) {
+// rolled back, or failed. It changes nothing in the message and reads none.
+// An execution without this transition is in flight, or was interrupted.
+func (h *recording) end(res *Result, err error, started time.Time) string {
 	if h == nil || h.exec == "" {
-		return
+		return ""
 	}
 	t := Transition{Parent: h.last, Link: -1, Status: StatusExchangeCompleted, Time: started, Duration: time.Since(started),
 		MessageID: h.id.message, CorrelationID: h.id.correlation, TraceID: h.id.trace}
 	cause := err
 	switch {
+	case res != nil && res.Rollback != nil:
+		if res.Rollback.Failed > 0 {
+			t.Status = StatusExchangeRollbackFailed
+		} else {
+			t.Status = StatusExchangeRolledBack
+		}
+		t.Note = res.Rollback.Note
 	case err != nil:
 		t.Status = StatusExchangeFailed
 	case res != nil && res.Err != nil:
@@ -295,5 +391,9 @@ func (h *recording) end(res *Result, err error, started time.Time) {
 		}
 		t.Error, t.ErrorClass = truncate(cause.Error(), maxErrorText), errorClass(cause)
 	}
-	h.record(t)
+	id := h.record(t)
+	if id != "" && res != nil && res.Rollback != nil {
+		res.Rollback.LastState = id
+	}
+	return id
 }

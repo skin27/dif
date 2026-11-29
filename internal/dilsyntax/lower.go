@@ -287,6 +287,12 @@ func (l *flowLowering) collect(chain []*Step) {
 			}
 			l.collect(s.Catch.Route)
 		}
+		if s.Compensate != nil {
+			if s.Compensate.HasID {
+				l.taken[s.Compensate.ID] = true
+			}
+			l.collect(s.Compensate.Route)
+		}
 		for _, b := range s.Branches {
 			l.collect(b.Chain)
 		}
@@ -397,7 +403,25 @@ func (l *flowLowering) chain(chain []*Step, in string, main bool) {
 		if links != nil {
 			o = append(o, member{key: "links", val: object{{key: "link", val: links}}})
 		}
+		var compLink string
+		if s.Compensate != nil {
+			cid := s.Compensate.ID
+			if !s.Compensate.HasID {
+				cid = l.generate("compensate")
+			}
+			compLink = l.link()
+			compObj := object{{key: "id", val: cid}}
+			if s.Compensate.HasOptions && len(s.Compensate.Options) > 0 {
+				compObj = append(compObj, member{key: "options", val: s.Compensate.Options})
+			}
+			compObj = append(compObj, member{key: "link", val: compLink})
+			o = append(o, member{key: "compensate", val: compObj})
+			l.sm.addStep(l.flow, cid, s.Compensate.Pos, "compensate", s.Compensate.Options)
+		}
 		l.steps = append(l.steps, o)
+		if s.Compensate != nil {
+			l.chain(s.Compensate.Route, compLink, false)
+		}
 		for j, b := range s.Branches {
 			l.chain(b.Chain, routes[j], false)
 		}

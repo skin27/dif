@@ -31,6 +31,7 @@ type Node struct {
 	LinkValidators []func(context.Context, message.Message) error // optional per-link format validators, parallel to Next; nil when no outbound link declares a format
 	After          []*Node                                        // detached observer chains run immediately after this step succeeds
 	OnError        []*Node                                        // detached observer chains run when this step fails, before flow error handling
+	Compensate     *Compensation                                  // compensating rollback route run in reverse order when a later step fails; nil if none
 	Measure        bool                                           // when true, the engine records metadata.step.duration (ms) and metadata.step.target after this step
 	Block          string                                         // the id of the block the step is one of several steps of: a step made of steps; "" if it is in none
 	Processor      stepdef.Processor                              // the step's processor
@@ -71,6 +72,24 @@ type Flow struct {
 	// (message.Inbound), unless the step names them. False, the default, sends
 	// them: the headers of the flow are open.
 	ScopedHeaders bool
+
+	// Rollback controls compensating rollback when a step fails without a
+	// matching error handler: "" or "auto" unwinds completed compensable steps
+	// automatically in reverse order; "manual" skips automatic rollback so
+	// operators trigger it explicitly.
+	Rollback string
+}
+
+// Compensation is a step's compensating rollback route, run in reverse order
+// with the message state as it left the compensated step when a later step
+// fails (in auto mode) or when an operator invokes manual rollback.
+type Compensation struct {
+	ID              string        // compensation id, for history and trail
+	Route           *Node         // first step of the compensation route
+	Redeliveries    int           // times a failing compensation route is retried
+	RedeliveryDelay time.Duration // wait before each retry
+	Backoff         float64       // multiplies delay of each retry (1 or less: constant)
+	MaxDelay        time.Duration // upper bound on retry delay (0: unbounded)
 }
 
 // Contract holds DSL-neutral service contract callbacks enforced by the engine.
