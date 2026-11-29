@@ -220,10 +220,17 @@ message 0c2b6bf32dc47888481dd3771680b698   flow replay-orders v1   COMPLETED   2
 the order in the queue.) Replaying again finds nothing left to do: `No
 messages to replay.`, and `dif replay <message-id> --address 127.0.0.1:9090`
 says that the message was replayed already. To replay one order from another
-step, name the step: `dif replay <message-id> --address 127.0.0.1:9090 --flow
-replay-orders --from charge --force` charges it a second time (`--force`,
-because its last execution completed; `--flow`, because the message was in
-two flows).
+step, name the step:
+
+```text
+go run ./cmd/dif replay <message-id> --address 127.0.0.1:9090 --flow replay-orders --from charged --force --set approved=yes
+```
+
+That order enters at `charged`, with the message as it was before that step in
+its first delivery, and is charged a second time: `archive` logs it with
+`charges=2`. `--force` is needed because its last execution completed,
+`--flow` because the message was in two flows, and `--set` because the message
+of that early state does not have the header yet.
 
 Without `DIF_REPLAY_TOKEN` the service has no `/replay` at all (the command
 says so), and the monitoring listener is read-only. The three dead letters

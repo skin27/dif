@@ -70,16 +70,17 @@ func (s *Service) replayRunner(id string) (*engine.Runner, error) {
 // serveReplay answers POST /replay: it replays the messages a JSON
 // api.ReplayRequest selects and returns the api.ReplayReport. It is the one
 // route of the monitor that changes anything, and it exists only when a
-// replay token is configured: the request must carry it as a bearer token.
-func (s *Service) serveReplay(w http.ResponseWriter, r *http.Request) {
+// replay token is configured: the request must carry that token as a bearer
+// token.
+func (s *Service) serveReplay(w http.ResponseWriter, r *http.Request, token string) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "replay takes a POST", http.StatusMethodNotAllowed)
 		return
 	}
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(s.replayToken)) != 1 {
+	given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || subtle.ConstantTimeCompare([]byte(given), []byte(token)) != 1 {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="dif replay"`)
 		http.Error(w, "a replay needs the replay token: Authorization: Bearer <token>", http.StatusUnauthorized)
 		return

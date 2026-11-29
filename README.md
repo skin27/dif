@@ -1884,7 +1884,16 @@ snapshot that transition stores, as every other value of the message is).
 A state that the history stored without one of its values (a body larger than
 `maxValueBytes`, a value of a type it cannot store) is refused: the message
 cannot be put together whole. Executions whose first transition is no longer
-kept are not seen at all.
+kept are not seen at all. Every request reads the retained history once, to
+find the last execution of each message: there is no index, so on a large
+history a replay takes as long as a search of it does.
+
+Two things a replay cannot know. A step whose outbound link refused the
+message (a typed link format) is recorded as failed although its processor
+ran: the replay enters at that step and runs it again; enter after it with
+`--from <step> --after` when that is not wanted. And the copy of a message
+that a wiretap, a split or a topic sent elsewhere before the failure was sent
+then; a replay from before that step sends it again.
 
 `--incomplete` deserves care. The history is not transactional with the steps
 or with the queues: an execution without an end may have done more than was

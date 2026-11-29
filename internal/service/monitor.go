@@ -47,10 +47,10 @@ func (s *Service) snapshot() (ready, started, stopping bool, flows []engine.Flow
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.mu.RLock()
-	replay := s.replayToken != ""
+	token := s.replayToken
 	s.mu.RUnlock()
-	if replay {
-		mux.HandleFunc("/replay", s.serveReplay)
+	if token != "" {
+		mux.HandleFunc("/replay", func(w http.ResponseWriter, r *http.Request) { s.serveReplay(w, r, token) })
 	}
 	for _, path := range []string{"/livez", "/readyz", "/startupz"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
