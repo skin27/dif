@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"dif/message"
@@ -623,7 +624,7 @@ func newMatcher(f Filter) *matcher {
 		}
 	}
 	for k := range f.Where {
-		if plain(k) {
+		if plain(k) && !strings.ContainsRune(k, '.') {
 			mt.where = append(mt.where, []byte(`"`+k+`"`))
 		}
 	}
@@ -685,21 +686,34 @@ func (mt *matcher) transition(pos, next Position, m *meta, data []byte) (Transit
 	return t, err == nil, err
 }
 
-// setAll reports whether the changes set every key of where to its value.
+// setAll reports whether the changes set every key of where to its value,
+// including nested fields set by OpPatch (as "<key>.<path>").
 func setAll(cs []change, where map[string]string) bool {
-	found := 0
+	matched := map[string]bool{}
 	for _, c := range cs {
-		want, ok := where[c.Key]
-		if !ok || c.Op != OpSet || c.Value == nil {
-			continue
+		if want, ok := where[c.Key]; ok && c.Op == OpSet && c.Value != nil {
+			pub, err := publicChanges([]change{c})
+			if err != nil || valueText(pub[0].Value) != want {
+				return false
+			}
+			matched[c.Key] = true
 		}
-		pub, err := publicChanges([]change{c})
-		if err != nil || valueText(pub[0].Value) != want {
-			return false
+		if c.Op == OpPatch {
+			for _, p := range c.Patch {
+				fullPath := c.Key + "." + p.Path
+				want, ok := where[fullPath]
+				if !ok || p.Op != OpSet || p.Value == nil {
+					continue
+				}
+				v, err := decodePatchValue(p.Value)
+				if err != nil || valueText(v) != want {
+					return false
+				}
+				matched[fullPath] = true
+			}
 		}
-		found++
 	}
-	return found == len(where)
+	return len(matched) == len(where)
 }
 
 // ParseSince reads a point in time as a search takes it: how long ago, as a
