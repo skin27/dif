@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"dif/api"
+	"dif/message"
 	stepdef "dif/steps/definition"
 )
 
@@ -233,5 +236,88 @@ func TestWatchKeepsALiveSubscription(t *testing.T) {
 	w.stop()
 	if n := watched.Load(); n == 0 || n > produced.Load() {
 		t.Errorf("the subscriber got %d of %d messages", n, produced.Load())
+	}
+}
+
+// slowAction counts, after a pause the test sets.
+type slowAction struct {
+	count *atomic.Int64
+	pause *atomic.Int64 // nanoseconds
+}
+
+func (a slowAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
+	time.Sleep(time.Duration(a.pause.Load()))
+	a.count.Add(1)
+	return m, nil
+}
+
+// TestServiceStopsWhileASubscriptionCatchesUp: a subscription with a
+// position has the whole history as its backlog. A service that stops does
+// not wait for it to read all of that, and live subscriptions get what the
+// flows left before they stop; started again, the subscription with a
+// position continues where it was, and delivers every message once.
+func TestServiceStopsWhileASubscriptionCatchesUp(t *testing.T) {
+	const orders = 120
+	dir, data := t.TempDir(), t.TempDir()
+	var viewed, lived, pause atomic.Int64
+	pause.Store(int64(20 * time.Millisecond)) // the whole backlog would take 2.4s
+	source := register(t, stepdef.Source, burstSource(orders))
+	pass := register(t, stepdef.Action, countAction{count: new(atomic.Int64)})
+	view := register(t, stepdef.Action, slowAction{&viewed, &pause})
+	live := register(t, stepdef.Action, countAction{count: &lived})
+	writeFlow(t, dir, "a.json", "producer", source, nil, []map[string]any{action(pass, nil)})
+	writeFlow(t, dir, "b.json", "view", "subscribe:producer/action", map[string]any{"name": "catchup", "from": "beginning"}, []map[string]any{action(view, nil)})
+	writeFlow(t, dir, "c.json", "live", "subscribe:producer/action", nil, []map[string]any{action(live, nil)})
+	run := func() (*Service, context.CancelFunc, <-chan error) {
+		o := options(t, "--dir", dir, "--shutdown-timeout=3s")
+		o.Channels = &api.ChannelConfig{Directory: data, History: &api.HistoryConfig{}}
+		s := New(o, io.Discard)
+		cancel, done := startService(t, s)
+		return s, cancel, done
+	}
+	produced := func(s *Service) bool {
+		_, _, _, flows := s.snapshot()
+		for _, f := range flows {
+			if f.ID == "producer" {
+				return f.Completed == orders
+			}
+		}
+		return false
+	}
+
+	s, cancel, done := run()
+	await(t, func() bool { return produced(s) && viewed.Load() >= 3 })
+	started := time.Now()
+	cancel()
+	if err := finish(t, done); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	first := viewed.Load()
+	if took := time.Since(started); took > 1500*time.Millisecond || first >= orders {
+		t.Fatalf("the service stopped after %v, with %d of %d messages viewed: it waited for the backlog", took, first, orders)
+	}
+	if lived.Load() != orders {
+		t.Errorf("the live subscription got %d of %d messages before the service stopped", lived.Load(), orders)
+	}
+	if a, q := s.work.Counts(); a != 0 || q != 0 {
+		t.Fatalf("work leaked: %d %d", a, q)
+	}
+
+	// Started again: the rest of the first run, and the second run.
+	pause.Store(0)
+	s, cancel, done = run()
+	for deadline := time.Now().Add(20 * time.Second); !(produced(s) && viewed.Load() >= 2*orders); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the view got %d of %d messages; subscriptions: %+v", viewed.Load(), 2*orders, s.subscriptionsStatus())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := viewed.Load(); n != 2*orders {
+		t.Errorf("the view got %d messages, want %d: every one once", n, 2*orders)
+	}
+	cancel()
+	if err := finish(t, done); err != nil {
+		t.Fatalf("shutdown: %v", err)
 	}
 }

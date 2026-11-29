@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"time"
@@ -174,9 +175,17 @@ func (s *subscribeSource) RunDelivery(ctx context.Context, emit stepdef.EmitDeli
 	return s.runLive(ctx, emit, ready)
 }
 
-// LocalChannel makes a service stop the subscription after the flows it
-// listens to, so that it still gets what their last messages leave.
-func (s *subscribeSource) LocalChannel() string { return "subscribe:" + s.sub.Node() }
+// LocalChannel makes a service stop a live subscription after the flows it
+// listens to, so that it still gets what their last messages leave. One with
+// a position is no consumer of work the service has accepted: its backlog is
+// the history, which may be long, and what it has not read when the service
+// stops it reads at the next start. It stops with the other sources.
+func (s *subscribeSource) LocalChannel() string {
+	if s.sub.Replay() {
+		return ""
+	}
+	return "subscribe:" + s.sub.Node()
+}
 
 // subscriptionMessage makes the message a subscription delivers of rec: a
 // child of the message that left the step, with its body and headers as they
@@ -188,7 +197,7 @@ func (s *subscribeSource) LocalChannel() string { return "subscribe:" + s.sub.No
 // flow records first has the state subscribed to as its parent: the
 // subscription is an edge in the history, as a queue between two flows is.
 func subscriptionMessage(rec stepdef.NodeRecord, id, name string, replay, gap bool) message.Message {
-	m := rec.Message.Copy() // the flow's own message is never changed
+	m := maps.Clone(rec.Message) // the flow's own message is never changed
 	m.EnsureIdentity()
 	cause := m[message.MessageID]
 	delete(m, message.MessageID)

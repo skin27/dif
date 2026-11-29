@@ -74,9 +74,15 @@ func TestParseSubscription(t *testing.T) {
 	if _, err := steps.ProcessorWithParams(n, stepdef.Params{FlowRuntimeKey: &flowdef.Flow{ID: "own"}}); err == nil || !strings.Contains(err.Error(), "of its own") {
 		t.Errorf("a flow that subscribes to itself: %v", err)
 	}
+	// A live subscription stops after the flows of its service, one with a
+	// position with their sources.
 	p := mustProcessor(t, stepdef.Source, "subscribe:orders/enrich", nil)
 	if got := p.(stepdef.InternalSourceProcessor).LocalChannel(); got != "subscribe:orders/enrich" {
 		t.Errorf("LocalChannel = %q", got)
+	}
+	p = mustProcessor(t, stepdef.Source, "subscribe:orders/enrich", map[string]any{"name": "n"})
+	if got := p.(stepdef.InternalSourceProcessor).LocalChannel(); got != "" {
+		t.Errorf("LocalChannel of a subscription with a position = %q, want none", got)
 	}
 }
 
@@ -643,9 +649,24 @@ func TestReplaySubscriptionStops(t *testing.T) {
 	if err := <-again.done; err != nil {
 		t.Fatal(err)
 	}
+	// A message that fails while the flow stops may have been cut off by a
+	// forced stop: it comes again.
+	cut := startSubscriber(t, ch, "subscribe:orders/enrich", opts, true)
+	third := cut.next()
+	if third.m[message.Body] != "b" {
+		t.Fatalf("after a stop that waited for its message: %v, want b", third.m[message.Body])
+	}
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		third.complete(errors.New("aborted by forced stop"))
+	}()
+	cut.cancel()
+	if err := <-cut.done; err != nil {
+		t.Fatal(err)
+	}
 	last := startSubscriber(t, ch, "subscribe:orders/enrich", opts, false)
 	if got := bodies(last, 1); got != "b" {
-		t.Errorf("after a stop that waited for its message: %s, want b", got)
+		t.Errorf("after a message that was cut off: %s, want b again", got)
 	}
 	last.none()
 }

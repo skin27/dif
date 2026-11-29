@@ -286,23 +286,29 @@ func (s *subscribeSource) runReplay(ctx context.Context, emit stepdef.EmitDelive
 				continue
 			}
 			m := subscriptionMessage(it.rec, ReplayMessageID(s.identity(), it.rec.State), s.sub.Name, true, gap)
-			done := make(chan struct{})
+			done := make(chan error, 1)
 			var once sync.Once
-			if emit(m, nil, func(error) error { once.Do(func() { close(done) }); return nil }) != nil {
+			if emit(m, nil, func(err error) error { once.Do(func() { done <- err }); return nil }) != nil {
 				return nil // the flow is stopping: the message comes again
 			}
+			var failed error
 			select {
-			case <-done:
+			case failed = <-done:
 			case <-ctx.Done():
 				// The flow has the message and finishes it; wait for that, so
 				// that the position is past it and it does not come again.
 				grace := time.NewTimer(replayStopGrace)
 				select {
-				case <-done:
+				case failed = <-done:
 					grace.Stop()
 				case <-grace.C:
 					return nil
 				}
+			}
+			if failed != nil && ctx.Err() != nil {
+				// It failed while the flow was stopping: a forced stop may
+				// have cut it off. It comes again at the next start.
+				return nil
 			}
 			cursor, gap, dirty = it.next, false, true
 			run.count.delivered.Add(1)

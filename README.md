@@ -2423,9 +2423,13 @@ something: `live` (per subscription: `flow`, `node`, `status`, `waiting`,
   live. A flow that is loaded with `api.Load`, without a runtime, likewise.
 - Two flows that subscribe to each other's steps feed each other for ever;
   only a subscription to the flow itself is refused.
-- In a service, subscribers stop after the flows they listen to, and what a
-  live subscription has buffered is processed before the service stops. A
-  subscriber that is stopped on its own discards what it has buffered.
+- When a service stops, a live subscriber stops after the flows it listens
+  to, and what it has buffered is processed first. A live subscriber that is
+  stopped on its own discards what it has buffered. A subscriber with a
+  position stops with the sources of the service: its flow finishes the
+  message it has, and what it has not read yet it reads at the next start,
+  so a long backlog does not hold up a shutdown. A message that fails while
+  its flow is stopping, as one that a forced stop cut off, comes again.
 
 An [`event`](#events) source tells that something happened, without the
 message: use it to react to a failure or a stop. A [`topic`](#topics) is
