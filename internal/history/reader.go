@@ -376,19 +376,50 @@ func (r *Reader) Timeline(ctx context.Context, f Filter) ([]Transition, error) {
 // message cannot be put together again, because retention already dropped
 // its snapshot or the record is damaged, is passed over.
 func (r *Reader) Outputs(ctx context.Context, flow, step string, from Position, fn func(Transition, State) bool) (Position, error) {
+	return r.Outcomes(ctx, flow, step, Select{Outputs: true}, from, func(t Transition, st State, ok bool) bool {
+		return !ok || fn(t, st)
+	})
+}
+
+// Select says which transitions of a step Outcomes passes on.
+type Select struct {
+	Outputs  bool // those for which Transition.Output is true: the message left the step
+	Failures bool // StatusFailed: the step failed, with the message as it was when it did
+}
+
+// Outcomes is Outputs for what s selects: the messages that left step of
+// flow, those that failed there, or both, in log order. Unlike Outputs it
+// does not pass over a transition whose message cannot be put together again
+// (retention dropped its snapshot, or the record is damaged): fn gets it with
+// ok false and a State that holds only the transition, so that a reader with
+// a position of its own knows that it missed one.
+func (r *Reader) Outcomes(ctx context.Context, flow, step string, s Select, from Position, fn func(t Transition, st State, ok bool) bool) (Position, error) {
 	r.sync()
 	mt := newMatcher(Filter{Flow: flow, Step: step})
 	return r.scan(ctx, from, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
 		t, ok, err := mt.transition(pos, next, m, data)
-		if err != nil || !ok || !t.Output() {
+		if err != nil || !ok || !(s.Outputs && t.Output() || s.Failures && t.Status == StatusFailed) {
 			return true
 		}
 		st, err := r.message(t.ID)
 		if err != nil {
-			return true
+			return fn(t, State{Transition: t}, false)
 		}
-		return fn(t, st)
+		return fn(t, st, true)
 	})
+}
+
+// End returns the position after the last whole record: where a Scan that
+// is to see only what is written from now on starts. It reads the newest
+// segment to find it, and is the zero Position for an empty history.
+func (r *Reader) End() (Position, error) {
+	r.sync()
+	segs, err := listSegments(r.dir)
+	if err != nil || len(segs) == 0 {
+		return Position{}, err
+	}
+	none := func(Position, []byte) bool { return false }
+	return r.scan(context.Background(), Position{Segment: segs[len(segs)-1]}, none, nil)
 }
 
 // scan reads the records from from on and calls fn with each, until fn

@@ -390,6 +390,77 @@ func TestScanResumeLastWhereOutputs(t *testing.T) {
 	if strings.Join(outs, " ") != StatusCompleted {
 		t.Errorf("outputs of charge = %v, want only the one that completed: a failure leaves nothing", outs)
 	}
+
+	// Outcomes: the failures of a step, alone or in log order with its outputs.
+	outs = nil
+	pos, err = r.Outcomes(ctx, "orders", "charge", Select{Failures: true}, Position{}, func(tr Transition, st State, ok bool) bool {
+		outs = append(outs, fmt.Sprintf("%s %v %v %s %v %v", tr.Status, st.Message["customerId"], st.Message["status"], tr.Error, ok, st.Message[message.State] == tr.ID))
+		return true
+	})
+	if err != nil || strings.Join(outs, "|") != "failed 456 validated 502 Bad Gateway true true" || pos != next {
+		t.Errorf("failures of charge = %v, %v, at %v", outs, err, pos)
+	}
+	outs = nil
+	r.Outcomes(ctx, "orders", "charge", Select{Outputs: true, Failures: true}, Position{}, func(tr Transition, st State, ok bool) bool {
+		outs = append(outs, tr.Status+fmt.Sprint(st.Message["customerId"]))
+		return true
+	})
+	if strings.Join(outs, " ") != "completed123 failed456" {
+		t.Errorf("outcomes of charge = %v, want the output and the failure in log order", outs)
+	}
+	if _, err := r.Outcomes(ctx, "orders", "charge", Select{}, Position{}, func(Transition, State, bool) bool { t.Error("nothing is selected"); return true }); err != nil {
+		t.Error(err)
+	}
+
+	// End: the position after the last record; a scan from there sees only what follows.
+	end, err := r.End()
+	if err != nil || end != next {
+		t.Errorf("End = %v, %v; want %v", end, err, next)
+	}
+	d := run("orders", "789", false)
+	var later []string
+	if _, err := r.Scan(ctx, end, Filter{}, func(tr Transition) bool { later = append(later, tr.ID); return true }); err != nil || len(later) != 4 || later[0] != d.exec {
+		t.Errorf("scan from End = %v, %v; want the four transitions written after it", later, err)
+	}
+}
+
+// TestOutcomesReportsWhatCannotBeRead: an output whose snapshot retention
+// dropped is passed to Outcomes as not readable, and passed over by Outputs.
+func TestOutcomesReportsWhatCannotBeRead(t *testing.T) {
+	dir := t.TempDir()
+	w := openWriter(t, dir, Options{SegmentBytes: 4 << 10, SnapshotEvery: 100000})
+	r := w.Reader()
+	ctx := context.Background()
+	s := newSim(t, w, "long", message.New("x"))
+	first := w.segment
+	for i := 0; w.segment == first; i++ { // an execution that goes on into the next segment
+		s.step("a", func(m message.Message) { m["n"] = i })
+	}
+	s.step("a", func(m message.Message) { m["tail"] = true })
+	newSim(t, w, "long", message.New("y")).step("a", func(m message.Message) { m["n"] = -1 })
+	w.Flush()
+	if err := os.Remove(segmentPath(dir, first)); err != nil {
+		t.Fatal(err)
+	}
+	read, lost := 0, 0
+	if _, err := r.Outcomes(ctx, "long", "", Select{Outputs: true}, Position{}, func(tr Transition, st State, ok bool) bool {
+		if ok {
+			read++
+		} else {
+			lost++
+			if st.Message != nil || st.Transition.ID != tr.ID {
+				t.Errorf("a lost outcome carries %v", st)
+			}
+		}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	outputs := 0
+	r.Outputs(ctx, "long", "", Position{}, func(Transition, State) bool { outputs++; return true })
+	if lost == 0 || outputs != read {
+		t.Errorf("%d read, %d lost, and Outputs gave %d: want some lost, and Outputs to pass over them", read, lost, outputs)
+	}
 }
 
 func TestOutputStatuses(t *testing.T) {
