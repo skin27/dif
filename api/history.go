@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"log"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"dif/engine"
 	flowdef "dif/flows/definition"
+	"dif/internal/analytics"
 	"dif/internal/channels"
 	"dif/internal/history"
 )
@@ -37,7 +39,21 @@ type (
 	HistoryLineageGraph = history.LineageGraph
 	HistoryLineageNode  = history.LineageNode
 	HistoryLineageEdge  = history.LineageEdge
+
+	AnalyticsFilter             = analytics.Filter
+	AnalyticsReport             = analytics.Report
+	AnalyticsFlowStats          = analytics.FlowStats
+	AnalyticsStepStats          = analytics.StepStats
+	AnalyticsHourBucket         = analytics.HourBucket
+	AnalyticsFieldMutationStats = analytics.FieldMutationStats
+	AnalyticsLatencyStats       = analytics.LatencyStats
+	AnalyticsErrorCount         = analytics.ErrorCount
 )
+
+// ComputeAnalytics computes operational analytics on demand from a HistoryReader.
+func ComputeAnalytics(ctx context.Context, r *HistoryReader, f AnalyticsFilter) (AnalyticsReport, error) {
+	return analytics.Compute(ctx, r, f)
+}
 
 // Errors of a HistoryReader.
 var (
@@ -92,6 +108,62 @@ func (r *Runtime) HistoryChanged() <-chan struct{} {
 		return nil
 	}
 	return r.history.Changed()
+}
+
+// startAnalytics starts the background incremental analytics projector when
+// message history is enabled on r.
+func (r *Runtime) startAnalytics() {
+	if r.history == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	proj := analytics.NewProjector(r.history.Reader())
+	done := make(chan struct{})
+	r.analytics = proj
+	r.analyticsStop = cancel
+	r.analyticsDone = done
+	go func() {
+		defer close(done)
+		_ = proj.Advance(ctx)
+		for {
+			ch := r.history.Changed()
+			select {
+			case <-ctx.Done():
+				return
+			case <-ch:
+				if ctx.Err() != nil {
+					return
+				}
+				_ = proj.Advance(ctx)
+			}
+		}
+	}()
+}
+
+// stopAnalytics stops and drains the background analytics projector.
+func (r *Runtime) stopAnalytics() {
+	if r.analyticsStop == nil {
+		return
+	}
+	r.analyticsStop()
+	<-r.analyticsDone
+	r.analyticsStop = nil
+}
+
+// Analytics returns operational analytics projected from the runtime's message
+// history. When f is zero, it uses the live incremental projector; otherwise it
+// computes filtered aggregates over the indexed history.
+func (r *Runtime) Analytics(ctx context.Context, f AnalyticsFilter) (AnalyticsReport, error) {
+	if r.history == nil {
+		return AnalyticsReport{}, ErrHistoryNotFound
+	}
+	if f.IsZero() && r.analytics != nil {
+		if err := r.analytics.Advance(ctx); err != nil {
+			return AnalyticsReport{}, err
+		}
+		return r.analytics.Snapshot(), nil
+	}
+	return analytics.Compute(ctx, r.history.Reader(), f)
 }
 
 // OpenHistory returns a reader of the message history under a channels

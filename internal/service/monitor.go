@@ -39,8 +39,10 @@ func (s *Service) snapshot() (ready, started, stopping bool, flows []engine.Flow
 // Handler exposes read-only operational data, never DIL, option values or
 // message bodies (/errors and /history do show the text of recent errors,
 // which may quote the failing system). /history is the message history as
-// transitions: which message was where and when, never what it held. Deploy
-// it on a private monitoring network.
+// transitions: which message was where and when, never what it held. /analytics
+// projects operational counts, latencies, error classes, and modified field
+// names from the history, never values. Deploy it on a private monitoring
+// network.
 //
 // With a replay token (see ReplayTokenEnv) it also has POST /replay, the one
 // route that changes anything; without one that route does not exist.
@@ -91,6 +93,7 @@ func (s *Service) Handler() http.Handler {
 		}{s.channelStatus(), s.historyStatus(), s.subscriptionsStatus(), s.viewsStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows), s.reloadStatus()})
 	})
 	mux.HandleFunc("GET /history", s.serveHistory)
+	mux.HandleFunc("GET /analytics", s.serveAnalytics)
 	mux.HandleFunc("GET /errors", func(w http.ResponseWriter, r *http.Request) {
 		flow, group, last := r.URL.Query().Get("flow"), r.URL.Query().Get("group"), 0
 		if v := r.URL.Query().Get("last"); v != "" {
@@ -233,6 +236,67 @@ func (s *Service) serveHistory(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(list)
+}
+
+// serveAnalytics answers GET /analytics: operational analytics projected from
+// the message history (per-flow, per-step, hourly volume, and field mutation
+// leaderboards). Supports ?flow=, ?since=, ?until=, and ?by=flow|step|hour|field.
+// Never exposes message bodies or header values.
+func (s *Service) serveAnalytics(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	runtime := s.runtime
+	s.mu.RUnlock()
+	if runtime == nil || runtime.History() == nil {
+		http.Error(w, "the service keeps no message history (channels.history)", http.StatusNotFound)
+		return
+	}
+	q := r.URL.Query()
+	now := time.Now()
+	f := api.AnalyticsFilter{Flow: q.Get("flow")}
+	if v := q.Get("since"); v != "" {
+		since, err := history.ParseSince(v, now)
+		if err != nil {
+			http.Error(w, "since must be a duration such as 15m or an RFC 3339 time", http.StatusBadRequest)
+			return
+		}
+		f.Since = since
+	}
+	if v := q.Get("until"); v != "" {
+		until, err := history.ParseSince(v, now)
+		if err != nil {
+			http.Error(w, "until must be a duration such as 15m or an RFC 3339 time", http.StatusBadRequest)
+			return
+		}
+		f.Until = until
+	}
+	by := q.Get("by")
+	switch by {
+	case "", "flow", "step", "hour", "field":
+	default:
+		http.Error(w, "by must be flow, step, hour, or field", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), historyDeadline)
+	defer cancel()
+	rep, err := runtime.Analytics(ctx, f)
+	if err != nil {
+		if errors.Is(err, api.ErrHistoryNotFound) {
+			http.Error(w, "the service keeps no message history (channels.history)", http.StatusNotFound)
+			return
+		}
+		status := http.StatusInternalServerError
+		if errors.Is(err, context.DeadlineExceeded) {
+			status = http.StatusGatewayTimeout
+		}
+		http.Error(w, "analytics could not be computed in time; narrow the query", status)
+		return
+	}
+	if by != "" {
+		rep = rep.FilterBy(by)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(rep)
 }
 
 // historyStatus is nil when the service keeps no message history.

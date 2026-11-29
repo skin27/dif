@@ -78,6 +78,35 @@ func TestHistoryExampleRecordsEveryStep(t *testing.T) {
 		}
 	}
 
+	// /analytics: operational summary without message values.
+	code, body = get("/analytics")
+	var rep api.AnalyticsReport
+	if err := json.Unmarshal([]byte(body), &rep); code != http.StatusOK || err != nil {
+		t.Fatalf("/analytics = %d %s (%v)", code, body, err)
+	}
+	if len(rep.Flows) != 1 || rep.Flows[0].Flow != "history-orders" || rep.Flows[0].Executions != 4 || rep.Flows[0].Completed != 3 || rep.Flows[0].Failed != 1 {
+		t.Errorf("/analytics flows = %+v", rep.Flows)
+	}
+	if len(rep.Steps) == 0 || len(rep.Hours) == 0 || len(rep.Fields) == 0 {
+		t.Errorf("/analytics missing sections: steps=%d hours=%d fields=%d", len(rep.Steps), len(rep.Hours), len(rep.Fields))
+	}
+	if strings.Contains(body, "order 3 for customer") || strings.Contains(body, "validated") || strings.Contains(body, "order-3") {
+		t.Errorf("/analytics leaked message/header values: %s", body)
+	}
+	code, body = get("/analytics?flow=history-orders&by=step&since=1h")
+	var stepRep api.AnalyticsReport
+	if err := json.Unmarshal([]byte(body), &stepRep); code != http.StatusOK || err != nil {
+		t.Fatalf("/analytics?by=step = %d %s (%v)", code, body, err)
+	}
+	if len(stepRep.Steps) == 0 || len(stepRep.Flows) != 0 || len(stepRep.Hours) != 0 || len(stepRep.Fields) != 0 {
+		t.Errorf("/analytics?by=step = %+v, want steps only", stepRep)
+	}
+	for _, bad := range []string{"/analytics?by=invalid", "/analytics?since=yesterday", "/analytics?until=yesterday"} {
+		if code, _ := get(bad); code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", bad, code)
+		}
+	}
+
 	// /status and /metrics.
 	_, body = get("/status")
 	var status struct {
@@ -127,6 +156,11 @@ func TestMonitorWithoutHistory(t *testing.T) {
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/history", nil))
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "channels.history") {
 		t.Errorf("/history without a history = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/analytics", nil))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "channels.history") {
+		t.Errorf("/analytics without a history = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))

@@ -7,11 +7,13 @@ and every `Δ` is what one step changed. This page describes what is recorded,
 how it is stored, and what the reader of the history guarantees. Turning it on
 and `dif history` are in the [README](../README.md#message-history).
 
-The code is `internal/history` (the log), `engine/history.go` (what the engine
-reports) and `api/history.go` (the two put together). Replay and resume, which
-continue a message from a recorded state, are `engine/replay.go`,
-`engine/resume.go`, `api/replay.go` and `api/resume.go`; see
-[Replay and resume](../README.md#replay-and-resume) in the README.
+The code is `internal/history` (the log, structural diffs, `.dhi` secondary
+indexes, blame and lineage), `internal/analytics` (operational analytics),
+`engine/history.go` (what the engine reports) and `api/history.go` (the pieces
+put together). Replay and resume, which continue a message from a recorded
+state, are `engine/replay.go`, `engine/resume.go`, `api/replay.go` and
+`api/resume.go`; see [Replay and resume](../README.md#replay-and-resume) in the
+README.
 
 ## What is recorded
 
@@ -98,7 +100,10 @@ header, a `metadata.*` key):
 - `set`: the key got this value;
 - `delete`: the key was removed;
 - `append`: a text of at least 16 bytes grew at its end, and only what was
-  added is stored. `metadata.trail` grows this way at every step.
+  added is stored. `metadata.trail` grows this way at every step;
+- `patch`: nested fields of a JSON-object string (`f: "json"`) or
+  `map[string]any` value were set or deleted, stored as dot-separated field
+  paths when the patch is smaller than storing the whole replacement value.
 
 Values keep their type, with the encoding of the channel journal. A value is
 compared with what it was as it is, not as a deep copy: text and numbers by
@@ -164,15 +169,30 @@ changes, so that a search decodes no values:
 Its data is the list of changes, in the order of the keys:
 
 ```json
-[{"k":"body","o":"set","v":{"t":"string","v":"..."}},
+[{"k":"body","o":"patch","f":"json","p":[{"p":"customer.segment","o":"set","v":{"t":"string","v":"premium"}}]},
  {"k":"draft","o":"delete"},
  {"k":"metadata.trail","o":"append","v":{"t":"string","v":" action:enrich"}},
  {"k":"scan","o":"set","x":"size","z":8388608}]
 ```
 
 `v` is a value as the channel journal encodes it (`{"t": type, "v": text}`,
-`m` for a map, `l` for a list); `x` and `z` say why a value was omitted and how
-large it was.
+`m` for a map, `l` for a list); `p` is the list of nested field operations for
+a `patch` change (`p` path, `o` `set` or `delete`, and `v` value); `x` and `z`
+say why a value was omitted and how large it was.
+
+**Companion secondary indexes (`.dhi`).** Each sealed `.dhl` segment gets a
+companion `<16 hexadecimal digits>.dhi` index file (magic `"DHI1"`, version 1,
+payload length, and IEEE CRC-32) written atomically when the segment rolls over
+or closes; the active segment's index is maintained in memory. A `.dhi` file
+holds the segment's record count, end offset, min/max timestamps, and sorted
+byte-offset posting lists for `Message-Id`, `Correlation-Id`, `Trace-Id`,
+execution (`Exec`), `Flow`, `Step`, `Flow/Step`, `Status`, modified field paths
+(including nested `patch` paths), and `key=value` entries for any keys listed
+in `channels.history.indexKeys` (up to 64 keys, supporting dotted paths such as
+`body.orderId`). `.dhi` files are purely derived projections: if one is
+missing, truncated, or fails its checksum, the reader falls back transparently
+to scanning the `.dhl` segment. When a segment expires by `maxBytes` or
+`retention`, its `.dhi` file is deleted alongside it.
 
 **The id of a state** is the position of its record, with its distance to its
 snapshot: `<segment>.<offset>.<depth>` in hexadecimal, such as `1.3f20.2`.
@@ -225,6 +245,8 @@ func (r *Reader) Last(ctx, f Filter, n int) ([]Transition, error)
 func (r *Reader) Get(id string) (Transition, error)
 func (r *Reader) Message(id string) (State, error)
 func (r *Reader) Timeline(ctx, f Filter) ([]Transition, error)
+func (r *Reader) Blame(ctx, idOrCorr, fieldPath string) ([]BlameEntry, error)
+func (r *Reader) Lineage(ctx, f Filter) (LineageGraph, error)
 func (r *Reader) Outputs(ctx, flow, step string, from Position, fn func(Transition, State) bool) (next Position, err error)
 func (r *Reader) Outcomes(ctx, flow, step string, s Select, from Position, fn func(Transition, State, ok bool) bool) (next Position, err error)
 func (r *Reader) Oldest() (Position, error)
@@ -268,12 +290,27 @@ What a caller can rely on:
   continues from that state. Keys whose value was omitted are in
   `State.Incomplete`. For an `exchange.*` state it is the message of its parent.
 - **Search.** `Filter` matches on the identity of the message, the execution,
-  flow, step, statuses and time. `Where` matches the transitions that *set* a
-  key to a value (compared as text): the step that set a header, and, for a
+  flow, step, statuses, time range (`Since`/`Until`), and modified field path
+  (`Field`). `Where` matches transitions that *set* a key (or patched nested
+  field) to a value (compared as text): the step that set a header, and, for a
   header a message came in with, the first state of its execution (and every
-  later snapshot). A search reads the retained segments; there is no index.
+  later snapshot). Searches use each segment's `.dhi` companion index (and the
+  writer's in-memory index for the active segment) to prune segments outside
+  the time range, intersect sorted posting lists, and seek directly to matching
+  record offsets; unindexed `Where` keys or segments without a valid `.dhi`
+  file fall back transparently to scanning the `.dhl` frames.
 - **Timeline.** `Timeline(f)` returns every transition of the executions in
   which a transition matches `f`, in log order.
+- **Blame.** `Blame(ctx, idOrCorr, fieldPath)` traces every transition across a
+  message's executions (or all executions sharing a `Correlation-Id`) that
+  created, modified, or deleted `fieldPath` — a top-level key or a dot-separated
+  path inside a map or JSON-object string (such as `body.customer.segment`). It
+  reconstructs exact before/after values across both `patch` and `set` records
+  without emitting spurious entries on periodic snapshots.
+- **Lineage.** `Lineage(ctx, f)` builds the cross-flow execution DAG from
+  `Parent` and `Joins` links across queues, topics, splits, replays, resumes,
+  compensations, and subscriptions. `LineageGraph` renders as an indented tree
+  (`FormatTree`), a Mermaid flowchart (`FormatMermaid`), or JSON.
 - `Transition.Exec` is the id of the first state of the execution; on that
   first transition it is its own id. The first transition is `received`,
   `released`, `replayed` or `resumed`; the last two have a `Parent` in another
@@ -282,6 +319,22 @@ What a caller can rely on:
 `Runtime.HistoryChanged()` is a channel that is closed the next time records
 are written to the file: the signal for a reader in the same process to read
 on. Ask for a new one after each.
+
+## Operational analytics
+
+`internal/analytics` projects operational summaries from the message history:
+per-flow execution counts, outcomes and latency distributions; per-step volume,
+error rates, top error classes and latency percentiles (`avg`, `p50`, `p95`,
+`p99`, `max` via bounded reservoir sampling); UTC hourly message/error/rollback
+buckets; and field mutation counts (including nested `patch` field paths).
+
+Only counts, durations, error classes, and field names are retained — message
+bodies and header values are never stored or exposed. A `Runtime` with history
+enabled runs a background incremental `Projector` driven by `HistoryChanged()`,
+served via `Runtime.Analytics(ctx, f)` and `GET /analytics` on the monitoring
+listener (`?flow=`, `?since=`, `?until=`, `?by=flow|step|hour|field`). Offline
+or filtered queries use `api.ComputeAnalytics(ctx, reader, f)` and
+`dif analytics`.
 
 ## Limits
 
@@ -297,4 +350,7 @@ on. Ask for a new one after each.
 - It holds the bodies and headers of messages as they are, credentials
   included; there is no list of keys to leave out yet. See
   [the README](../README.md#message-history).
-- No index and no compression: a search costs a read of what is retained.
+- Segment payloads are not compressed. Companion `.dhi` indexes accelerate
+  queries by identity, flow, step, status, time range, modified field path, and
+  configured `indexKeys`, while unindexed `Where` values still scan matching
+  records.
