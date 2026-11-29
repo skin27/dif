@@ -19,6 +19,11 @@ func emitYAML(doc Document) (string, error) {
 	}
 
 	var buf bytes.Buffer
+	for _, comment := range doc.Comments {
+		buf.WriteString("# ")
+		buf.WriteString(strings.ReplaceAll(comment, "\n", " "))
+		buf.WriteByte('\n')
+	}
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(root); err != nil {

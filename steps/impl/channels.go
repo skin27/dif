@@ -18,7 +18,23 @@ type Channels struct {
 	mu     sync.Mutex
 	queues map[string]*memQueue
 	topics map[string]*memTopic
-	subs   subscriptions // of the subscribe sources: who listens to which step
+	subs   subscriptions      // of the subscribe sources: who listens to which step
+	views  stepdef.ViewReader // materialized views registered on this runtime
+}
+
+// SetViews attaches the materialized view reader for this channel runtime.
+func (c *Channels) SetViews(v stepdef.ViewReader) {
+	c.mu.Lock()
+	c.views = v
+	c.mu.Unlock()
+}
+
+// Views returns the materialized view reader attached to this channel runtime,
+// or nil when none is configured.
+func (c *Channels) Views() stepdef.ViewReader {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.views
 }
 
 func NewChannels(config channels.Config) (*Channels, error) {

@@ -50,6 +50,7 @@ type Result struct {
 // Document is the Camel Route intermediate representation produced by translation
 // and consumed by the YAML and XML emitters.
 type Document struct {
+	Comments     []string
 	OnExceptions []OnException
 	Routes       []Route
 }

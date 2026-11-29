@@ -47,6 +47,9 @@ type dilDoc struct {
 			Stores struct {
 				Store oneOrMany[dilStore] `json:"store"`
 			} `json:"stores"`
+			Views struct {
+				View oneOrMany[dilView] `json:"view"`
+			} `json:"views"`
 			Tests struct {
 				Test oneOrMany[dilTest] `json:"test"`
 			} `json:"tests"`

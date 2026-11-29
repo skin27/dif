@@ -1,0 +1,30 @@
+# Declarative materialized view over orders/charge.
+# Backfills from message history, commits row updates and cursor atomically
+# to the channel journal (never double-counting on restart), and stays live.
+view customer-totals {
+  from: "orders/charge"
+  durable: true
+  key: "${header.customerId}"
+  where: "${header.amount} > 0"
+  fields: {
+    orders:    { op: "count" }
+    total:     { op: "sum",  value: "${header.amount}" }
+    avgOrder:  { op: "avg",  value: "${header.amount}" }
+    maxOrder:  { op: "max",  value: "${header.amount}" }
+    lastOrder: { op: "last", value: "${header.orderId}" }
+  }
+}
+
+# Query the materialized view inside a flow with view:<name>.
+flow top-customers(name: "Top Customers") {
+  message as in
+    -> view:customer-totals(operation: "query", where: "total >= 20", sort: "-total", limit: 10) as top
+    -> log(showBody: true) as out
+}
+
+# Read a single view field directly inside a Simple expression.
+flow customer-tier(name: "Customer Tier") {
+  message as in
+    -> setheader(name: "tier", language: "simple", value: "${${view:customer-totals:${header.customerId}.total} >= 100 ? 'vip' : 'standard'}") as tier
+    -> log(showBody: true) as out
+}

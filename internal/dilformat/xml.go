@@ -272,6 +272,9 @@ var xmlObjectContainers = map[string]bool{
 	"service":        true,
 	"stores":         true,
 	"store":          true,
+	"views":          true,
+	"view":           true,
+	"fields":         true,
 	"tests":          true,
 	"test":           true,
 	"input":          true,
@@ -337,6 +340,9 @@ func normalizeXMLObject(name, elem string, obj orderedMap) (orderedMap, error) {
 				obj.set("hostKeys", m)
 			}
 		}
+	case "view":
+		coerceXMLBoolField(&obj, "durable")
+		coerceXMLIntField(&obj, "maxKeys")
 	case "test":
 		if v, ok := obj.get("mocks"); ok {
 			items := normalizeXMLSlice(v, "mock")
@@ -467,7 +473,8 @@ var xmlKeyPriority = map[string]int{
 	"durable":         42,
 	"ttl":             43,
 	"maxKeys":         44,
-	"options":         45,
+	"fields":          45,
+	"options":         46,
 	"keys":            46,
 	"authentication":  47,
 	"tls":             48,

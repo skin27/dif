@@ -132,6 +132,9 @@ type Runtime struct {
 	stores          map[string]*Store                // declared by programs; see store.go
 	storesMu        sync.RWMutex                     // guards stores; taken after mu
 	pending         map[string]map[string]storeEntry // journal entries of stores not declared (yet)
+	views           map[string]*ViewStore            // durable views; see view.go
+	viewsMu         sync.RWMutex                     // guards views; taken after mu
+	pendingViews    map[string]*ViewSnapshot         // journal entries of views not opened (yet)
 }
 
 // Open validates all declarations before opening storage. Configuration belongs

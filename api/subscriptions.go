@@ -243,6 +243,7 @@ func (info *ProgramInfo) CheckHistory(c *HistoryConfig) []Diagnostic {
 		subscriber.Flow.Diagnostics = append(subscriber.Flow.Diagnostics, ds...)
 		all = append(all, ds...)
 	}
+	all = append(all, info.checkViewHistory(c, byID)...)
 	info.Diagnostics = append(info.Diagnostics, all...)
 	return all
 }

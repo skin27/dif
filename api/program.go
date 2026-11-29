@@ -43,6 +43,7 @@ type ProgramInfo struct {
 
 	sources       map[string]*dilsyntax.SourceMap // by origin, to locate diagnostics added later
 	subscriptions []programSubscription           // the subscribe sources, for CheckHistory
+	views         []program.ViewEntry             // the declared views, for CheckHistory
 }
 
 // FlowLinkInfo is a link from one flow of a program to another: a flowlink
@@ -108,6 +109,7 @@ type PreparedProgram struct {
 	serviceCalls     map[string][]serviceTarget
 	links            []FlowLinkInfo
 	subscriptions    []programSubscription // the subscribe sources of its flows
+	viewDiags        []Diagnostic          // diagnostics for dil.core.views declarations
 }
 
 // PrepareProgram resolves and validates a group without constructing processors.
@@ -294,6 +296,7 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 		info.Diagnostics = append(info.Diagnostics, ds...)
 	}
 	links = append(links, p.checkSubscriptions(byFlow, origins)...)
+	p.viewDiags = p.checkViews(byFlow)
 	p.links = programLinks(links, p.serviceProviders, consumers, byFlow)
 	return p, nil
 }
@@ -365,7 +368,15 @@ func (p *PreparedProgram) CheckFlowLinks(existing map[string]bool) error {
 
 // Info returns independent metadata without option, expression, or resource values.
 func (p *PreparedProgram) Info() *ProgramInfo {
-	info := &ProgramInfo{Documents: []ProgramDocumentInfo{}, Flows: []ProgramFlowInfo{}, Links: append([]FlowLinkInfo(nil), p.links...), sources: p.resolved.SourceMaps, subscriptions: p.subscriptions}
+	info := &ProgramInfo{
+		Documents:     []ProgramDocumentInfo{},
+		Flows:         []ProgramFlowInfo{},
+		Links:         append([]FlowLinkInfo(nil), p.links...),
+		Diagnostics:   append([]Diagnostic(nil), p.viewDiags...),
+		sources:       p.resolved.SourceMaps,
+		subscriptions: p.subscriptions,
+		views:         cloneViewEntries(p.resolved.Views),
+	}
 	for _, doc := range p.resolved.Documents {
 		doc.Imports = append([]program.Dependency{}, doc.Imports...)
 		doc.Integrations = append([]IntegrationInfo{}, doc.Integrations...)
@@ -387,6 +398,10 @@ func (p *PreparedProgram) Info() *ProgramInfo {
 		}
 		doc.Connections = append([]flowimpl.ConnectionInfo{}, doc.Connections...)
 		doc.Stores = append([]StoreInfo(nil), doc.Stores...)
+		doc.Views = append([]ViewInfo(nil), doc.Views...)
+		for i := range doc.Views {
+			doc.Views[i].Fields = append([]ViewFieldInfo(nil), doc.Views[i].Fields...)
+		}
 		info.Documents = append(info.Documents, doc)
 	}
 	for i, e := range p.resolved.Flows {
@@ -431,8 +446,10 @@ func (p *PreparedProgram) Info() *ProgramInfo {
 }
 
 type Program struct {
-	Flows []*Flow
-	Info  *ProgramInfo
+	Flows   []*Flow
+	Views   []ViewSpec
+	Info    *ProgramInfo
+	runtime *Runtime
 }
 
 // Load constructs the complete stopped group after checking all references.
@@ -457,10 +474,13 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 	if ds := p.subscriptionErrors(runtime); len(ds) > 0 {
 		return nil, &DiagnosticsError{Diagnostics: ds, err: errors.New(ds[0].String())}
 	}
+	if ds := p.viewErrors(runtime); len(ds) > 0 {
+		return nil, &DiagnosticsError{Diagnostics: ds, err: errors.New(ds[0].String())}
+	}
 	if err := p.declareStores(runtime); err != nil {
 		return nil, err
 	}
-	loaded := &Program{Flows: []*Flow{}, Info: p.Info()}
+	loaded := &Program{Flows: []*Flow{}, Views: p.Views(), Info: p.Info(), runtime: runtime}
 	for _, entry := range p.resolved.Flows {
 		if err := ctx.Err(); err != nil {
 			return nil, err

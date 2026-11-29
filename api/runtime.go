@@ -11,6 +11,7 @@ import (
 	"dif/internal/channels"
 	"dif/internal/history"
 	"dif/internal/stomp"
+	"dif/internal/views"
 	stepdef "dif/steps/definition"
 	stepimpl "dif/steps/impl"
 )
@@ -41,7 +42,8 @@ type Runtime struct {
 	history       *history.Writer // the message history; nil when the configuration has none
 	historyMarked bool            // only the flows that say history: true are recorded
 
-	flows flowRecords // which of the flows it loaded are recorded: what a subscription asks
+	flows flowRecords    // which of the flows it loaded are recorded: what a subscription asks
+	views *views.Manager // materialized views declared on this runtime
 
 	started  time.Time  // when the runtime was made: what the history holds from before is of an earlier run
 	replayMu sync.Mutex // one Replay at a time
@@ -62,15 +64,23 @@ func NewRuntime(config ChannelConfig) (*Runtime, error) {
 		return nil, errors.Join(err, r.Close())
 	}
 	rt := &Runtime{channels: r, events: newEventObserver(r), errors: engine.NewErrorRegistry(0), history: w, historyMarked: marked, started: started}
+	var nl stepdef.NodeLog
 	if w != nil {
-		// What the subscriptions with a position of their own read.
-		r.SetNodeLog(nodeLog{w: w, flows: &rt.flows})
+		// What the subscriptions and history-backed views read.
+		nl = nodeLog{w: w, flows: &rt.flows}
+		r.SetNodeLog(nl)
 	}
+	vm := views.NewManager(r.Runtime, nl, r.Taps(), simpleViewCompiler{})
+	r.SetViews(vm)
+	rt.views = vm
 	return rt, nil
 }
 
-// Close closes the history, then the channels, which gives up the directory.
+// Close stops views, closes the history, then the channels, which gives up the directory.
 func (r *Runtime) Close() error {
+	if r.views != nil {
+		r.views.Stop()
+	}
 	var err error
 	if r.history != nil {
 		err = r.history.Close()

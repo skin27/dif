@@ -69,10 +69,10 @@ func getPartitionKeyCompiler() PartitionKeyCompiler {
 // Parse converts a DIL JSON document holding exactly one flow into the flow model.
 // newProcessor creates the processor for each node.
 func Parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
-	return parse(data, newProcessor, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	return parse(data, newProcessor, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 }
 
-func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, error), plans map[string]*mapping.Plan, services map[string]*mapping.ServiceBinding, scopes map[string]*mapping.Functions, templates map[string]ProcessorInfo, stores map[string]stepdef.Store, stepConns map[string]*stepdef.Connection, stepStores map[string]map[string]stepdef.Store, preResolved map[string]bool, linkFormats map[string]*linkFormatSpec) (*flowdef.Flow, error) {
+func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, error), plans map[string]*mapping.Plan, services map[string]*mapping.ServiceBinding, scopes map[string]*mapping.Functions, templates map[string]ProcessorInfo, stores map[string]stepdef.Store, views map[string]stepdef.View, stepConns map[string]*stepdef.Connection, stepStores map[string]map[string]stepdef.Store, stepViews map[string]map[string]stepdef.View, preResolved map[string]bool, linkFormats map[string]*linkFormatSpec) (*flowdef.Flow, error) {
 	var doc dilDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("parse dil: %w", err)
@@ -121,8 +121,9 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 			return nil, errExpand
 		}
 		df, scopes, templates, plans, services = exp.flow, exp.scopes, exp.templates, exp.plans, exp.services
-		stepConns, stepStores, preResolved = exp.stepConns, exp.stepStores, exp.preResolved
+		stepConns, stepStores, stepViews, preResolved = exp.stepConns, exp.stepStores, exp.stepViews, exp.preResolved
 		stores = d.storeBindings()
+		views = d.viewBindings()
 		var errLF error
 		if linkFormats, _, errLF = d.resolveFlowLinkFormats(df); errLF != nil {
 			return nil, fmt.Errorf("flow %s: %w", df.ID, errLF)
@@ -134,7 +135,11 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 		if st, ok := stepStores[n.ID]; ok {
 			nodeStores = st
 		}
-		n.Bindings = stepdef.Params{mapping.FunctionsBindingKey: scopes[n.ID], "dif.internal.flow": n.Flow, stepdef.StoresBinding: nodeStores}
+		nodeViews := views
+		if vw, ok := stepViews[n.ID]; ok {
+			nodeViews = vw
+		}
+		n.Bindings = stepdef.Params{mapping.FunctionsBindingKey: scopes[n.ID], "dif.internal.flow": n.Flow, stepdef.StoresBinding: nodeStores, stepdef.ViewsBinding: nodeViews}
 		if conn != nil {
 			n.Bindings[stepdef.ConnectionBinding] = conn
 		}
@@ -144,10 +149,18 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 			if info.stores != nil {
 				n.Bindings[stepdef.StoresBinding] = info.stores // a reusable processor refers to the stores of its document
 			}
+			if info.views != nil {
+				n.Bindings[stepdef.ViewsBinding] = info.views // a reusable processor refers to the views of its document
+			}
 		}
 		if name, ok := strings.CutPrefix(n.URI, "store:"); ok && n.Kind != stepdef.Source {
 			if _, declared := n.Bindings[stepdef.StoresBinding].(map[string]stepdef.Store)[name]; !declared {
 				return nil, fmt.Errorf("store %q not found in dil.core.stores", name)
+			}
+		}
+		if name, ok := strings.CutPrefix(n.URI, "view:"); ok && n.Kind != stepdef.Source {
+			if _, declared := n.Bindings[stepdef.ViewsBinding].(map[string]stepdef.View)[name]; !declared {
+				return nil, fmt.Errorf("view %q not found in dil.core.views", name)
 			}
 		}
 		if name, ok := strings.CutPrefix(n.URI, "mapper:"); ok {

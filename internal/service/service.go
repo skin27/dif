@@ -150,7 +150,9 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		if err == nil {
 			current = result.gen
 			s.setGeneration(current)
-			err = s.startRunners(startup, current.runners)
+			if err = runtime.SyncViews(startup, current.views); err == nil {
+				err = s.startRunners(startup, current.runners)
+			}
 		}
 	case <-startup.Done():
 		err = startup.Err()
@@ -202,6 +204,7 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		stompServer.Close()
 	}
 	drainErr := s.drain(shutdown, started)
+	runtime.StopViews()
 	if monitor != nil {
 		if closeErr := monitor.Shutdown(shutdown); closeErr != nil {
 			monitor.Close()
@@ -219,6 +222,7 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 // stopped until startRunners. A watching service replaces it on a reload.
 type generation struct {
 	runners   []*engine.Runner
+	views     []api.ViewSpec  // materialized views declared by the program
 	inputs    map[string]bool // the channels its flows consume
 	documents []string        // its local documents, imports too: what a watcher looks at
 	remote    []Document      // its URL documents, used again by a reload
@@ -320,6 +324,7 @@ func (s *Service) prepare(ctx context.Context, mode resolveMode) (*generation, e
 		}
 	}
 	gen.runners = runners
+	gen.views = loaded.Views
 	for channel := range consumers {
 		gen.inputs[channel] = true
 	}

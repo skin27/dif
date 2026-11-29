@@ -77,8 +77,10 @@ type FlowPlan struct {
 	scopes          map[string]*mapping.Functions
 	actionTemplates map[string]ProcessorInfo
 	stores          map[string]stepdef.Store
+	views           map[string]stepdef.View
 	stepConns       map[string]*stepdef.Connection
 	stepStores      map[string]map[string]stepdef.Store
+	stepViews       map[string]map[string]stepdef.View
 	preResolved     map[string]bool
 	linkFormats     map[string]*linkFormatSpec
 }
@@ -151,6 +153,11 @@ func DecodeDocument(data []byte) (*Document, error) {
 			return nil, err
 		}
 		if _, err := s.store(); err != nil {
+			return nil, err
+		}
+	}
+	for _, v := range d.doc.DIL.Core.Views.View {
+		if err := check("view", v.Name); err != nil {
 			return nil, err
 		}
 	}
@@ -234,6 +241,7 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 	merged.DIL.Core.Tests.Test = nil
 	core := refsOf(merged)
 	stores := d.storeBindings()
+	views := d.viewBindings()
 	plans := []FlowPlan{}
 	for _, in := range d.doc.DIL.Integrations.Integration {
 		if err := validateIntegrationSteps(in); err != nil {
@@ -302,6 +310,10 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 					refs = append(refs, ReferenceInfo{s.ID, "store", rest})
 					continue
 				}
+				if scheme == "view" {
+					refs = append(refs, ReferenceInfo{s.ID, "view", rest})
+					continue
+				}
 				if scheme == "mapper" {
 					if !strings.HasPrefix(rest, "@processor/") && !strings.HasPrefix(rest, "@interceptor/") {
 						refs = append(refs, ReferenceInfo{s.ID, "map", rest})
@@ -340,8 +352,10 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 				scopes:          exp.scopes,
 				actionTemplates: exp.templates,
 				stores:          stores,
+				views:           views,
 				stepConns:       exp.stepConns,
 				stepStores:      exp.stepStores,
+				stepViews:       exp.stepViews,
 				preResolved:     exp.preResolved,
 				linkFormats:     linkFormats,
 			})
@@ -351,7 +365,7 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 }
 
 func (p FlowPlan) Build(newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
-	f, err := parse(p.data, newProcessor, p.mappings, p.services, p.scopes, p.actionTemplates, p.stores, p.stepConns, p.stepStores, p.preResolved, p.linkFormats)
+	f, err := parse(p.data, newProcessor, p.mappings, p.services, p.scopes, p.actionTemplates, p.stores, p.views, p.stepConns, p.stepStores, p.stepViews, p.preResolved, p.linkFormats)
 	if err != nil {
 		return nil, err
 	}

@@ -280,7 +280,9 @@ func (s *Service) swap(ctx context.Context, old, next *generation) (active *gene
 		return old, nil, nil
 	}
 	s.setGeneration(next)
-	startErr = s.startBounded(ctx, next.runners)
+	if startErr = s.runtime.SyncViews(ctx, next.views); startErr == nil {
+		startErr = s.startBounded(ctx, next.runners)
+	}
 	if startErr == nil {
 		s.setReady()
 		return next, nil, nil
@@ -290,6 +292,12 @@ func (s *Service) swap(ctx context.Context, old, next *generation) (active *gene
 	s.setGeneration(old)
 	if ctx.Err() != nil {
 		return old, nil, nil
+	}
+	if err := s.runtime.SyncViews(ctx, old.views); err != nil {
+		if ctx.Err() != nil {
+			return old, nil, nil
+		}
+		return old, startErr, fmt.Errorf("reload: the new flows did not start (%v) and the previous views did not start again: %w", startErr, err)
 	}
 	if err := s.startBounded(ctx, old.runners); err != nil {
 		if ctx.Err() != nil {

@@ -109,7 +109,7 @@ func TestEverySchemaIsRegistered(t *testing.T) {
 			t.Errorf("%s: %v", f, err)
 		}
 	}
-	if len(files) != 123 {
-		t.Errorf("found %d schemas, want 123", len(files))
+	if len(files) != 124 {
+		t.Errorf("found %d schemas, want 124", len(files))
 	}
 }

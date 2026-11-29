@@ -2440,6 +2440,58 @@ listens to, and can start in the past.
 Runnable example: [testdata/reliable/subscriptions](testdata/reliable/subscriptions/README.md),
 a view that is deployed after the orders it covers.
 
+### Materialized views
+
+A `view` declaration turns any step of a flow into a continuously maintained,
+queryable table declared directly in DIL (`dil.core.views`), without changing
+the source flow. Runnable example: [testdata/reliable/views](testdata/reliable/views/README.md).
+
+```dil
+view customer-totals {
+  from: "orders/charge"
+  durable: true
+  key: "${header.customerId}"
+  where: "${header.amount} > 0"
+  fields: {
+    orders:    { op: "count" }
+    total:     { op: "sum",  value: "${header.amount}" }
+    avgOrder:  { op: "avg",  value: "${header.amount}" }
+    maxOrder:  { op: "max",  value: "${header.amount}" }
+    lastOrder: { op: "last", value: "${header.orderId}" }
+  }
+}
+```
+
+- **Target & mode:** `from: "<flow>/<step>"` (or separate `flow` and `step`
+  options for flow ids with slashes), `status: "completed" | "failed" | "any"`
+  (default `"completed"`), `start: "beginning" | "latest"` (default
+  `"beginning"`), `durable: true | false` (default `false`), `maxKeys` (default
+  `100000`). Durable views and `start: "beginning"` views project from the
+  message history (`channels.history`), committing row updates together with
+  the history cursor and last processed `stateId` atomically in one channel
+  journal write so restarts never double-count. In-memory views with
+  `start: "latest"` project live via the engine tap and need no history.
+- **Reducers:** `count`, `sum`, `avg`, `min`, `max`, `first`, `last`, `set`
+  (bounded distinct values), and `latest` (optional `value`, defaults to
+  message body).
+- **Querying inside flows:** Use the `view:<name>` action (`operation: "get" |
+  "list" | "query"`, `key`, `where`, `sort`, `limit`, `headerName`, `default`)
+  or Simple expressions `${view:<name>:<key>}` and
+  `${view:<name>:<key>.<field>}` (supporting imported `<namespace>:<name>` and
+  nested keys like `${view:customer-totals:${header.customerId}.total}`).
+- **Querying from the CLI:** `dif view [name]` lists or queries views offline
+  from a channels directory (`--dir` or `--config`), materializes a `.dil` view
+  on the fly against recorded history (`--dir ... --file views.dil`), or
+  queries a live service (`--address host:port` authenticated with
+  `DIF_REPLAY_TOKEN`).
+- **Diagnostics, monitoring & tooling:** `dif validate` reports `view-invalid`,
+  `view-unknown-step`, `view-unknown-flow` (warning), and `view-no-history`.
+  `/status` includes view metadata (never row data), `/metrics` exposes
+  `dif_view_keys` and `dif_view_events_total`, and `/views` + `/views/<name>`
+  are served behind `DIF_REPLAY_TOKEN`. `dif diagram` renders views as cylinder
+  nodes linked from their source steps/flows, and `dif export` emits Camel
+  comments and refuses with `--strict`.
+
 ### Flow links
 
 A flow with a `flowlink` source can be called by other flows of the same `dif`

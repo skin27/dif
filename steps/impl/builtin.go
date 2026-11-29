@@ -141,6 +141,7 @@ func Register(r *registry.Registry) error {
 		{"gettenantvariable", stepdef.Action, "", newGetTenantVariableAction, nil},
 		{"removetenantvariable", stepdef.Action, "", newRemoveTenantVariableAction, nil},
 		{"store", stepdef.Action, "", newStoreAction, nil},
+		{"view", stepdef.Action, "", newViewAction, nil},
 		{"setcookie", stepdef.Action, "", newSetCookieAction, nil},
 		{"removecookie", stepdef.Action, "", newRemoveCookieAction, nil},
 		{"setoneway", stepdef.Action, eventMessage, newSetOneWayAction, []string{"setfireandforget"}},
@@ -180,14 +181,16 @@ func Register(r *registry.Registry) error {
 	}
 	used := map[string]bool{} // the directories of examples of the steps
 	for _, b := range builtins {
-		// Every built-in step may refer to its flow, and to the stores of its
-		// runtime, in an expression.
-		bindings := []string{FlowRuntimeKey, mapping.FunctionsBindingKey, stepdef.StoresBinding, ChannelRuntimeKey}
+		// Every built-in step may refer to its flow, and to the stores and views
+		// of its runtime, in an expression.
+		bindings := []string{FlowRuntimeKey, mapping.FunctionsBindingKey, stepdef.StoresBinding, stepdef.ViewsBinding, ChannelRuntimeKey}
 		switch b.name {
 		case "mapper":
 			bindings = append(bindings, mapping.BindingKey)
 		case "service":
 			bindings = append(bindings, ChannelRuntimeKey, mapping.ServiceBindingKey)
+		case "view":
+			bindings = append(bindings, stepdef.ViewReaderBinding)
 		case "queue", "topic", "event", "subscribe", "flowlink", "deadletter", "idempotent", "request", "reply":
 			bindings = append(bindings, ChannelRuntimeKey)
 		}

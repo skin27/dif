@@ -124,6 +124,9 @@ func (r *Runtime) replay(rec record) error {
 	if rec.Op == "store.put" || rec.Op == "store.remove" {
 		return r.replayStore(rec)
 	}
+	if rec.Op == "view.update" || rec.Op == "view.clear" {
+		return r.replayView(rec)
+	}
 	if rec.Op == "key" {
 		cfg, ok := r.config.Idempotency[rec.Queue]
 		if !ok || !cfg.Durable {
@@ -185,7 +188,7 @@ func (r *Runtime) append(rec record) error {
 	// Reserve half the directory budget for the compacted replacement and
 	// half of the active journal for settlement records (ack/retry/DLQ).
 	limit := r.config.MaxDiskBytes / 2
-	if rec.Op == "put" || rec.Op == "key" || rec.Op == "store.put" {
+	if rec.Op == "put" || rec.Op == "key" || rec.Op == "store.put" || rec.Op == "view.update" {
 		limit /= 2
 	}
 	if r.journalBytes+int64(len(b)) > limit {
@@ -251,6 +254,9 @@ func (r *Runtime) compact() error {
 	}
 	if err == nil {
 		err = r.compactStores(write)
+	}
+	if err == nil {
+		err = r.compactViews(write)
 	}
 	err = errors.Join(err, f.Sync(), f.Close())
 	if err != nil {

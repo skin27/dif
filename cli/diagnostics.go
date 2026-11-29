@@ -33,6 +33,19 @@ func diagnosticsOf(info *api.ProgramInfo, paths []string) map[string][]api.Diagn
 		}
 		out[path] = append(out[path], f.Flow.Diagnostics...)
 	}
+	// Program-level diagnostics not attached to a specific flow (such as view declarations).
+	for _, d := range info.Diagnostics {
+		if d.Flow != "" {
+			continue
+		}
+		path := paths[0]
+		for _, p := range paths {
+			if p == d.File {
+				path = p
+			}
+		}
+		out[path] = append(out[path], d)
+	}
 	return out
 }
 

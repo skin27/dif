@@ -1,0 +1,54 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:view-action",
+	"title": "view action",
+	"description": "Reads rows from a declarative materialized view declared in dil.core.views (view:<name>). Supports get (single row by key), list (all rows), and query (filtered, sorted, bounded rows). Writes the result to headerName, or else the message body.",
+	"type": "object",
+	"properties": {
+		"path": {
+			"title": "View",
+			"description": "Name of the view, from the URI (view:<name>, or view:<namespace>:<name> from an import)",
+			"type": "string"
+		},
+		"operation": {
+			"title": "Operation",
+			"description": "get (single key), list (all rows) or query (filter, sort, limit)",
+			"type": "string",
+			"enum": ["get", "list", "query"],
+			"default": "get"
+		},
+		"key": {
+			"title": "Key",
+			"description": "get: simple expression for the row key, such as ${header.customerId}",
+			"type": "string"
+		},
+		"where": {
+			"title": "Where",
+			"description": "query: filter expression such as total >= 100 && orders > 1",
+			"type": "string"
+		},
+		"sort": {
+			"title": "Sort",
+			"description": "query: sort field name, prefixed with - for descending (such as -total)",
+			"type": "string"
+		},
+		"limit": {
+			"title": "Limit",
+			"description": "query: maximum number of rows to return (0 for all matching rows)",
+			"type": "integer",
+			"minimum": 0,
+			"default": 0
+		},
+		"headerName": {
+			"title": "Header name",
+			"description": "The header that gets the result; without it, the body does",
+			"type": "string"
+		},
+		"default": {
+			"title": "Default",
+			"description": "get: simple expression for the fallback value when the key is not found; without it nothing changes",
+			"type": "string"
+		}
+	},
+	"additionalProperties": false
+}
