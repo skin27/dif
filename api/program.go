@@ -461,8 +461,11 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 		events, errs := defaultEvents, defaultErrors
 		if runtime != nil {
 			events, errs = runtime.events, runtime.errors
+			if err := runtime.checkResume(f); err != nil {
+				return nil, fmt.Errorf("%s: %w", entry.Origin, err)
+			}
 		}
-		loaded.Flows = append(loaded.Flows, newFlow(f, callback, events, errs, runtime.recorderFor(f)))
+		loaded.Flows = append(loaded.Flows, newFlow(f, callback, events, errs, runtime.recorderFor(f), runtime.checkpointerFor(f)))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

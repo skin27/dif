@@ -121,7 +121,8 @@ func (m *memRecorder) check(t *testing.T, want ...string) {
 		t.Error(p)
 	}
 	for i, tr := range m.list {
-		if first := tr.Status == StatusReceived || tr.Status == StatusReleased; first != (tr.Exec == "") {
+		first := tr.Status == StatusReceived || tr.Status == StatusReleased || tr.Status == StatusReplayed || tr.Status == StatusResumed
+		if first != (tr.Exec == "") {
 			t.Errorf("s%d %s has execution %q", i+1, tr.Status, tr.Exec)
 		}
 	}
@@ -675,6 +676,7 @@ func TestRecordingOffAllocatesNothing(t *testing.T) {
 			t.Fatal("an image without a recording")
 		}
 		h.begin(n, StatusReceived, m)
+		h.beginAt(n, StatusReplayed, 0, "note", m)
 		h.step(n, StatusCompleted, nil, m, false, false, 0, err, 1)
 		h.routes(n, m, routes, false, false)
 		h.gathered(n, nil, m, outcomes)

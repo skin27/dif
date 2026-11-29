@@ -23,7 +23,8 @@ const Usage = `Usage: dif run [options]
   --url URL                Raw HTTPS DIL document (repeatable)
   --config PATH            Strict JSON service configuration
   --sha256 HEX             Expected digest (requires exactly one URL)
-  --monitor-address ADDR   Read-only monitoring listener; disabled by default
+  --monitor-address ADDR   Monitoring listener, read-only unless a replay
+                           token is set; disabled by default
   --watch                  Reload the flows when a --file or --dir file is added,
                            changed or deleted (run only)
   --watch-interval 1s      How often --watch looks at the files
@@ -47,7 +48,9 @@ to the grants of the configuration's permissions.
 Paths are relative to the process working directory. run requires explicit input flags.
 With --watch a change is validated first: a program that is not valid, not
 permitted or cannot be built is rejected and the running flows stay as they are;
-a valid one replaces all running flows in the same process. URLs are fetched once.`
+a valid one replaces all running flows in the same process. URLs are fetched once.
+With DIF_REPLAY_TOKEN (or DIF_REPLAY_TOKEN_FILE) in the environment the monitoring
+listener also takes POST /replay, with that token as a bearer token: dif replay.`
 
 type Options struct {
 	MappingLimits   api.MappingLimits  `json:"mappingLimits,omitempty"`

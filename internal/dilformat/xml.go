@@ -441,6 +441,7 @@ var xmlKeyPriority = map[string]int{
 	"service":         18,
 	"partitionBy":     19,
 	"history":         19,
+	"resume":          19,
 	"body":            20,
 	"value":           21,
 	"content":         22,

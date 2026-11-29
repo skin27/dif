@@ -50,6 +50,8 @@ func completionSuggestions(line string) ([]string, error) {
 			choices = []string{api.TierCore, api.TierExtended}
 		case previous == "--status" && args[0] == "history":
 			choices = historyStatuses
+		case previous == "--status" && args[0] == "replay":
+			choices = []string{"failed", "handled"}
 		case args[0] == "help":
 			for _, c := range commands {
 				choices = append(choices, c.name)
@@ -93,6 +95,8 @@ func completionSuggestions(line string) ([]string, error) {
 				choices = append(choices, "--group", "--last", "--output")
 			case "history":
 				choices = append(choices, "--dir", "--config", "--at", "--state", "--flow", "--step", "--status", "--correlation", "--since", "--where", "--last", "--all", "--output")
+			case "replay":
+				choices = append(choices, "--address", "--flow", "--status", "--incomplete", "--step", "--since", "--until", "--limit", "--from", "--state", "--after", "--set", "--unset", "--body", "--dry-run", "--force", "--timeout", "--output")
 			}
 		case args[0] == "catalog":
 			for _, s := range api.StepCatalog() {

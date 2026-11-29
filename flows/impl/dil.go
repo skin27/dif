@@ -84,6 +84,7 @@ type dilFlow struct {
 		PartitionBy  string `json:"partitionBy,omitempty"`
 		Headers      any    `json:"headers,omitempty"` // "open" (the default) or "scoped"
 		History      any    `json:"history,omitempty"` // true or false: record the flow in the message history
+		Resume       any    `json:"resume,omitempty"`  // true or false: continue a redelivered message where it got to
 	} `json:"options"`
 	Steps struct {
 		Step oneOrMany[dilStep] `json:"step"`

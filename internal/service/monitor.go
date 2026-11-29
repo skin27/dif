@@ -41,8 +41,17 @@ func (s *Service) snapshot() (ready, started, stopping bool, flows []engine.Flow
 // which may quote the failing system). /history is the message history as
 // transitions: which message was where and when, never what it held. Deploy
 // it on a private monitoring network.
+//
+// With a replay token (see ReplayTokenEnv) it also has POST /replay, the one
+// route that changes anything; without one that route does not exist.
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.mu.RLock()
+	token := s.replayToken
+	s.mu.RUnlock()
+	if token != "" {
+		mux.HandleFunc("/replay", func(w http.ResponseWriter, r *http.Request) { s.serveReplay(w, r, token) })
+	}
 	for _, path := range []string{"/livez", "/readyz", "/startupz"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			ready, started, _, _ := s.snapshot()

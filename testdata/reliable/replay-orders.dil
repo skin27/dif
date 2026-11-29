@@ -1,0 +1,27 @@
+# Replay and resume: orders are charged, approved and archived. No order is
+# approved, so every order fails at "approve", after "charge" has run.
+#
+# The flow resumes (resume: true): the queue delivers a failed order a second
+# time, and that delivery continues after "charge" instead of charging again.
+# After two deliveries the queue gives up (see replay-service.json), and
+# dif replay continues the orders at "approve", with the header corrected:
+#
+#   dif replay --address 127.0.0.1:9090 --flow replay-orders --status failed --set approved=yes
+#
+# The store "charges" counts how often each order was charged: once.
+store charges { durable: true }
+
+flow replay-intake(name: "Three orders") {
+  timer:orders(period: 200, repeatCount: 3) as in
+    -> setheader(name: "orderId", value: "order-${body}") as key
+    -> queue:orders(delivery: "enqueue", exchange: "one-way") as send
+}
+
+flow replay-orders(name: "Charge once, approve, archive", version: 1, resume: true) {
+  queue:orders as in
+    -> store:charges(operation: "get", key: "${header.orderId}", headerName: "charges", default: "0") as charged
+    -> setheader(name: "charges", value: "${header.charges}++") as count
+    -> store:charges(operation: "put", key: "${header.orderId}", value: "${header.charges}") as charge
+    -> simplevalidator(expression: "${header.approved} == 'yes'") as approve
+    -> log(showHeaders: true, showBody: true) as archive
+}

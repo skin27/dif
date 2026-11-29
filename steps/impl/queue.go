@@ -159,6 +159,10 @@ func (s queueSource) RunDelivery(ctx context.Context, emit stepdef.EmitDelivery,
 			}
 			return err
 		}
+		if e.attempt > 1 {
+			// For a flow that resumes: this is not the first delivery.
+			e.m[message.Redelivery] = e.attempt
+		}
 		completed := make(chan error, 1)
 		err = emit(e.m, nil, func(processingErr error) error {
 			err := s.q.core.Complete(e.id, processingErr)

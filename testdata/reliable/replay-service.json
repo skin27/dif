@@ -1,0 +1,12 @@
+{
+  "files": ["testdata/reliable/replay-orders.dil"],
+  "monitorAddress": "127.0.0.1:9090",
+  "shutdownTimeout": "10s",
+  "channels": {
+    "directory": "data/channels/replay-example",
+    "queues": {
+      "orders": {"durable": true, "maxDeliveries": 2, "retryDelay": 500}
+    },
+    "history": {"retention": 604800000}
+  }
+}

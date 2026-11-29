@@ -88,6 +88,13 @@ const (
 	// transition. See docs/message-history.md.
 	State = MetadataPrefix + "state"
 
+	// Redelivery is set by a source that delivers a message again after an
+	// earlier delivery of it failed or was interrupted, as a durable queue
+	// does: the number of this delivery, 2 or more (an int). It belongs to
+	// the delivery, not to the message: the engine reads it when the message
+	// enters the flow and removes it. It is never stored.
+	Redelivery = MetadataPrefix + "redelivery"
+
 	// ExchangePattern is InOnly once the exchange of the message in its
 	// current flow is one-way: its sender, if it waits for a reply, gets one
 	// at once and the flow goes on without it. InOut, request-reply, is the

@@ -50,6 +50,7 @@ type Entry struct {
 	Error, ErrorClass, Handler        string
 	Attempts                          int
 	Detached                          bool
+	Note                              string // of a replayed or resumed transition
 
 	// Before is the message before the transition and After the message
 	// after it; the record holds what changed. Without Before (and not Full)
@@ -208,7 +209,7 @@ func (w *Writer) Append(e Entry) string {
 	m := meta{
 		Status: e.Status, Flow: e.Flow, Version: e.Version, Step: e.Step, Kind: e.Kind, Scheme: e.Scheme,
 		Time: e.Time.UnixNano(), Duration: int64(e.Duration), Exec: e.Exec, Parent: e.Parent, Joins: e.Joins,
-		Error: e.Error, Class: e.ErrorClass, Handler: e.Handler, Attempts: e.Attempts, Detached: e.Detached,
+		Error: e.Error, Class: e.ErrorClass, Handler: e.Handler, Attempts: e.Attempts, Detached: e.Detached, Note: e.Note,
 		Message: e.MessageID, Corr: e.CorrelationID, Cause: e.CausationID, Trace: e.TraceID,
 	}
 	if e.Link >= 0 {

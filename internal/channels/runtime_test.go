@@ -467,3 +467,46 @@ func TestUntrackStopsCountingBacklog(t *testing.T) {
 		t.Fatalf("a new consumer tracks the backlog again: %d tracked", tracked)
 	}
 }
+
+// TestPendingMessageIDs: the messages a durable queue still has to deliver
+// are those waiting, waiting for a retry and in flight; one that moved to the
+// dead letter queue is a message of that queue.
+func TestPendingMessageIDs(t *testing.T) {
+	r := openTest(t, diskConfig(t.TempDir()))
+	q, dlq := r.Queue("jobs"), r.Queue("jobs.DLQ")
+	enqueue(t, q, []byte("a large body that is not decoded"))
+	enqueue(t, q, "second")
+	first := take(t, q)
+	id, _ := first.Message[message.MessageID].(string)
+	if first.Attempts != 1 {
+		t.Errorf("the first delivery says it is delivery %d", first.Attempts)
+	}
+	if got := q.PendingMessageIDs(); len(got) != 2 || !got[id] {
+		t.Fatalf("pending = %v, want both messages, also the one in flight (%s)", got, id)
+	}
+	if err := q.Complete(first.ID, errors.New("boom")); err != nil {
+		t.Fatal(err)
+	}
+	if got := q.PendingMessageIDs(); len(got) != 2 || !got[id] {
+		t.Errorf("pending while it waits for its retry = %v", got)
+	}
+	again := take(t, q) // the retry: the last delivery it gets
+	if again.ID != first.ID {
+		again = take(t, q)
+	}
+	if again.Attempts != 2 {
+		t.Errorf("the redelivery says it is delivery %d, want 2", again.Attempts)
+	}
+	if err := q.Complete(again.ID, errors.New("boom")); err != nil {
+		t.Fatal(err)
+	}
+	if got := q.PendingMessageIDs(); got[id] || len(got) != 1 {
+		t.Errorf("pending after it moved to the dead letter queue = %v", got)
+	}
+	if got := dlq.PendingMessageIDs(); !got[id] || len(got) != 1 {
+		t.Errorf("pending in the dead letter queue = %v", got)
+	}
+	if got := r.Queue("memory").PendingMessageIDs(); got != nil {
+		t.Errorf("a queue that is not durable has pending messages: %v", got)
+	}
+}

@@ -8,7 +8,10 @@ how it is stored, and what the reader of the history guarantees. Turning it on
 and `dif history` are in the [README](../README.md#message-history).
 
 The code is `internal/history` (the log), `engine/history.go` (what the engine
-reports) and `api/history.go` (the two put together).
+reports) and `api/history.go` (the two put together). Replay and resume, which
+continue a message from a recorded state, are `engine/replay.go`,
+`engine/resume.go`, `api/replay.go` and `api/resume.go`; see
+[Replay and resume](../README.md#replay-and-resume) in the README.
 
 ## What is recorded
 
@@ -19,7 +22,8 @@ travels on the message as `metadata.state`, through copies, parts and durable
 channels, so the next transition, in this flow or the next, continues from it.
 
 An **execution** is one run of a message through a flow: from the transition
-that receives it to the one that ends its exchange. Router branches, split
+that receives it (or releases, replays or resumes it) to the one that ends its
+exchange. Router branches, split
 parts, error routes and detached observer chains belong to the execution they
 start in.
 
@@ -32,10 +36,22 @@ start in.
 | `gathered` | a router combined the outcomes of its routes (`enrich`, `splitandaggregate`); `joins` are the states the branches ended in | the router | the state the router made |
 | `failed` | a step failed, after `attempts` tries (redeliveries are not separate transitions) | the step | the state before the step |
 | `caught` | an error handler took a failure: the message as it enters the error route, with the `error.*` headers | the handler (`kind` is `error`) | the failed state |
+| `replayed` | a replay made a message enter the flow: the first state of an execution, a snapshot of the message as it enters, with what the replay changed in it. `link` is absent when it enters at the step, and `0` when it continues after the step. `note` says which execution is replayed and the names of what was changed | the step it enters at, or continues after | the state the message was put together from: a state of the execution that is replayed, or of an earlier one |
+| `resumed` | a flow with `resume: true` continues a message that its source delivered again, after the last step that completed in the delivery before: the first state of an execution, a snapshot. `link` is `0`; `note` is the number of the delivery | the step it continues after | the state that step made, in the execution of the delivery before |
 | `exchange.completed`, `exchange.handled`, `exchange.failed` | the execution ended: completed, failed but handled by an error route, or failed. It changes nothing | the failed step, if any | the state the message ended in |
 
 An execution without an `exchange.*` transition is in flight, or was
 interrupted: by a crash, or by a stop that did not wait for it.
+
+A `replayed` or `resumed` transition is what makes the history of a message a
+tree: its parent is a state of another execution, in which the message went
+on (or failed) another way. The execution it starts is a branch from that
+state. Nothing that was recorded is changed by it, and both executions are
+found under the one `Message-Id`. Neither transition is an *output* of its
+step (see `Output()` below): the message is put back where it was, and what
+left the step then is an output of the execution it was in. The steps that
+run after it are outputs as any other, so a step that failed and completes in
+a replay has one `completed` transition, in the replay.
 
 More about parents:
 
@@ -127,12 +143,13 @@ changes, so that a search decodes no values:
 | `m`, `c`, `ca`, `tr` | message, correlation, causation and trace id |
 | `f`, `fv` | flow id and version |
 | `s`, `k`, `u` | step id, kind and URI scheme |
-| `l` | link index of a `routed` transition; absent otherwise |
+| `l` | link index of a `routed` transition; `0` on a `replayed` or `resumed` transition that continues after its step; absent otherwise |
 | `t`, `d` | start time in Unix nanoseconds, duration in nanoseconds |
 | `x` | id of the first state of the execution; absent on that first state |
 | `p`, `j` | parent state, joined states |
 | `e`, `ec`, `h`, `a` | error text, error class, handler, attempts |
 | `dt` | `true` for a detached transition |
+| `nt` | the note of a `replayed` or `resumed` transition; absent otherwise |
 | `full` | `true` for a snapshot |
 | `dp` | how many records of changes the state is away from its snapshot |
 
@@ -157,10 +174,11 @@ Outside `internal/history` an id is opaque.
 
 **Writing.** One writer per directory: the runtime that holds `channels.lock`.
 It appends to the newest segment through a buffer. The buffer is written to
-the file when an exchange ends, when a step fails, and at the latest after
-200 ms; the file is fsynced about once a second (`sync: "interval"`) or, with
-`sync: "exchange"`, when an exchange ends, where exchanges that end together
-share an fsync.
+the file when an exchange ends, when a step fails, when a step of a flow that
+resumes completes, and at the latest after 200 ms; the file is fsynced about
+once a second (`sync: "interval"`) or, with `sync: "exchange"`, at each of
+those first three moments, where records that are written together share an
+fsync.
 
 When a record would make the segment larger than its size (a sixteenth of
 `maxBytes`, between 1 MiB and 64 MiB) the segment is fsynced and closed and
@@ -220,7 +238,7 @@ What a caller can rely on:
   segment it means that there is nothing more yet.
 - **Left a step.** `Transition.Output()` says whether a transition is a
   message leaving its step: `received` and `released`, `completed` at a step
-  that is not a router, and `routed`. `Outputs(flow, step, ...)` delivers
+  that is not a router, and `routed`. `replayed` and `resumed` are not. `Outputs(flow, step, ...)` delivers
   exactly those, each with the message as it left. An output whose message
   cannot be put together again (its snapshot was already dropped, or a record
   is damaged) is passed over.
@@ -237,7 +255,9 @@ What a caller can rely on:
 - **Timeline.** `Timeline(f)` returns every transition of the executions in
   which a transition matches `f`, in log order.
 - `Transition.Exec` is the id of the first state of the execution; on that
-  first transition it is its own id.
+  first transition it is its own id. The first transition is `received`,
+  `released`, `replayed` or `resumed`; the last two have a `Parent` in another
+  execution, which is the only place where a parent is.
 
 `Runtime.HistoryChanged()` is a channel that is closed the next time records
 are written to the file: the signal for a reader in the same process to read
@@ -248,6 +268,12 @@ on. Ask for a new one after each.
 - The history is not transactional with the channel journal. After a crash a
   message that a durable queue acknowledged may lack its last transitions, and
   one that is delivered again shows a second execution.
+- It is not transactional with what a step does either. A replay or a resumed
+  redelivery continues from what was recorded: a step that did its work and
+  whose transition was not written yet when the process died runs again. A
+  flow with `resume: true` has the `received`, `resumed` and `completed`
+  transitions of its messages written to the file as they are made (and
+  fsynced, with `sync: "exchange"`), instead of within 200 ms.
 - It holds the bodies and headers of messages as they are, credentials
   included; there is no list of keys to leave out yet. See
   [the README](../README.md#message-history).

@@ -450,7 +450,7 @@ func TestHistoryHasTheMessageOfEveryStateOfEveryRouter(t *testing.T) {
 	flows, results := historyProgram(t, r, historyRouters)
 	var seen atomic.Int64
 	for _, f := range flows {
-		f.SetRecorder(checkedRecorder{historyRecorder{r.history}, t, r.History(), &seen})
+		f.SetRecorder(checkedRecorder{historyRecorder{w: r.history}, t, r.History(), &seen})
 	}
 	want := map[string][]string{
 		"taps":     {"completed tap", "routed tap", "completed tapped", "routed fan", "completed upper", "completed lower", "exchange.completed"},
@@ -503,7 +503,7 @@ func TestHistoryHasTheMessageOfEveryStateOfEveryRouter(t *testing.T) {
 
 // benchmarkRequest sends messages through a flow of six steps, with or
 // without a history: what recording costs an exchange, the disk included.
-func benchmarkRequest(b *testing.B, history bool) {
+func benchmarkRequest(b *testing.B, history bool, flowOptions ...string) {
 	c := ChannelConfig{Directory: b.TempDir()}
 	if history {
 		c.History = &HistoryConfig{}
@@ -514,7 +514,7 @@ func benchmarkRequest(b *testing.B, history bool) {
 	}
 	defer r.Close()
 	path := filepath.Join(b.TempDir(), "bench.dil")
-	src := "flow bench {\n  message as in\n"
+	src := "flow bench" + strings.Join(flowOptions, "") + " {\n  message as in\n"
 	for i := 1; i <= 5; i++ {
 		src += fmt.Sprintf("    -> setheader(name: \"h%d\", value: \"v\") as s%d\n", i, i)
 	}
@@ -545,3 +545,7 @@ func benchmarkRequest(b *testing.B, history bool) {
 
 func BenchmarkRequestHistoryOff(b *testing.B) { benchmarkRequest(b, false) }
 func BenchmarkRequestHistoryOn(b *testing.B)  { benchmarkRequest(b, true) }
+
+// BenchmarkRequestHistoryResume is the same flow with resume: true: every
+// step that completes is written to the file before the next one runs.
+func BenchmarkRequestHistoryResume(b *testing.B) { benchmarkRequest(b, true, "(resume: true)") }

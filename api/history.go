@@ -103,11 +103,17 @@ func (r *Runtime) recorderFor(f *flowdef.Flow) engine.Recorder {
 	if f.History != nil && !*f.History || f.History == nil && r.historyMarked {
 		return nil
 	}
-	return historyRecorder{r.history}
+	return historyRecorder{w: r.history, steps: f.Resume}
 }
 
 // historyRecorder writes the transitions the engine reports to a history.
-type historyRecorder struct{ w *history.Writer }
+// With steps, for a flow that resumes, every step that completes is written
+// to the file before the next one runs: a redelivery continues from what the
+// file holds.
+type historyRecorder struct {
+	w     *history.Writer
+	steps bool
+}
 
 func (h historyRecorder) Record(t engine.Transition) string {
 	// The scheme of a step's URI, as events have it: the rest may hold secrets.
@@ -116,7 +122,7 @@ func (h historyRecorder) Record(t engine.Transition) string {
 		Exec: t.Exec, Parent: t.Parent, Joins: t.Joins,
 		Step: t.Step, Kind: t.Kind, Scheme: scheme, Link: t.Link, Status: t.Status,
 		Time: t.Time, Duration: t.Duration,
-		Error: t.Error, ErrorClass: t.ErrorClass, Handler: t.Handler, Attempts: t.Attempts, Detached: t.Detached,
+		Error: t.Error, ErrorClass: t.ErrorClass, Handler: t.Handler, Attempts: t.Attempts, Detached: t.Detached, Note: t.Note,
 		Before: t.Before, After: t.After, Full: t.Full,
 		MessageID: t.MessageID, CorrelationID: t.CorrelationID, TraceID: t.TraceID,
 	}
@@ -126,6 +132,8 @@ func (h historyRecorder) Record(t engine.Transition) string {
 	switch t.Status {
 	case engine.StatusFailed, engine.StatusExchangeCompleted, engine.StatusExchangeHandled, engine.StatusExchangeFailed:
 		e.Commit = true // a failure and the end of an exchange are on disk when the message goes on
+	case engine.StatusReceived, engine.StatusResumed, engine.StatusCompleted:
+		e.Commit = h.steps && !t.Detached
 	}
 	return h.w.Append(e)
 }

@@ -39,3 +39,26 @@ func TestParseFlowHistoryOption(t *testing.T) {
 		})
 	}
 }
+
+func TestParseFlowResumeOption(t *testing.T) {
+	for opts, want := range map[string]bool{
+		"":                  false,
+		`"resume":true`:     true,
+		`"resume":false`:    false,
+		`"resume":"true"`:   true, // DIL converted from XML has only text
+		`"resume":" True "`: true,
+		`"resume":"false"`:  false,
+	} {
+		f, err := Parse(flowWithOptions(opts), newNoop)
+		if err != nil || f.Resume != want {
+			t.Errorf("Parse(%s): Resume = %v, %v; want %v", opts, f, err, want)
+		}
+	}
+	for _, opts := range []string{`"resume":"yes"`, `"resume":1`, `"resume":""`, `"resume":["true"]`} {
+		_, err := Parse(flowWithOptions(opts), newNoop)
+		var oe *OptionError
+		if !errors.As(err, &oe) || oe.Option != "resume" || !strings.HasSuffix(err.Error(), `options.resume: want "true" or "false"`) {
+			t.Errorf("Parse(%s): err = %v, want an option error for resume", opts, err)
+		}
+	}
+}

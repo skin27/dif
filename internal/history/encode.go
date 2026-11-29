@@ -49,6 +49,7 @@ func (m *meta) appendJSON(b []byte) []byte {
 	if m.Detached {
 		b = append(b, `,"dt":true`...)
 	}
+	b = appendText(b, "nt", m.Note)
 	if m.Full {
 		b = append(b, `,"full":true`...)
 	}

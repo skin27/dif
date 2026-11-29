@@ -16,6 +16,7 @@ func TestRecordJSONIsWhatEncodingJSONReads(t *testing.T) {
 		{Status: StatusReceived, Message: "m", Corr: "c", Cause: "ca", Trace: "tr", Flow: "f", Version: "7", Step: "s", Kind: "source", Scheme: "queue", Time: 1, Full: true},
 		{Status: StatusRouted, Link: &link, Exec: "1.14.0", Parent: "1.80.2", Joins: []string{"1.90.1", "2.14.0"}, Duration: 1500, Depth: 3, Detached: true},
 		{Status: StatusFailed, Error: "boom", Class: "*errors.errorString", Handler: "h", Attempts: 3, Duration: -1},
+		{Status: StatusReplayed, Link: &link, Parent: "1.80.2", Note: "replay; set approved", Full: true},
 	}
 	for _, s := range texts {
 		metas = append(metas, meta{Status: s, Message: s, Flow: s, Step: s, Error: s, Joins: []string{s, "x"}})

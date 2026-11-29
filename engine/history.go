@@ -18,6 +18,8 @@ const (
 	StatusGathered  = "gathered"  // a router combined the outcomes of its routes
 	StatusFailed    = "failed"    // the step failed, after Attempts tries
 	StatusCaught    = "caught"    // error handler Step took the failure: the message as it enters the error route
+	StatusReplayed  = "replayed"  // a replay made the message enter the flow at Step, or (Link 0) after it
+	StatusResumed   = "resumed"   // a redelivered message continues after Step, where an execution before it got to
 
 	// The end of an execution; the same texts as the exchange events.
 	StatusExchangeCompleted = string(stepdef.EventExchangeCompleted)
@@ -33,7 +35,8 @@ const maxJoins = 256
 // transition makes a new state of the message; Parent is the state it was in.
 //
 // An execution is one run of a message through a flow, from the transition
-// that received (or released) it to the one that ends its exchange. A router
+// that received (or released, replayed or resumed) it to the one that ends
+// its exchange. A router
 // branch, a split part, an error route and a detached observer chain are part
 // of the execution they start in.
 type Transition struct {
@@ -49,15 +52,21 @@ type Transition struct {
 	Joins []string
 
 	Step, Kind, URI string
-	Link            int // for StatusRouted: the index of the outbound link; else -1
-	Status          string
-	Time            time.Time // the start of the step
-	Duration        time.Duration
+	// Link is the index of the outbound link of a StatusRouted transition. On
+	// a StatusReplayed or StatusResumed transition 0 says that the message
+	// continues after Step, along its link, and -1 that it enters Step. Else -1.
+	Link     int
+	Status   string
+	Time     time.Time // the start of the step
+	Duration time.Duration
 
 	Error, ErrorClass string // Error is at most 500 characters
 	Handler           string // the id of the error handler that took the failure
 	Attempts          int    // how often the step was tried
 	Detached          bool   // in a detached route or observer chain
+	// Note, on a StatusReplayed or StatusResumed transition: why the message
+	// continues here, and the keys a replay changed. Never a value.
+	Note string
 
 	// Before is the message as it was before the transition and After the
 	// message as it is now: what differs is what the transition changed.
@@ -149,13 +158,21 @@ func (h *recording) record(t Transition) string {
 // flow at source n (StatusReceived) or after step n, which released it
 // (StatusReleased). Its parent is the state m arrived with.
 func (h *recording) begin(n *flowdef.Node, status string, m message.Message) {
+	h.beginAt(n, status, -1, "", m)
+}
+
+// beginAt is begin for an execution that a replay or a resume starts
+// (StatusReplayed, StatusResumed): at step n (link -1) or after it (link 0),
+// with a note. Its parent is the state m was put together from, a state of
+// another execution: that is what makes it a branch of the history.
+func (h *recording) beginAt(n *flowdef.Node, status string, link int, note string, m message.Message) {
 	if h == nil {
 		return
 	}
 	text := func(key string) string { s, _ := m[key].(string); return s }
 	h.id = exchangeIdentity{text(message.MessageID), text(message.CorrelationID), text(message.TraceID)}
 	h.exec = ""
-	id := h.record(Transition{Parent: stateOf(m), Step: n.ID, Kind: n.Kind, URI: n.URI, Link: -1, Status: status, Time: time.Now(), After: m, Full: true})
+	id := h.record(Transition{Parent: stateOf(m), Step: n.ID, Kind: n.Kind, URI: n.URI, Link: link, Status: status, Note: note, Time: time.Now(), After: m, Full: true})
 	if id == "" {
 		h.rec = nil // nothing is stored: an execution without its first state is not recorded at all
 	}
