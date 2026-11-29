@@ -286,3 +286,71 @@ func TestHistorySizes(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryBlameAndLineage(t *testing.T) {
+	dir, ok, failed := recordHistory(t)
+
+	// 1. --blame on top-level header (status)
+	code, out, diagnostic := difHistory(ok, "--blame", "status", "--dir", dir)
+	if code != 0 {
+		t.Fatalf("--blame status failed (%d): %s", code, diagnostic)
+	}
+	for _, want := range []string{"TIME", "FLOW", "STEP", "OP", "VALUE", "orders", "validate", "set", `"validated"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("--blame status missing %q:\n%s", want, out)
+		}
+	}
+
+	// 2. --blame masks sensitive headers in text output
+	code, out, diagnostic = difHistory(ok, "--blame", "Authorization", "--dir", dir)
+	if code != 0 {
+		t.Fatalf("--blame Authorization failed (%d): %s", code, diagnostic)
+	}
+	if strings.Contains(out, "secret-token") || !strings.Contains(out, "***") {
+		t.Errorf("--blame Authorization did not mask secret:\n%s", out)
+	}
+
+	// 3. --blame JSON output
+	code, out, diagnostic = difHistory(ok, "--blame", "body", "--dir", dir, "--output", "json")
+	if code != 0 {
+		t.Fatalf("--blame body json failed (%d): %s", code, diagnostic)
+	}
+	var blameEntries []api.HistoryBlameEntry
+	if err := json.Unmarshal([]byte(out), &blameEntries); err != nil || len(blameEntries) != 2 {
+		t.Fatalf("blame json: err=%v, entries=%+v", err, blameEntries)
+	}
+	if blameEntries[0].Step != "in" || blameEntries[1].Step != "enrich" {
+		t.Errorf("unexpected blame steps: %+v", blameEntries)
+	}
+
+	// 4. --lineage in tree, mermaid, and json formats
+	code, out, diagnostic = difHistory("--lineage", failed, "--dir", dir)
+	if code != 0 || !strings.Contains(out, "orders: in (received)") || !strings.Contains(out, "orders: charge (failed)") {
+		t.Fatalf("--lineage tree: code=%d, out=%s, err=%s", code, out, diagnostic)
+	}
+	code, out, diagnostic = difHistory("--lineage", failed, "--format", "mermaid", "--dir", dir)
+	if code != 0 || !strings.HasPrefix(out, "flowchart LR\n") || !strings.Contains(out, `"orders: charge (failed)"`) {
+		t.Fatalf("--lineage mermaid: code=%d, out=%s, err=%s", code, out, diagnostic)
+	}
+	code, out, diagnostic = difHistory("--lineage", failed, "--format", "json", "--dir", dir)
+	var graph api.HistoryLineageGraph
+	if code != 0 || json.Unmarshal([]byte(out), &graph) != nil || len(graph.Nodes) != 5 {
+		t.Fatalf("--lineage json: code=%d, nodes=%d, err=%s", code, len(graph.Nodes), diagnostic)
+	}
+
+	// 5. Validation errors
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--blame", "status", "--dir", dir}, "--blame needs a message id"},
+		{[]string{ok, "--blame", "status", "--lineage", ok, "--dir", dir}, "not both"},
+		{[]string{"--format", "mermaid", "--dir", dir}, "--format is only used with --lineage"},
+		{[]string{"--lineage", ok, "--format", "dot", "--dir", dir}, "--format must be tree, mermaid, or json"},
+	} {
+		code, _, diag := difHistory(tc.args...)
+		if code != 2 || !strings.Contains(diag, tc.want) {
+			t.Errorf("%v: code=%d diag=%q, want code 2 with %q", tc.args, code, diag, tc.want)
+		}
+	}
+}

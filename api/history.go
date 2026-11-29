@@ -26,12 +26,17 @@ type HistoryReader = history.Reader
 
 // History types, as HistoryReader returns and takes them.
 type (
-	HistoryTransition = history.Transition
-	HistoryFilter     = history.Filter
-	HistoryState      = history.State
-	HistoryPosition   = history.Position
-	HistoryChange     = history.Change
-	HistorySelect     = history.Select
+	HistoryTransition   = history.Transition
+	HistoryFilter       = history.Filter
+	HistoryState        = history.State
+	HistoryPosition     = history.Position
+	HistoryChange       = history.Change
+	HistoryPatchOp      = history.PatchOp
+	HistorySelect       = history.Select
+	HistoryBlameEntry   = history.BlameEntry
+	HistoryLineageGraph = history.LineageGraph
+	HistoryLineageNode  = history.LineageNode
+	HistoryLineageEdge  = history.LineageEdge
 )
 
 // Errors of a HistoryReader.

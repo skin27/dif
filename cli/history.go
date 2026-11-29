@@ -36,6 +36,7 @@ func runHistoryUtility(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { fmt.Fprintln(stderr, commandHelp(doc)) }
 	var (
 		dir, config, state, at, since string
+		blame, lineage, format        string
 		output                        = "text"
 		last                          = 0
 		all                           bool
@@ -69,6 +70,9 @@ func runHistoryUtility(args []string, stdout, stderr io.Writer) int {
 	})
 	fs.StringVar(&state, "state", "", "Show the message as it was in this state")
 	fs.StringVar(&at, "at", "", "Show the message as it last left this step")
+	fs.StringVar(&blame, "blame", "", "Trace which steps created, changed, or deleted a field path (e.g. body.customer.segment)")
+	fs.StringVar(&lineage, "lineage", "", "Show the cross-flow execution lineage graph for a message or correlation id")
+	fs.StringVar(&format, "format", "", "Output format for --lineage: tree, mermaid, or json")
 	fs.IntVar(&last, "last", 0, "How many transitions a search lists (default 20)")
 	fs.BoolVar(&all, "all", false, "Show metadata too")
 	fs.StringVar(&output, "output", "text", "Output format: text or json")
@@ -95,10 +99,20 @@ func runHistoryUtility(args []string, stdout, stderr io.Writer) int {
 		return bad("expected at most one message id")
 	case last < 0:
 		return bad("--last must be a positive number")
-	case state != "" && (at != "" || len(positionals) > 0):
+	case state != "" && (at != "" || blame != "" || lineage != "" || len(positionals) > 0):
 		return bad("--state names a state by itself; leave out the message id and --at")
-	case at != "" && len(positionals) == 0:
+	case at != "" && (len(positionals) == 0 || blame != "" || lineage != ""):
 		return bad("--at needs a message id: history <message-id> --at <step>")
+	case blame != "" && lineage != "":
+		return bad("use either --blame or --lineage, not both")
+	case blame != "" && len(positionals) == 0 && f.CorrelationID == "":
+		return bad("--blame needs a message id or --correlation: history <id> --blame <field-path>")
+	case lineage != "" && len(positionals) > 0:
+		return bad("--lineage takes the message or correlation id as its value")
+	case format != "" && lineage == "":
+		return bad("--format is only used with --lineage")
+	case format != "" && format != "tree" && format != "mermaid" && format != "json":
+		return bad("--format must be tree, mermaid, or json")
 	}
 	f.Status = statuses
 	if since != "" {
@@ -129,6 +143,46 @@ func runHistoryUtility(args []string, stdout, stderr io.Writer) int {
 			return fail(historyError(err, "state "+state))
 		}
 		return view.state(st, stderr)
+	case lineage != "":
+		lf := f
+		lf.MessageID = lineage
+		graph, err := reader.Lineage(ctx, lf)
+		if err != nil {
+			return fail(historyError(err, "lineage "+lineage))
+		}
+		if len(graph.Nodes) == 0 {
+			lf = f
+			lf.CorrelationID = lineage
+			graph, err = reader.Lineage(ctx, lf)
+			if err != nil {
+				return fail(historyError(err, "lineage "+lineage))
+			}
+		}
+		if len(graph.Nodes) == 0 {
+			return fail(fmt.Errorf("no history of %s in %s", lineage, directory))
+		}
+		lineageFmt := format
+		if lineageFmt == "" {
+			if output == "json" {
+				lineageFmt = "json"
+			} else {
+				lineageFmt = "tree"
+			}
+		}
+		return view.lineage(graph, lineageFmt, stderr)
+	case blame != "":
+		targetID := f.CorrelationID
+		if len(positionals) == 1 {
+			targetID = positionals[0]
+		}
+		entries, err := reader.Blame(ctx, targetID, blame)
+		if err != nil {
+			return fail(historyError(err, "blame "+targetID))
+		}
+		if len(entries) == 0 {
+			return fail(fmt.Errorf("no changes to %q found for %s in %s", blame, targetID, directory))
+		}
+		return view.blame(blame, entries, stderr)
 	case len(positionals) == 1:
 		f.MessageID = positionals[0]
 		f.Changes = true
@@ -381,6 +435,19 @@ func changeText(c api.HistoryChange, bodyBefore int64) string {
 		return "delete " + c.Key
 	case c.Omitted != "":
 		return fmt.Sprintf("%s %s (not stored: %s, %s)", c.Op, c.Key, c.Omitted, sizeText(c.Size))
+	case c.Op == history.OpPatch:
+		parts := make([]string, 0, len(c.Patch))
+		for _, op := range c.Patch {
+			switch {
+			case op.Op == history.OpDelete:
+				parts = append(parts, "delete "+op.Path)
+			case isSensitiveFieldPath(c.Key + "." + op.Path):
+				parts = append(parts, op.Path+" = ***")
+			default:
+				parts = append(parts, fmt.Sprintf("%s = %s", op.Path, compactValue(op.Value)))
+			}
+		}
+		return fmt.Sprintf("patch %s (%s)", c.Key, strings.Join(parts, ", "))
 	case c.Key == message.Body:
 		if bodyBefore >= 0 {
 			return fmt.Sprintf("set body (%s -> %s)", sizeText(bodyBefore), sizeText(valueSize(c)))
@@ -392,6 +459,61 @@ func changeText(c api.HistoryChange, bodyBefore int64) string {
 		return fmt.Sprintf("append %s += %s", c.Key, compactValue(c.Value))
 	}
 	return fmt.Sprintf("set %s = %s", c.Key, compactValue(c.Value))
+}
+
+func isSensitiveFieldPath(path string) bool {
+	if isCredentialHeader(path) {
+		return true
+	}
+	for _, seg := range strings.Split(path, ".") {
+		if isCredentialHeader(seg) {
+			return true
+		}
+	}
+	return false
+}
+
+// blame prints field-level provenance entries.
+func (v historyView) blame(fieldPath string, entries []api.HistoryBlameEntry, stderr io.Writer) int {
+	if v.json {
+		return writeJSON(v.out, stderr, entries)
+	}
+	sensitive := isSensitiveFieldPath(fieldPath)
+	fmtVal := func(val any) string {
+		if sensitive {
+			return "***"
+		}
+		return compactValue(val)
+	}
+	rows := make([][]string, len(entries))
+	for i, e := range entries {
+		var val string
+		switch {
+		case e.Op == history.OpDelete:
+			val = fmt.Sprintf("(was %s)", fmtVal(e.Before))
+		case e.Before != nil:
+			val = fmt.Sprintf("%s -> %s", fmtVal(e.Before), fmtVal(e.After))
+		default:
+			val = fmtVal(e.After)
+		}
+		rows[i] = []string{e.Time.Format("15:04:05.000"), e.Flow, e.Step, e.Op, val}
+	}
+	fmt.Fprintln(v.out, renderTable([]string{"TIME", "FLOW", "STEP", "OP", "VALUE"}, rows, nil, nil))
+	return 0
+}
+
+// lineage prints a cross-flow execution DAG as tree, mermaid, or json.
+func (v historyView) lineage(graph api.HistoryLineageGraph, format string, stderr io.Writer) int {
+	switch format {
+	case "json":
+		return writeJSON(v.out, stderr, graph)
+	case "mermaid":
+		fmt.Fprint(v.out, graph.FormatMermaid())
+		return 0
+	default:
+		fmt.Fprintln(v.out, graph.FormatTree())
+		return 0
+	}
 }
 
 // compactValue is a value on one line, cut to what a timeline has room for.
