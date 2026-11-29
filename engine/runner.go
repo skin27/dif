@@ -83,6 +83,7 @@ type envelope struct {
 	complete func(error) error
 	from     *flowdef.Node        // set: msg enters the flow after this step, which released it; else at the source
 	entry    *entry               // set: msg enters the flow there, as a replay; see Replay
+	rollback *rollbackJob         // set: manual rollback execution; see Rollback
 	done     func(*Result, error) // gets the outcome when the message is done; nil if nobody asked
 }
 
@@ -660,6 +661,8 @@ func (r *Runner) processEnvelope(sourceCtx, msgCtx context.Context, e envelope) 
 	hist := newRecording(r.recorder.Load(), r.flow) // nil without a recorder
 	tap := r.tap.Load()                             // nil without a tap
 	switch {
+	case e.rollback != nil:
+		res, err = runRollback(msgCtx, r.flow, e.rollback, hist, tap)
 	case e.entry != nil:
 		res, err = runFrom(msgCtx, r.flow, e.entry, e.msg, stepObs, hist, tap)
 	case e.from != nil:
@@ -717,6 +720,13 @@ func (r *Runner) finishEnvelope(sourceCtx context.Context, e envelope, started t
 	}
 	if e.done != nil {
 		e.done(res, err) // last: who waits finds the flow as it is after the message
+	}
+	if e.rollback != nil && e.rollback.done != nil {
+		var rb *RollbackOutcome
+		if res != nil {
+			rb = res.Rollback
+		}
+		e.rollback.done(rb, err)
 	}
 }
 

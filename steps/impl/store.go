@@ -46,12 +46,13 @@ func openStore(p stepdef.Params, name string) (*channels.Store, error) {
 // storeAction is the store step: operation get, put or remove on the entry
 // whose key is an expression.
 type storeAction struct {
-	store     *channels.Store
-	operation string
-	key       expression
-	value     expression  // put
-	header    string      // get: the header that gets the value; "" for the body
-	fallback  *expression // get: the value of a missing key; nil: nothing changes
+	store      *channels.Store
+	operation  string
+	key        expression
+	value      expression  // put
+	header     string      // get: the header that gets the value; "" for the body
+	fallback   *expression // get: the value of a missing key; nil: nothing changes
+	compensate bool        // put or remove: register automatic undo restoring prior key state on rollback
 }
 
 func newStoreAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
@@ -63,7 +64,8 @@ func newStoreAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &storeAction{store: s, operation: p["operation"].(string), header: optString(p, "headerName")}
+	comp, _ := p["compensate"].(bool)
+	a := &storeAction{store: s, operation: p["operation"].(string), header: optString(p, "headerName"), compensate: comp}
 	flow := flowOf(p)
 	if a.key, err = compileExpressionIn(flow, "simple", p["key"].(string)); err != nil {
 		return nil, fmt.Errorf("option key: %w", err)
@@ -99,16 +101,47 @@ func (a *storeAction) Process(ctx context.Context, m message.Message) (message.M
 	switch a.operation {
 	case "put":
 		v, err := a.value.value(m, ctx)
-		if err == nil {
-			err = a.store.Put(key, plainValue(v))
-		}
 		if err != nil {
 			return nil, err
 		}
+		var prior any
+		var hadPrior bool
+		if a.compensate {
+			prior, hadPrior, err = a.store.Get(key)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := a.store.Put(key, plainValue(v)); err != nil {
+			return nil, err
+		}
+		if a.compensate {
+			st, k, prev, existed := a.store, key, prior, hadPrior
+			stepdef.RegisterUndo(ctx, func(context.Context) error {
+				if existed {
+					return st.Put(k, prev)
+				}
+				return st.Remove(k)
+			})
+		}
 		return m, nil
 	case "remove":
+		var prior any
+		var hadPrior bool
+		if a.compensate {
+			prior, hadPrior, err = a.store.Get(key)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if err := a.store.Remove(key); err != nil {
 			return nil, err
+		}
+		if a.compensate && hadPrior {
+			st, k, prev := a.store, key, prior
+			stepdef.RegisterUndo(ctx, func(context.Context) error {
+				return st.Put(k, prev)
+			})
 		}
 		return m, nil
 	}

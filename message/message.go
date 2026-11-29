@@ -50,6 +50,13 @@ const (
 	ErrorBody        = "error.body"        // structured fault payload from a contracted service reply
 	ErrorContentType = "error.contentType" // media type of error.body when present
 
+	// Headers the engine sets on a message it sends along a compensation route.
+	RollbackStep        = "rollback.step"        // id of the step being compensated
+	RollbackFailedStep  = "rollback.failedStep"  // id of the step that failed (or "" for manual rollback)
+	RollbackError       = "rollback.error"       // error text of the failure or reason for rollback
+	RollbackTargetState = "rollback.targetState" // history state id of the compensated step's output
+	RollbackMode        = "rollback.mode"        // "auto" or "manual"
+
 	MetadataPrefix = "metadata."
 	TraceID        = MetadataPrefix + "traceid"
 	Timestamp      = MetadataPrefix + "timestamp"   // RFC 3339 string

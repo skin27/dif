@@ -29,19 +29,24 @@ import (
 // Statuses of a transition. The engine defines the same strings; they are
 // repeated here because this package does not know the engine.
 const (
-	StatusReceived  = "received"
-	StatusReleased  = "released"
-	StatusCompleted = "completed"
-	StatusRouted    = "routed"
-	StatusGathered  = "gathered"
-	StatusFailed    = "failed"
-	StatusCaught    = "caught"
-	StatusReplayed  = "replayed" // the first state of an execution that a replay started
-	StatusResumed   = "resumed"  // the first state of an execution that continues one before it
+	StatusReceived           = "received"
+	StatusReleased           = "released"
+	StatusCompleted          = "completed"
+	StatusRouted             = "routed"
+	StatusGathered           = "gathered"
+	StatusFailed             = "failed"
+	StatusCaught             = "caught"
+	StatusReplayed           = "replayed"            // the first state of an execution that a replay started
+	StatusResumed            = "resumed"             // the first state of an execution that continues one before it
+	StatusCompensating       = "compensating"        // compensation of Step started
+	StatusCompensated        = "compensated"         // Step was compensated successfully
+	StatusCompensationFailed = "compensation.failed" // compensation of Step failed
 
-	StatusExchangeCompleted = "exchange.completed"
-	StatusExchangeHandled   = "exchange.handled"
-	StatusExchangeFailed    = "exchange.failed"
+	StatusExchangeCompleted      = "exchange.completed"
+	StatusExchangeHandled        = "exchange.handled"
+	StatusExchangeFailed         = "exchange.failed"
+	StatusExchangeRolledBack     = "exchange.rolled_back"
+	StatusExchangeRollbackFailed = "exchange.rollback_failed"
 
 	exchangePrefix = "exchange."
 	statusSegment  = "segment" // the first frame of a segment

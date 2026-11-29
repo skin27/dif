@@ -131,8 +131,10 @@ func (h historyRecorder) Record(t engine.Transition) string {
 		e.Flow, e.Version = t.Flow.ID, t.Flow.Version
 	}
 	switch t.Status {
-	case engine.StatusFailed, engine.StatusExchangeCompleted, engine.StatusExchangeHandled, engine.StatusExchangeFailed:
-		e.Commit = true // a failure and the end of an exchange are on disk when the message goes on
+	case engine.StatusFailed, engine.StatusCompensated, engine.StatusCompensationFailed,
+		engine.StatusExchangeCompleted, engine.StatusExchangeHandled, engine.StatusExchangeFailed,
+		engine.StatusExchangeRolledBack, engine.StatusExchangeRollbackFailed:
+		e.Commit = true // a failure, compensation outcome, and end of exchange are on disk when the message goes on
 	case engine.StatusReceived, engine.StatusResumed, engine.StatusCompleted:
 		e.Commit = h.steps && !t.Detached
 	}

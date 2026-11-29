@@ -53,6 +53,9 @@ type Position struct {
 	// ErrorRoute is the id of the error handler whose route the step is in;
 	// "" if it is in none.
 	ErrorRoute string
+	// Compensate is the id of the compensation route the step is in;
+	// "" if it is in none.
+	Compensate string
 	// Detached: the step is in an observer chain (after or onError).
 	Detached bool
 }
@@ -157,6 +160,10 @@ func Locate(f *flowdef.Flow, step string) (Position, error) {
 		for _, onErr := range n.OnError {
 			walk(onErr, nil, 0, observer)
 		}
+		if n.Compensate != nil && n.Compensate.Route != nil {
+			compAt := Position{Compensate: n.Compensate.ID}
+			walk(n.Compensate.Route, nil, 0, compAt)
+		}
 	}
 	walk(f.Source, nil, 0, Position{})
 	for _, h := range f.ErrorHandlers() {
@@ -190,7 +197,7 @@ func resolveEntry(f *flowdef.Flow, at EntryPoint) (*entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &entry{at: at, pos: pos, bare: pos.ErrorRoute != "" || pos.Detached}
+	e := &entry{at: at, pos: pos, bare: pos.ErrorRoute != "" || pos.Compensate != "" || pos.Detached}
 	switch {
 	case at.After:
 		if len(pos.Node.Next) > 1 {
@@ -260,7 +267,7 @@ func runFrom(ctx context.Context, f *flowdef.Flow, e *entry, msg message.Message
 	var err error
 	if e.source {
 		r.first = first
-		res, err = r.flow(ctx, f, msg) // received as any other message, the input contract included
+		res, err = r.flow(r.ctx, f, msg) // received as any other message, the input contract included
 	} else {
 		if hasOriginalMessageHandler(f) {
 			orig := e.opts.Original
@@ -277,7 +284,7 @@ func runFrom(ctx context.Context, f *flowdef.Flow, e *entry, msg message.Message
 			link = 0
 		}
 		hist.beginAt(e.pos.Node, first.status, link, first.note, msg)
-		res, err = r.along(ctx, e.via, e.link, e.target, msg, e.bare)
+		res, err = r.along(r.ctx, e.via, e.link, e.target, msg, e.bare)
 	}
 	hist.settle(res, err)
 	return res, checkOutput(ctx, f, res, err)
