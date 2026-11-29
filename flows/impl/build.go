@@ -351,6 +351,9 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 	if flow.ScopedHeaders, err = headerMode(df.Options.Headers); err != nil {
 		return nil, err
 	}
+	if flow.History, err = historyOption(df.Options.History); err != nil {
+		return nil, err
+	}
 	if df.Options.PartitionBy != "" {
 		if strings.TrimSpace(df.Options.PartitionBy) == "" {
 			return nil, fmt.Errorf("options.partitionBy: expression must not be empty")
@@ -630,6 +633,29 @@ func headerMode(v any) (scoped bool, err error) {
 		return true, nil
 	}
 	return false, &OptionError{Option: "headers", Allowed: []string{"open", "scoped"}}
+}
+
+// historyOption reads flow.options.history: true or false, also as text (DIL
+// converted from XML has only text); nil when the flow does not say.
+func historyOption(v any) (*bool, error) {
+	var on bool
+	switch x := v.(type) {
+	case nil:
+		return nil, nil
+	case bool:
+		on = x
+	case string:
+		switch strings.ToLower(strings.TrimSpace(x)) {
+		case "true":
+			on = true
+		case "false":
+		default:
+			return nil, &OptionError{Option: "history", Allowed: []string{"true", "false"}}
+		}
+	default:
+		return nil, &OptionError{Option: "history", Allowed: []string{"true", "false"}}
+	}
+	return &on, nil
 }
 
 // listOptions are the step options that DIL may write as a list of names; the

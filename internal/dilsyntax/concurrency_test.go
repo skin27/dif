@@ -64,3 +64,41 @@ func TestFlowConcurrencyOptionsRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip JSON mismatch:\nwant: %s\ngot:  %s", j, j2)
 	}
 }
+
+func TestFlowHistoryOptionRoundTrip(t *testing.T) {
+	src := "flow audit(history: false) {\n  message:in -> passthrough\n}\n"
+	lowered, err := Compile("audit.dil", []byte(src))
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	var doc struct {
+		DIL struct {
+			Integrations struct {
+				Integration []struct {
+					Flows struct {
+						Flow []struct {
+							Options map[string]any `json:"options"`
+						} `json:"flow"`
+					} `json:"flows"`
+				} `json:"integration"`
+			} `json:"integrations"`
+		} `json:"dil"`
+	}
+	if err := json.Unmarshal(lowered, &doc); err != nil {
+		t.Fatalf("Unmarshal lowered JSON: %v", err)
+	}
+	if got := doc.DIL.Integrations.Integration[0].Flows.Flow[0].Options["history"]; got != false {
+		t.Fatalf("options.history = %#v, want false", got)
+	}
+	printed, err := Print(lowered)
+	if err != nil {
+		t.Fatalf("Print: %v", err)
+	}
+	if !strings.Contains(string(printed), "flow audit(history: false)") {
+		t.Fatalf("printed DIL lost the history option:\n%s", printed)
+	}
+	again, err := Compile("printed.dil", printed)
+	if err != nil || string(again) != string(lowered) {
+		t.Fatalf("the printed text does not compile to the same DIL: %v\n%s\n%s", err, again, lowered)
+	}
+}

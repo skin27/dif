@@ -481,6 +481,9 @@ func describeFlow(out io.Writer, info *api.FlowInfo) {
 			fmt.Fprintf(out, "CONCURRENCY: %d\n", conc)
 		}
 	}
+	if info.History != nil {
+		fmt.Fprintf(out, "HISTORY: %t\n", *info.History)
+	}
 	if svc := info.Service; svc != nil {
 		fmt.Fprintf(out, "SERVICE: %s; pattern: %s; origin: %s\n", svc.Name, svc.ExchangePattern, svc.Origin)
 	}

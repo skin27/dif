@@ -21,6 +21,7 @@ type FlowInfo struct {
 	Source        string              `json:"source"`
 	Concurrency   int                 `json:"concurrency,omitempty"`
 	Partitioned   bool                `json:"partitioned,omitempty"`
+	History       *bool               `json:"history,omitempty"` // the flow's history option; nil if it has none
 	Service       *ServiceInfo        `json:"service,omitempty"`
 	Steps         []NodeInfo          `json:"steps"`
 	Error         *ErrorInfo          `json:"error,omitempty"`
@@ -135,6 +136,10 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 	}
 	if f.Concurrency > 1 {
 		info.Concurrency = f.Concurrency
+	}
+	if f.History != nil {
+		on := *f.History
+		info.History = &on
 	}
 	if sb, ok := f.Source.Bindings[flowimpl.FlowServiceBindingKey].(*mapping.ServiceBinding); ok && sb != nil {
 		info.Service = cloneServiceInfo(sb.Plan.Info())

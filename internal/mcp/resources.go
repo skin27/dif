@@ -126,7 +126,7 @@ DIL text («.dil») is the human- and AI-friendly syntax for DIF integration pro
 
 - «import "shared.dil" as shared» — import another local «.dil» or «.json» document.
 - «integration <id>(headers: "scoped") { flow ... }» — group flows and set default «headers» policy.
-- «flow <id>(name: "...", headers: "scoped", concurrency: 4, partitionBy: "${header.key}") { ... }» — define a message flow.
+- «flow <id>(name: "...", headers: "scoped", concurrency: 4, partitionBy: "${header.key}") { ... }» — define a message flow. «history: false» keeps a flow out of the message history, «history: true» puts it in when the service records only marked flows.
 - «message <name> { body: "...", header Content-Type: "application/json" }» — named message fixture; headers may use «header Key: simple "${...}"».
 - «format <name> { mediaType: "application/json", schemaRef: "MySchema" }» — named payload format.
 - «resource <name> { content: «...» }» — inline JSON Schema, template, or static resource.

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -244,5 +245,36 @@ message sample {
 	}
 	if !strings.Contains(reply[Body].(string), `"id": 1`) {
 		t.Fatalf("unexpected body: %v", reply[Body])
+	}
+}
+
+// TestHistoryOptionInEveryFormat: a flow says history: true or false in DIL
+// text, JSON, YAML and XML alike (XML has it as text).
+func TestHistoryOptionInEveryFormat(t *testing.T) {
+	sources := map[string]string{
+		"dil":  "flow f(history: false) {\n  message:in -> passthrough\n}\n",
+		"json": `{"dil":{"integrations":{"integration":{"flows":{"flow":{"id":"f","options":{"history":false},"steps":{"step":[{"uri":"message:in"},{"uri":"passthrough"}]}}}}}}}`,
+		"yaml": "dil:\n  integrations:\n    integration:\n      - flows:\n          flow:\n            - id: f\n              options:\n                history: false\n              steps:\n                step:\n                  - uri: message:in\n                  - uri: passthrough\n",
+		"xml":  `<?xml version="1.0" encoding="UTF-8"?>` + "\n<flow id=\"f\">\n  <options><history>false</history></options>\n  <step uri=\"message:in\"/>\n  <step uri=\"passthrough\"/>\n</flow>\n",
+	}
+	for format, src := range sources {
+		info, err := InspectBytes([]byte(src))
+		if err != nil {
+			t.Errorf("%s: %v", format, err)
+			continue
+		}
+		if info.History == nil || *info.History {
+			t.Errorf("%s: history = %v, want false", format, info.History)
+		}
+	}
+	if info, err := InspectBytes([]byte("flow f {\n  message:in -> passthrough\n}\n")); err != nil || info.History != nil {
+		t.Errorf("without the option: %v, %v", info, err)
+	}
+
+	// A value that is neither is a diagnostic at the option, never a value.
+	_, err := PrepareProgram(context.Background(), []ProgramSource{{Name: "bad.dil", Data: []byte("flow f(history: \"sometimes\") {\n  message:in -> passthrough\n}\n")}}, ProgramLimits{})
+	var de *DiagnosticsError
+	if !errors.As(err, &de) || len(de.Diagnostics) != 1 || de.Diagnostics[0].Option != "history" || de.Diagnostics[0].Line != 1 || strings.Contains(err.Error(), "sometimes") {
+		t.Errorf("invalid history option: %v", err)
 	}
 }
