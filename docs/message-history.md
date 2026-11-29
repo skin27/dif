@@ -1,0 +1,253 @@
+# Message history
+
+With history on, every step of every message is a durable **state
+transition**. A message is then not only what is in a flow now, but everything
+it was: `M = M0 + Δ1 + Δ2 ...`, where `M0` is the message as a flow received it
+and every `Δ` is what one step changed. This page describes what is recorded,
+how it is stored, and what the reader of the history guarantees. Turning it on
+and `dif history` are in the [README](../README.md#message-history).
+
+The code is `internal/history` (the log), `engine/history.go` (what the engine
+reports) and `api/history.go` (the two put together).
+
+## What is recorded
+
+A **transition** is one thing that happened to a message at a step. Every
+transition makes a new **state** of the message, with an id, and knows the
+state the message was in before: its **parent**. The id of its current state
+travels on the message as `metadata.state`, through copies, parts and durable
+channels, so the next transition, in this flow or the next, continues from it.
+
+An **execution** is one run of a message through a flow: from the transition
+that receives it to the one that ends its exchange. Router branches, split
+parts, error routes and detached observer chains belong to the execution they
+start in.
+
+| Status | When | Step | Parent |
+|---|---|---|---|
+| `received` | a message entered a flow at its source: the first state of an execution, always a snapshot | the source | the state the message arrived with, such as the one in which it entered the queue step of another flow; none for a message from outside |
+| `released` | a step passed a message on by itself, such as an `aggregate` that completes on a timeout: the first state of an execution, a snapshot | the step that released it | the state the message carried |
+| `completed` | a step ran. For a router: it chose its routes; for a looping router: it is done | the step | the state before the step |
+| `routed` | a router sent a message along one of its links (`link` is its index); one per route, also for a part of a `split` and for every round of a loop | the router | the state the router made (`completed`); for a loop the state before the router in its first round, then the outcome of the round before |
+| `gathered` | a router combined the outcomes of its routes (`enrich`, `splitandaggregate`); `joins` are the states the branches ended in | the router | the state the router made |
+| `failed` | a step failed, after `attempts` tries (redeliveries are not separate transitions) | the step | the state before the step |
+| `caught` | an error handler took a failure: the message as it enters the error route, with the `error.*` headers | the handler (`kind` is `error`) | the failed state |
+| `exchange.completed`, `exchange.handled`, `exchange.failed` | the execution ended: completed, failed but handled by an error route, or failed. It changes nothing | the failed step, if any | the state the message ended in |
+
+An execution without an `exchange.*` transition is in flight, or was
+interrupted: by a crash, or by a stop that did not wait for it.
+
+More about parents:
+
+- A copy a router makes (`wiretap`, `recipient`, `content`, `filter`) is a
+  `routed` transition under the router's `completed` state. A part of a `split`
+  is a new message (its own `Message-Id`), so its `routed` transition is a
+  snapshot.
+- An action that returns another message than it got, as the reply of a
+  `flowlink` or `service` call, continues its own message; the state the reply
+  carried, the last one of the called flow, is in `joins`.
+- An `after` or `onError` observer chain runs on a copy: its first transition
+  is a snapshot under the step's `completed` or `failed` state, and its
+  transitions are `detached`.
+- A message that goes to another flow through a queue, a durable queue, a
+  topic, a flowlink, a dead letter queue or a service is `received` there with,
+  as its parent, the state in which it entered the step that sent it. A durable
+  queue that delivers a message again starts a second execution with the same
+  parent.
+- A message that came over a wire (HTTPS, STOMP) has no parent: metadata does
+  not travel there.
+
+Every transition has the identity of its message (`Message-Id`,
+`Correlation-Id`, `Causation-Id`, the trace id), the flow and its version, the
+step, its kind and the scheme of its URI (never the URI: it may hold a secret),
+the time the step started and how long it took, and for a failure the error
+text (at most 500 characters), its class and the handler that took it.
+
+`dif trace`, `dif test`, `dif debug` and flows loaded without a runtime that
+has a history are never recorded.
+
+### Changes and snapshots
+
+A record holds what the transition changed, per key of the message (`body`, a
+header, a `metadata.*` key):
+
+- `set`: the key got this value;
+- `delete`: the key was removed;
+- `append`: a text of at least 16 bytes grew at its end, and only what was
+  added is stored. `metadata.trail` grows this way at every step.
+
+Values keep their type, with the encoding of the channel journal. A value is
+compared with what it was as it is, not as a deep copy: text and numbers by
+value, bytes, maps and lists first by identity. A step that changes a map or a
+list in place, instead of replacing it, is therefore not seen to change it
+(the flow variables are the exception). Steps replace values.
+
+A **snapshot** is a record with the whole message: every key, set. It is
+written for the first state of an execution, when the message is another one
+than before (its `Message-Id` differs), for the first transition of a detached
+observer chain, and whenever a state would be `snapshotEvery` (32) changes away
+from its snapshot. So the message at any state is one snapshot and at most 32
+records after it, all of the same execution. Snapshots include
+`metadata.vars` (the flow variables) and `metadata.originalbody`, which
+channels do not carry: a state has everything to continue the message from.
+`metadata.state` itself is never stored; it is the id of the record.
+
+A value larger than `maxValueBytes` (1 MiB; of a text or bytes as they are, of
+any other value as stored), or of a type the encoding does not carry, is stored
+as **omitted**, with why (`size` or `type`) and its size. The message at such
+a state lacks that key, and the reader lists it as incomplete.
+
+## On disk
+
+The history is the directory `history` in the directory of the channels
+(`channels.directory`), mode `0700`, with segment files
+`<16 hexadecimal digits>.dhl`, mode `0600`, numbered from 1.
+
+A segment is a sequence of frames:
+
+```
+"DIH1"                 4 bytes
+length of the meta     uint32, big endian
+length of the data     uint32, big endian
+CRC-32 (IEEE) of meta followed by data
+CRC-32 (IEEE) of the 16 bytes before it
+meta                   JSON
+data                   JSON; may be empty
+```
+
+The first frame of a segment has the meta
+`{"st":"segment","n":<number>,"t":<started, Unix nanoseconds>,"v":1}` and no
+data. Every other frame is a transition. Its meta is all of it but the
+changes, so that a search decodes no values:
+
+| Key | Holds |
+|---|---|
+| `st` | status |
+| `m`, `c`, `ca`, `tr` | message, correlation, causation and trace id |
+| `f`, `fv` | flow id and version |
+| `s`, `k`, `u` | step id, kind and URI scheme |
+| `l` | link index of a `routed` transition; absent otherwise |
+| `t`, `d` | start time in Unix nanoseconds, duration in nanoseconds |
+| `x` | id of the first state of the execution; absent on that first state |
+| `p`, `j` | parent state, joined states |
+| `e`, `ec`, `h`, `a` | error text, error class, handler, attempts |
+| `dt` | `true` for a detached transition |
+| `full` | `true` for a snapshot |
+| `dp` | how many records of changes the state is away from its snapshot |
+
+Its data is the list of changes, in the order of the keys:
+
+```json
+[{"k":"body","o":"set","v":{"t":"string","v":"..."}},
+ {"k":"draft","o":"delete"},
+ {"k":"metadata.trail","o":"append","v":{"t":"string","v":" action:enrich"}},
+ {"k":"scan","o":"set","x":"size","z":8388608}]
+```
+
+`v` is a value as the channel journal encodes it (`{"t": type, "v": text}`,
+`m` for a map, `l` for a list); `x` and `z` say why a value was omitted and how
+large it was.
+
+**The id of a state** is the position of its record, with its distance to its
+snapshot: `<segment>.<offset>.<depth>` in hexadecimal, such as `1.3f20.2`.
+Reading a state is therefore one positioned read, its parent chain needs no
+index, and the writer knows from an id alone when the next snapshot is due.
+Outside `internal/history` an id is opaque.
+
+**Writing.** One writer per directory: the runtime that holds `channels.lock`.
+It appends to the newest segment through a buffer. The buffer is written to
+the file when an exchange ends, when a step fails, and at the latest after
+200 ms; the file is fsynced about once a second (`sync: "interval"`) or, with
+`sync: "exchange"`, when an exchange ends, where exchanges that end together
+share an fsync.
+
+When a record would make the segment larger than its size (a sixteenth of
+`maxBytes`, between 1 MiB and 64 MiB) the segment is fsynced and closed and
+the next one starts. Then, and at start, the oldest segments are deleted while
+the history, with room for the newest segment, is larger than `maxBytes`, or
+while they are older than `retention`. Whole segments only: what a segment
+holds expires together.
+
+A writer always starts a new segment and never changes an existing one: a
+segment whose last frame was cut off by a crash stays as it is.
+
+A write error stops recording, once, with a line in the log; the flows go on
+and their messages are no longer recorded (`dropped` in `/status` counts
+them). Recording never fails a message.
+
+**On Windows** a file that is open cannot be deleted. A segment a reader has
+open stays, with everything newer, until the next time the limits are applied;
+a reader that keeps reading old segments can so keep the history above
+`maxBytes` for as long as it does. A reader that opens a segment at the moment
+the writer deletes it waits a moment and then finds it gone.
+
+## The reader
+
+`api.OpenHistory(channelsDirectory)` and `Runtime.History()` return a
+`history.Reader` (`api.HistoryReader`). It takes no lock and keeps no file
+open between calls, so it reads beside the service that writes, from the same
+process or another, and after the service stopped. The reader of a runtime
+sees every transition recorded before a call; another process sees what was
+written to the file, at the latest 200 ms later.
+
+```go
+type Position struct{ Segment uint64; Offset int64 } // the zero value: the start of what is retained
+
+func (r *Reader) Scan(ctx, from Position, f Filter, fn func(Transition) bool) (next Position, err error)
+func (r *Reader) Last(ctx, f Filter, n int) ([]Transition, error)
+func (r *Reader) Get(id string) (Transition, error)
+func (r *Reader) Message(id string) (State, error)
+func (r *Reader) Timeline(ctx, f Filter) ([]Transition, error)
+func (r *Reader) Outputs(ctx, flow, step string, from Position, fn func(Transition, State) bool) (next Position, err error)
+func (r *Reader) Oldest() (Position, error)
+```
+
+What a caller can rely on:
+
+- **Order.** The order of the log is the order in which transitions were
+  recorded: one order over all flows. A parent is always at a lower position
+  than its children, and every transition of an execution comes before its
+  `exchange.*` transition.
+- **Cursor.** `Scan` and `Outputs` return the position after the last whole
+  record they looked at, whether it matched or not. Keep it, pass it as `from`
+  the next time, and every transition is delivered at least once; `Transition.Next`
+  is the same cursor per transition.
+- **Expiry.** A `from` older than the oldest segment is `ErrExpired`; continue
+  at `Oldest()`. So is the state of a dropped segment for `Get` and `Message`.
+- **Damage.** A frame that is cut off or does not match its checksums ends its
+  segment when a later segment exists: the reader goes on there. In the newest
+  segment it means that there is nothing more yet.
+- **Left a step.** `Transition.Output()` says whether a transition is a
+  message leaving its step: `received` and `released`, `completed` at a step
+  that is not a router, and `routed`. `Outputs(flow, step, ...)` delivers
+  exactly those, each with the message as it left. An output whose message
+  cannot be put together again (its snapshot was already dropped, or a record
+  is damaged) is passed over.
+- **A message at a state.** `Message(id)` reads the record, follows `Parent`
+  back to the nearest snapshot (in the same execution), makes the changes
+  forward, and sets `metadata.state` to `id`: what is done with that message
+  continues from that state. Keys whose value was omitted are in
+  `State.Incomplete`. For an `exchange.*` state it is the message of its parent.
+- **Search.** `Filter` matches on the identity of the message, the execution,
+  flow, step, statuses and time. `Where` matches the transitions that *set* a
+  key to a value (compared as text): the step that set a header, and, for a
+  header a message came in with, the first state of its execution (and every
+  later snapshot). A search reads the retained segments; there is no index.
+- **Timeline.** `Timeline(f)` returns every transition of the executions in
+  which a transition matches `f`, in log order.
+- `Transition.Exec` is the id of the first state of the execution; on that
+  first transition it is its own id.
+
+`Runtime.HistoryChanged()` is a channel that is closed the next time records
+are written to the file: the signal for a reader in the same process to read
+on. Ask for a new one after each.
+
+## Limits
+
+- The history is not transactional with the channel journal. After a crash a
+  message that a durable queue acknowledged may lack its last transitions, and
+  one that is delivered again shows a second execution.
+- It holds the bodies and headers of messages as they are, credentials
+  included; there is no list of keys to leave out yet. See
+  [the README](../README.md#message-history).
+- No index and no compression: a search costs a read of what is retained.

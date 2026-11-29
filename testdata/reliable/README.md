@@ -92,6 +92,48 @@ Tenant variables in a durable store are written to the journal as they are: an
 access token that an `oauth2token` step keeps there is on disk in that
 directory.
 
+## Message history
+
+`history-service.json` runs `history.dil` with a `history` block in its
+channel configuration: every step of every message is recorded as a state
+transition in `data/channels/history-example/history`. Four orders arrive; the
+third is refused by the step `charge` and fails.
+
+```text
+go run ./cmd/dif validate --config testdata/reliable/history-service.json
+go run ./cmd/dif run --config testdata/reliable/history-service.json
+```
+
+Stop the service with Ctrl+C when the four orders are through (or leave it
+running: `dif history` reads beside it). Then look at what happened:
+
+```text
+go run ./cmd/dif history --config testdata/reliable/history-service.json
+go run ./cmd/dif history --config testdata/reliable/history-service.json --status failed
+go run ./cmd/dif history <message-id> --config testdata/reliable/history-service.json
+go run ./cmd/dif history <message-id> --config testdata/reliable/history-service.json --at enrich
+go run ./cmd/dif history --config testdata/reliable/history-service.json --where orderId=order-2
+```
+
+The first lists the four exchanges, the second finds the order that failed.
+With its message id, the third shows its steps and what each changed, and the
+fourth the order as it left the step `enrich`:
+
+```text
+message e2f56c1755bc9b1e5e78bcdbcd435d0e   flow history-orders v1   FAILED at charge   2026-11-29
+02:34:20.408   received          in         snapshot (body 1 B, 2 headers)
+02:34:20.408   completed         key        set orderId = "order-3"
+02:34:20.408   completed         validate   set status = "validated"
+02:34:20.408   completed         enrich     set body (1 B -> 28 B)
+02:34:20.408   failed            charge     validation failed: ${header.orderId} != 'order-3'
+02:34:20.408   exchange.failed   charge     in under 1ms
+```
+
+Every run adds four orders to the history; it is kept for a week
+(`"retention": 604800000`) or until it is 1 GiB. The history holds the bodies
+and headers of the messages: see "Message history" in the main README for what
+that means, and for `/history` on the monitoring address.
+
 ## Permissions
 
 `permissions.json` runs the example flow `testdata/examples/permissions.json`
