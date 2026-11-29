@@ -26,6 +26,10 @@ type Options struct {
 	MaxValueBytes int // larger values are stored as omitted; default 1 MiB
 	// SyncEveryExchange also fsyncs when an Entry with Commit is appended.
 	SyncEveryExchange bool
+	// IndexKeys lists message keys (and optional dotted paths such as
+	// "body.orderId") whose key=value pairs are indexed in companion .dhi
+	// segment indexes to accelerate Filter.Where queries.
+	IndexKeys []string
 	// OnError is called once, when recording stops because of a write error.
 	OnError func(error)
 }
@@ -91,8 +95,9 @@ type sealedSegment struct {
 // A Writer is safe for concurrent use. A write error stops recording for
 // good (see Options.OnError); it never fails an Append.
 type Writer struct {
-	dir string
-	o   Options
+	dir         string
+	o           Options
+	indexKeySet map[string]bool
 
 	mu          sync.Mutex
 	file        *os.File
@@ -100,6 +105,7 @@ type Writer struct {
 	offset      int64  // the end of the active segment, what is buffered included
 	inSegment   int    // records in the active segment
 	buf         []byte // appended but not yet written to the file
+	activeIdx   *segmentIndex
 	sealed      []sealedSegment
 	sealedBytes int64
 	records     int64
@@ -148,6 +154,14 @@ func Open(dir string, o Options) (*Writer, error) {
 		return nil, fmt.Errorf("history: %w", err)
 	}
 	w := &Writer{dir: dir, o: o, changed: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{})}
+	if len(o.IndexKeys) > 0 {
+		w.indexKeySet = make(map[string]bool, len(o.IndexKeys))
+		for _, k := range o.IndexKeys {
+			if k != "" {
+				w.indexKeySet[k] = true
+			}
+		}
+	}
 	next := uint64(1)
 	for _, n := range segs {
 		info, err := os.Stat(segmentPath(dir, n))
@@ -179,6 +193,7 @@ func (w *Writer) openSegment(n uint64) error {
 		return err
 	}
 	w.file, w.segment, w.offset, w.inSegment = f, n, int64(len(frame)), 0
+	w.activeIdx = newSegmentIndex(n, int64(len(frame)), w.o.IndexKeys)
 	w.written += int64(len(frame))
 	return nil
 }
@@ -246,6 +261,7 @@ func (w *Writer) Append(e Entry) string {
 		err = errors.New("history: record too large")
 	}
 	size := int64(headerSize + len(record))
+	idxRec := extractIndexRecord(&m, changes, w.indexKeySet)
 
 	w.mu.Lock()
 	if err == nil && w.offset+size > w.o.SegmentBytes && w.inSegment > 0 && !w.failed && !w.closed {
@@ -256,11 +272,19 @@ func (w *Writer) Append(e Entry) string {
 		w.unlock()
 		return ""
 	}
-	id := stateID(w.segment, w.offset, m.Depth)
+	recOffset := w.offset
+	id := stateID(w.segment, recOffset, m.Depth)
 	w.buf = appendFrame(w.buf, record[:head], record[head:])
 	w.offset += size
 	w.inSegment++
 	w.records++
+	if w.activeIdx != nil {
+		execID := m.Exec
+		if execID == "" {
+			execID = id
+		}
+		w.activeIdx.add(recOffset, w.offset, execID, idxRec)
+	}
 	if e.Commit || e.Status == StatusFailed || e.Status == StatusCompensated || e.Status == StatusCompensationFailed || len(w.buf) >= flushBytes {
 		w.flush()
 	}
@@ -329,6 +353,10 @@ func (w *Writer) rotate() {
 		return
 	}
 	w.synced = w.written
+	if w.activeIdx != nil && w.inSegment > 0 {
+		_ = writeIndexFile(w.dir, w.activeIdx)
+	}
+	w.activeIdx = nil
 	w.sealed = append(w.sealed, sealedSegment{w.segment, w.offset, time.Now()})
 	w.sealedBytes += w.offset
 	if err := w.openSegment(w.segment + 1); err != nil {
@@ -343,18 +371,29 @@ func (w *Writer) rotate() {
 // Retention. A segment that cannot be removed, as one a reader has open on
 // Windows, stays until the next time. mu must be held (or w not yet shared).
 func (w *Writer) retain(now time.Time) {
+	removedAny := false
 	for len(w.sealed) > 0 {
 		s := w.sealed[0]
 		tooLarge := w.sealedBytes+max(w.offset, w.o.SegmentBytes) > w.o.MaxBytes
 		tooOld := w.o.Retention > 0 && now.Sub(s.modified) > w.o.Retention
 		if !tooLarge && !tooOld {
-			return
+			break
 		}
 		if err := os.Remove(segmentPath(w.dir, s.number)); err != nil && !os.IsNotExist(err) {
-			return
+			break
 		}
+		_ = os.Remove(indexPath(w.dir, s.number))
 		w.sealed = w.sealed[1:]
 		w.sealedBytes -= s.size
+		removedAny = true
+	}
+	if removedAny {
+		live := make(map[uint64]bool, len(w.sealed)+1)
+		for _, s := range w.sealed {
+			live[s.number] = true
+		}
+		live[w.segment] = true
+		removeOrphanIndexes(w.dir, live)
 	}
 }
 
@@ -439,10 +478,18 @@ func (w *Writer) Close() error {
 		}
 		err = errors.Join(err, w.file.Close())
 	}
+	var finalIdx *segmentIndex
+	if w.activeIdx != nil && w.inSegment > 0 && !w.failed {
+		finalIdx = w.activeIdx
+	}
+	w.activeIdx = nil
 	close(w.changed) // wakes who waits; nothing will follow
 	w.changed = make(chan struct{})
 	werr := w.err
 	w.unlock()
+	if finalIdx != nil {
+		_ = writeIndexFile(w.dir, finalIdx)
+	}
 	close(w.stop)
 	<-w.done
 	return errors.Join(werr, err)
@@ -481,9 +528,24 @@ func segmentTime(path string) time.Time {
 	return time.Unix(0, m.Time)
 }
 
+// queryActiveIndex computes an index plan from the active segment's in-memory
+// index if segment is currently active.
+func (w *Writer) queryActiveIndex(segment uint64, f Filter, execs map[string]bool) (segmentPlan, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.segment != segment || w.activeIdx == nil {
+		return segmentPlan{}, false
+	}
+	p := w.activeIdx.plan(f, execs)
+	p.live = true
+	return p, true
+}
+
 // Reader returns a Reader of the history of w that sees every record
 // appended before a call: it flushes w first.
-func (w *Writer) Reader() *Reader { return &Reader{dir: w.dir, flush: w.Flush} }
+func (w *Writer) Reader() *Reader {
+	return &Reader{dir: w.dir, flush: w.Flush, activePlan: w.queryActiveIndex}
+}
 
 // Changed returns a channel that is closed the next time records are written
 // to the file (and when w is closed): the signal to read on. Ask for a new

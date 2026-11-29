@@ -25,6 +25,9 @@ func TestHistoryConfigValidation(t *testing.T) {
 		{"snapshot low", Config{Directory: "d", History: &HistoryConfig{SnapshotEvery: -1}}, "snapshotEvery"},
 		{"snapshot high", Config{Directory: "d", History: &HistoryConfig{SnapshotEvery: 1025}}, "snapshotEvery"},
 		{"value", Config{Directory: "d", History: &HistoryConfig{MaxValueBytes: 65 << 20}}, "maxValueBytes"},
+		{"indexKeys valid", Config{Directory: "d", History: &HistoryConfig{IndexKeys: []string{"orderId", "customerId"}}}, ""},
+		{"indexKeys empty", Config{Directory: "d", History: &HistoryConfig{IndexKeys: []string{""}}}, "indexKeys"},
+		{"indexKeys too many", Config{Directory: "d", History: &HistoryConfig{IndexKeys: make([]string, 65)}}, "indexKeys"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -47,10 +50,10 @@ func TestHistoryConfigDefaults(t *testing.T) {
 		t.Fatalf("History() = %v, %q, %v", c, dir, ok)
 	}
 	want := HistoryConfig{Record: "all", MaxBytes: 1 << 30, SnapshotEvery: 32, MaxValueBytes: 1 << 20, Sync: "interval"}
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Errorf("defaults = %+v, want %+v", c, want)
 	}
-	if *in != (HistoryConfig{}) {
+	if !reflect.DeepEqual(*in, HistoryConfig{}) {
 		t.Errorf("the caller's configuration was changed: %+v", *in)
 	}
 	if _, _, ok := openTest(t, Config{}).History(); ok {

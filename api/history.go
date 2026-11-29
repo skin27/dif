@@ -53,6 +53,7 @@ func openHistory(c *channels.Runtime) (*history.Writer, bool, error) {
 		SnapshotEvery:     cfg.SnapshotEvery,
 		MaxValueBytes:     cfg.MaxValueBytes,
 		SyncEveryExchange: cfg.Sync == channels.HistorySyncExchange,
+		IndexKeys:         cfg.IndexKeys,
 		OnError: func(err error) {
 			log.Printf("message history: recording stopped, the flows go on without it: %v", err)
 		},
