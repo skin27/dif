@@ -81,12 +81,12 @@ func Run(ctx context.Context, f *flowdef.Flow, msg message.Message) (*Result, er
 // and given when the message is done. A failure replaces a reply fixed before
 // it, and so does the error route's outcome, unless the route returns its own.
 func execute(ctx context.Context, f *flowdef.Flow, msg message.Message, reply func(message.Message, error)) (*Result, error) {
-	return executeWith(ctx, f, msg, reply, nil, nil)
+	return executeWith(ctx, f, msg, reply, nil, nil, nil)
 }
 
-// executeWith is execute with the step observer and the history recording of
-// the execution; both may be nil.
-func executeWith(ctx context.Context, f *flowdef.Flow, msg message.Message, reply func(message.Message, error), stepObs *stepObserver, hist *recording) (*Result, error) {
+// executeWith is execute with the step observer, the history recording and
+// the tap of the execution; each may be nil.
+func executeWith(ctx context.Context, f *flowdef.Flow, msg message.Message, reply func(message.Message, error), stepObs *stepObserver, hist *recording, tap *tapRef) (*Result, error) {
 	if msg == nil {
 		msg = message.Message{}
 	}
@@ -97,7 +97,7 @@ func executeWith(ctx context.Context, f *flowdef.Flow, msg message.Message, repl
 		ctx = stepdef.WithReturn(ctx, replies.returnReply)
 		replies.ctx = ctx
 	}
-	r := newRun(ctx, f, f.Source.Kind+":"+f.Source.ID, replies, stepObs, hist) // the source produced msg
+	r := newRun(ctx, f, f.Source.Kind+":"+f.Source.ID, replies, stepObs, hist, tap) // the source produced msg
 	res, err := r.flow(ctx, f, msg)
 	hist.settle(res, err) // before the sender gets the message
 	if replies != nil {
@@ -109,8 +109,8 @@ func executeWith(ctx context.Context, f *flowdef.Flow, msg message.Message, repl
 }
 
 // newRun returns the state of an execution of f whose trail starts with
-// first. replies, stepObs and hist may be nil.
-func newRun(ctx context.Context, f *flowdef.Flow, first string, replies *replyState, stepObs *stepObserver, hist *recording) *run {
+// first. replies, stepObs, hist and tap may be nil.
+func newRun(ctx context.Context, f *flowdef.Flow, first string, replies *replyState, stepObs *stepObserver, hist *recording, tap *tapRef) *run {
 	dbg := DebuggerFrom(ctx)
 	var debugMu *sync.Mutex
 	if dbg != nil {
@@ -126,6 +126,7 @@ func newRun(ctx context.Context, f *flowdef.Flow, first string, replies *replySt
 		replies:  replies,
 		stepObs:  stepObs,
 		hist:     hist,
+		tap:      tap,
 		trace:    TraceFrom(ctx),
 		debugger: dbg,
 		debugMu:  debugMu,
@@ -166,6 +167,7 @@ func (r *run) flow(ctx context.Context, f *flowdef.Flow, msg message.Message) (*
 		r.hist.beginAt(f.Source, r.first.status, -1, r.first.note, msg)
 	} else {
 		r.hist.begin(f.Source, StatusReceived, msg)
+		r.tap.left(f.Source, StatusReceived, msg, nil)
 	}
 
 	n, err := nextStep(f.Source)
@@ -182,6 +184,7 @@ func (r *run) flow(ctx context.Context, f *flowdef.Flow, msg message.Message) (*
 				Attempts: 1,
 			}
 			r.hist.step(f.Source, StatusFailed, nil, msg, false, false, 0, entryErr.Err, 1)
+			r.tap.left(f.Source, StatusFailed, msg, entryErr.Err)
 			handled, unhandled, herr := r.handle(ctx, entryErr)
 			if herr != nil {
 				return nil, herr
@@ -203,6 +206,7 @@ func (r *run) flow(ctx context.Context, f *flowdef.Flow, msg message.Message) (*
 				Attempts: 1,
 			}
 			r.hist.step(f.Source, StatusFailed, nil, msg, false, false, 0, lerr, 1)
+			r.tap.left(f.Source, StatusFailed, msg, lerr)
 			handled, unhandled, herr := r.handle(ctx, entryErr)
 			if herr != nil {
 				return nil, herr
@@ -241,21 +245,22 @@ func (r *run) finish(ctx context.Context, start time.Time, n *flowdef.Node, msg 
 // release runs msg, which the processor of step at passed on by itself (see
 // stepdef.Releaser), from the step after it. Nobody waits for its reply.
 func release(ctx context.Context, f *flowdef.Flow, at *flowdef.Node, msg message.Message) (*Result, error) {
-	return releaseWith(ctx, f, at, msg, nil, nil)
+	return releaseWith(ctx, f, at, msg, nil, nil, nil)
 }
 
-// releaseWith is release with the step observer and the history recording of
-// the execution; both may be nil.
-func releaseWith(ctx context.Context, f *flowdef.Flow, at *flowdef.Node, msg message.Message, stepObs *stepObserver, hist *recording) (*Result, error) {
+// releaseWith is release with the step observer, the history recording and
+// the tap of the execution; each may be nil.
+func releaseWith(ctx context.Context, f *flowdef.Flow, at *flowdef.Node, msg message.Message, stepObs *stepObserver, hist *recording, tap *tapRef) (*Result, error) {
 	msg.EnsureIdentity()
 	delete(msg, message.ExchangePattern) // the sender of the messages it comes from is not waiting for it
-	r := newRun(ctx, f, at.Kind+":"+at.ID, nil, stepObs, hist)
+	r := newRun(ctx, f, at.Kind+":"+at.ID, nil, stepObs, hist, tap)
 	if hasOriginalMessageHandler(f) {
 		r.origBody = snapshotValue(msg[message.Body])
 		r.origHeaders = snapshotUserHeaders(msg)
 		r.hasOrig = true
 	}
 	hist.begin(at, StatusReleased, msg)
+	tap.left(at, StatusReleased, msg, nil)
 	res, err := r.released(ctx, at, msg)
 	hist.settle(res, err)
 	return res, err
@@ -288,6 +293,7 @@ func (r *run) along(ctx context.Context, via *flowdef.Node, link int, n *flowdef
 				Attempts: 1,
 			}
 			r.hist.step(via, StatusFailed, nil, msg, false, r.detached, 0, lerr, 1)
+			r.tap.left(via, StatusFailed, msg, lerr)
 			if bare {
 				return nil, linkErr
 			}
@@ -357,6 +363,7 @@ type run struct {
 	replies     *replyState             // shared thread-safe reply coordinator; nil when nobody waits for a reply
 	stepObs     *stepObserver           // step-level event observer; nil when nobody listens
 	hist        *recording              // message history of the execution; nil when it is not recorded
+	tap         *tapRef                 // receives what leaves the steps; nil when the flow has no tap
 	full        bool                    // the next transition of this run is recorded whole: it starts a detached observer chain
 	trace       *Trace                  // opt-in step-diff tracer; nil when not tracing
 	debugger    Debugger                // opt-in step-through debugger; nil when not debugging
@@ -663,6 +670,7 @@ func (r *run) runDetached(ctx context.Context, owner *flowdef.Node, hook string,
 		debugMu:   r.debugMu,
 		detached:  true,
 		hist:      r.hist,
+		tap:       r.tap,
 		full:      r.hist != nil, // msg is a copy with headers of its own: its first transition is whole
 	}
 	_, err := sub.path(ctx, target, msg)
@@ -770,6 +778,7 @@ func (r *run) failStep(ctx context.Context, n *flowdef.Node, msg, before message
 	if r.hist != nil { // before the observers: their copies continue from the failed state
 		r.hist.step(n, StatusFailed, before, msg, r.takeFull(), r.detached, elapsed, err, attempts)
 	}
+	r.tap.left(n, StatusFailed, msg, err) // beside the history, so that the two tell the same
 	if len(n.OnError) > 0 && ctx.Err() == nil {
 		for _, obs := range n.OnError {
 			c := msg.Copy()
@@ -874,6 +883,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 			if r.hist != nil { // the router chose its routes; route records where the message goes
 				r.hist.step(n, StatusCompleted, before, msg, r.takeFull(), r.detached, elapsed, nil, tries)
 			}
+			r.tap.completed(n, msg) // nothing for a router: routed tells where its messages go
 			r.trail = append(r.trail, n.Kind+":"+n.ID)
 			return r.route(ctx, n, msg, routes, timed, start)
 		default:
@@ -908,6 +918,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 		if r.hist != nil { // before the observers: their copies continue from this state
 			r.hist.step(n, StatusCompleted, before, msg, r.takeFull(), r.detached, elapsed, nil, tries)
 		}
+		r.tap.completed(n, msg)
 		r.trail = append(r.trail, n.Kind+":"+n.ID)
 		if len(n.After) > 0 {
 			for _, obs := range n.After {
@@ -962,6 +973,7 @@ func (r *run) route(ctx context.Context, n *flowdef.Node, msg message.Message, r
 	if r.hist != nil { // all routes first: a route may get msg itself and change it
 		r.hist.routes(n, msg, routes, false, r.detached)
 	}
+	r.tap.routed(n, routes)
 	if pr, ok := n.Processor.(stepdef.ParallelRouter); ok {
 		if policy := pr.ParallelPolicy(); policy.Parallel {
 			out, outcomes, err = r.runRoutesParallel(ctx, n, msg, routes, gathers, policy)
@@ -995,6 +1007,7 @@ func (r *run) route(ctx context.Context, n *flowdef.Node, msg message.Message, r
 		r.hist.gathered(n, gbase, msg, outcomes)
 		r.hist.routes(n, msg, next, false, r.detached)
 	}
+	r.tap.routed(n, next)
 	out, _, err = r.runRoutes(ctx, n, msg, next, false)
 	return out, err
 }
@@ -1026,6 +1039,7 @@ func (r *run) loop(ctx context.Context, n *flowdef.Node, msg message.Message, l 
 		if r.hist != nil {
 			r.hist.routes(n, base, routes, r.takeFull(), r.detached)
 		}
+		r.tap.routed(n, routes)
 		if prev, _, err = r.runRoutes(ctx, n, prev, routes, false); err != nil {
 			return nil, err
 		}
@@ -1038,6 +1052,7 @@ func (r *run) loop(ctx context.Context, n *flowdef.Node, msg message.Message, l 
 			if r.hist != nil {
 				r.hist.step(n, StatusCompleted, nil, prev, false, r.detached, elapsed, nil, 1)
 			}
+			r.tap.completed(n, prev)
 			return prev, nil
 		}
 	}
@@ -1065,6 +1080,7 @@ func (r *run) runRoutes(ctx context.Context, n *flowdef.Node, msg message.Messag
 		if lerr := validateLink(ctx, n, rt.Next, rt.Message); lerr != nil {
 			err = &StepError{Step: n.ID, Message: rt.Message, Err: lerr, URI: n.URI, Attempts: 1}
 			r.hist.step(n, StatusFailed, nil, rt.Message, false, r.detached, 0, lerr, 1)
+			r.tap.left(n, StatusFailed, rt.Message, lerr)
 		} else {
 			res, err = r.path(ctx, n.Next[rt.Next], rt.Message)
 		}
@@ -1189,6 +1205,7 @@ func (r *run) runRoutesParallel(ctx context.Context, n *flowdef.Node, msg messag
 				replies:   r.replies,
 				stepObs:   r.stepObs,
 				hist:      r.hist,
+				tap:       r.tap,
 				trace:     r.trace,
 				debugger:  r.debugger,
 				debugMu:   r.debugMu,
@@ -1199,6 +1216,7 @@ func (r *run) runRoutesParallel(ctx context.Context, n *flowdef.Node, msg messag
 			if lerr := validateLink(branchCtx, n, route.Next, route.Message); lerr != nil {
 				err = &StepError{Step: n.ID, Message: route.Message, Err: lerr, URI: n.URI, Attempts: 1}
 				sub.hist.step(n, StatusFailed, nil, route.Message, false, sub.detached, 0, lerr, 1)
+				sub.tap.left(n, StatusFailed, route.Message, lerr)
 			} else {
 				out, err = sub.path(branchCtx, n.Next[route.Next], route.Message)
 			}
