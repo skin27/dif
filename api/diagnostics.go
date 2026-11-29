@@ -216,6 +216,14 @@ var explanations = map[string]string{
 		"Check the spelling of the flow id, or validate the flow that is subscribed to together with this one.",
 	CodeSubscribeNoHistory: "a subscribe source with a name or from: \"beginning\" reads the message history, and the service configuration keeps none for the flow it subscribes to: there is no channels.history, the flow says history: false, or the history records only marked flows and the flow is not marked.\n" +
 		"Add channels.history to the service configuration and record the flow, or leave out name and from for a live subscription, which needs no history.",
+	CodeViewInvalid: "a materialized view declaration is invalid: check its name (letters, digits, _, . and -), target (from: \"<flow>/<step>\" or flow and step), status (completed, failed, any), start (beginning, latest), key expression, where predicate, and field reducers (count, sum, avg, min, max, first, last, set, latest).\n" +
+		"Fix the invalid field or Simple expression in the view declaration.",
+	CodeViewUnknownStep: "a materialized view names a step that its target flow does not have, so it would never project an event.\n" +
+		"Check the spelling of the step id (the hint has the closest ones); `dif describe` lists the steps of a flow.",
+	CodeViewUnknownFlow: "a materialized view names a flow that is not in this program. That is fine when the flow is loaded beside it, and a mistake otherwise: the view then stays empty.\n" +
+		"Check the spelling of the flow id, or validate the source flow together with this file.",
+	CodeViewNoHistory: "a durable view or a view with start: \"beginning\" reads the message history, and the service configuration keeps none for its target flow.\n" +
+		"Add channels.history to the service configuration and record the target flow, or set durable: false and start: \"latest\" for a live in-memory view.",
 	CodeNotPermitted: "a step can touch something outside the process (an address, file or variable) that the policy does not grant.\n" +
 		"Grant it with an --allow-... option or in the policy file, or remove the step; `dif describe` lists each step's capabilities.",
 }

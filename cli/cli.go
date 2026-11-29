@@ -113,6 +113,19 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 		if err := eng.AddAll(runners); err != nil {
 			return nil, err
 		}
+		if len(loaded.Views) > 0 {
+			// Interactive shell runs in-memory channels: project views live.
+			shellViews := make([]api.ViewSpec, len(loaded.Views))
+			for i, v := range loaded.Views {
+				v.Durable = false
+				v.Start = "latest"
+				shellViews[i] = v
+			}
+			loaded.Views = shellViews
+			if err := loaded.StartViews(context.Background()); err != nil {
+				return nil, err
+			}
+		}
 		registered = true
 		logsMu.Lock()
 		for id, fl := range groupLogs {
@@ -229,6 +242,8 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 				con.fail("mcp runs as a top-level stdio server; start it from the command line: dif mcp [--root dir]")
 			case "replay":
 				con.say("%s", replayHint)
+			case "view":
+				handleShellView(rest, con)
 			case "load", "run":
 				parsed, err := utilityArguments(rest)
 				if err != nil {

@@ -32,7 +32,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runDebugUtility(args, stdin, stdout, stderr)
 	case "mcp":
 		return runMCPCommand(args[1:], stdin, stdout, stderr)
-	case "version", "describe", "diagram", "catalog", "init", "convert", "export", "test", "trace", "explain", "history", "replay":
+	case "version", "describe", "diagram", "catalog", "init", "convert", "export", "test", "trace", "explain", "history", "replay", "view":
 		return runUtility(args, stdout, stderr)
 	case "--version":
 		return runUtility(append([]string{"version"}, args[1:]...), stdout, stderr)
@@ -46,7 +46,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func startupHelp() string {
-	return "Usage:\n  dif                       Start the interactive shell\n  dif run --file FLOW.json   Start a foreground service\n  dif run --dir DIRECTORY    Start a group of flows\n  dif run --help             Service options\n  dif validate [inputs]      Validate without starting flows\n  dif explain [CODE]         Explain a diagnostic code of validate\n  dif describe FLOW.json     Describe a flow\n  dif diagram FILE|DIR...    Draw flows as a Mermaid flowchart\n  dif convert FILE           Convert a flow between DIL formats (.dil, .json, .yaml, .xml)\n  dif export FILE|DIR...     Transpile validated flows to Apache Camel YAML or XML\n  dif test FILE|DIR...       Run declarative flow tests hermetically\n  dif catalog [STEP]         List the steps (--tier core: those to learn first)\n  dif catalog STEP --example Print an example flow of the step, with its test\n  dif trace FILE [options]   Run a flow once and show step-by-step diffs\n  dif debug FILE [options]   Interactively step-debug a flow hermetically\n  dif history [MESSAGE-ID]   Show the recorded history of messages (--dir or --config)\n  dif replay [MESSAGE-ID]    Replay failed messages of a running service (--address)\n  dif mcp [--root DIR]       Start the MCP server over stdio (JSON-RPC 2.0)\n  dif version              Show build information\n  dif help                  Show this help\n\nRun dif.exe (or .\\dif.exe in PowerShell) without arguments for the shell.\nAt the > prompt, type help to explore commands, or help <command> for details."
+	return "Usage:\n  dif                       Start the interactive shell\n  dif run --file FLOW.json   Start a foreground service\n  dif run --dir DIRECTORY    Start a group of flows\n  dif run --help             Service options\n  dif validate [inputs]      Validate without starting flows\n  dif explain [CODE]         Explain a diagnostic code of validate\n  dif describe FLOW.json     Describe a flow\n  dif diagram FILE|DIR...    Draw flows as a Mermaid flowchart\n  dif convert FILE           Convert a flow between DIL formats (.dil, .json, .yaml, .xml)\n  dif export FILE|DIR...     Transpile validated flows to Apache Camel YAML or XML\n  dif test FILE|DIR...       Run declarative flow tests hermetically\n  dif catalog [STEP]         List the steps (--tier core: those to learn first)\n  dif catalog STEP --example Print an example flow of the step, with its test\n  dif trace FILE [options]   Run a flow once and show step-by-step diffs\n  dif debug FILE [options]   Interactively step-debug a flow hermetically\n  dif history [MESSAGE-ID]   Show the recorded history of messages (--dir or --config)\n  dif replay [MESSAGE-ID]    Replay failed messages of a running service (--address)\n  dif view [NAME]            Inspect and query materialized views (--dir, --config, or --address)\n  dif mcp [--root DIR]       Start the MCP server over stdio (JSON-RPC 2.0)\n  dif version              Show build information\n  dif help                  Show this help\n\nRun dif.exe (or .\\dif.exe in PowerShell) without arguments for the shell.\nAt the > prompt, type help to explore commands, or help <command> for details."
 }
 
 // runUtility executes development commands in the existing shell session.
@@ -73,6 +73,9 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 	}
 	if doc.name == "replay" {
 		return runReplayUtility(args, stdout, stderr)
+	}
+	if doc.name == "view" {
+		return runViewUtility(args, stdout, stderr)
 	}
 	if doc.name == "completion" && !(len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
 		suggestions, err := completionSuggestions(strings.Join(args[1:], " "))
@@ -320,7 +323,7 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		single := len(program.Flows) == 1 && len(program.Documents) == 1 && len(program.Documents[0].Stores) == 0
+		single := len(program.Flows) == 1 && len(program.Documents) == 1 && len(program.Documents[0].Stores) == 0 && len(program.Documents[0].Views) == 0
 		if output == "json" {
 			if single {
 				return writeJSON(stdout, stderr, program.Flows[0].Flow)
@@ -351,6 +354,13 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 						maxKeys = fmt.Sprint(s.MaxKeys)
 					}
 					fmt.Fprintf(stdout, "  STORE: %s; durable: %t; ttl: %d ms; maxKeys: %s\n", s.Name, s.Durable, s.TTL, maxKeys)
+				}
+				for _, v := range doc.Views {
+					fieldParts := make([]string, len(v.Fields))
+					for i, f := range v.Fields {
+						fieldParts[i] = f.Name + ":" + f.Op
+					}
+					fmt.Fprintf(stdout, "  VIEW: %s; from: %s/%s; durable: %t; start: %s; fields: %s\n", v.Name, v.Flow, v.Step, v.Durable, v.Start, strings.Join(fieldParts, ", "))
 				}
 			}
 		}

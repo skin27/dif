@@ -57,6 +57,23 @@ var defaultViews = func() *views.Manager {
 	return m
 }()
 
+// DefaultViews returns operational metadata for views registered on the
+// process-default channels (used by the interactive shell).
+func DefaultViews() []ViewStatus { return defaultViews.Statuses() }
+
+// GetDefaultView returns one row by key from a view in the default runtime.
+func GetDefaultView(name, key string) (map[string]any, bool, error) {
+	return defaultViews.Get(name, key)
+}
+
+// QueryDefaultView filters, sorts and bounds rows of a view in the default runtime.
+func QueryDefaultView(name string, q ViewQuery) ([]map[string]any, error) {
+	return defaultViews.Query(name, q)
+}
+
+// StopDefaultViews stops any running view projectors on the default runtime.
+func StopDefaultViews() { defaultViews.Stop() }
+
 // Views returns safe operational metadata for all views registered on the
 // runtime, sorted by name (never row data or expressions).
 func (r *Runtime) Views() []ViewStatus {
