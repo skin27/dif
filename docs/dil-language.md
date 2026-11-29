@@ -127,7 +127,7 @@ collection as an array.
 | `header Name: "v"` in a message | `{"name": "Name", "value": "v"}` in the message's `headers.header[]`; `header Name: simple "${...}"` adds `"language": "simple"` |
 | `integration I(f: v ...) { ... }` | `{"id": "I", "f": v, ..., "flows": {"flow": [...]}}` in `dil.integrations.integration[]`; its field `headers` is the default of its flows' `headers` option |
 | `flow F(...)` outside an integration | a flow of one integration without fields, placed where the first such flow is written |
-| `flow F(name: n, o: v ...)` | `{"id": "F", "name": n, "options": {"o": v, ...}, "steps": {"step": [...]}}`: `name` (and `id`) are the flow's own fields, every other parameter one of its `options` (`inputMessage`, `service`, `tenant`, `environment`, `version`, `concurrency`, `partitionBy`, `headers`, `history`) |
+| `flow F(name: n, o: v ...)` | `{"id": "F", "name": n, "options": {"o": v, ...}, "steps": {"step": [...]}}`: `name` (and `id`) are the flow's own fields, every other parameter one of its `options` (`inputMessage`, `service`, `tenant`, `environment`, `version`, `concurrency`, `partitionBy`, `headers`, `history`, `resume`) |
 | `uri(o: v ...) as S` | a step `{"id": "S", "type": ..., "uri": "uri", "options": {"o": v, ...}}` |
 | `A -> B` | a link from `A` to `B`: an outbound link on `A` and an inbound link with the same generated id on `B` (`l1`, `l2`, ... per flow) |
 | `A -[F]-> B` | the same link, with `"format": "F"` on the outbound link |
@@ -348,6 +348,30 @@ service without a history records nothing, whatever a flow says. Any other
 value is an `option-enum` error at the parameter. DIL XML has the value as
 text (`<history>false</history>`). See the README's
 [Message history](../README.md#message-history).
+
+### Resume
+
+```text
+flow orders(resume: true) {
+  queue:orders as in -> ... as charge -> ... as approve -> log as archive
+}
+```
+
+The flow parameter `resume` is `true` or `false` (the default). A flow that
+resumes does not start a message again at its first step when its source
+delivers it a second time, as a durable queue does after a failure or a crash:
+the message continues after the last step that completed in the delivery
+before, with the message as that step left it. Only the steps before the
+first router can be passed over.
+
+The checkpoints are the message history, so the flow has to be recorded: a
+service without a history, or one that keeps the flow out of it (`history:
+false`, or `"record": "marked"` without `history: true`), refuses to load a
+flow with `resume: true`. Loaded without a service (`dif test`, `dif trace`,
+the shell) the option does nothing. Any other value is an `option-enum` error
+at the parameter; DIL XML has the value as text (`<resume>true</resume>`). See
+the README's [Replay and resume](../README.md#replay-and-resume) for what
+resume guarantees and what it does not.
 
 ### The exchange of an endpoint
 

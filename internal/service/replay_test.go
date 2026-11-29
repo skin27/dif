@@ -362,3 +362,96 @@ func TestReplayAfterAReload(t *testing.T) {
 	}
 	w.stop()
 }
+
+// TestReplayExample runs testdata/reliable/replay-service.json as its README
+// walks through it: three orders are charged and then fail at "approve",
+// twice each, the second delivery resuming after "charge". A replay with the
+// header corrected completes them, and no order was charged a second time.
+func TestReplayExample(t *testing.T) {
+	root := filepath.Join("..", "..")
+	t.Setenv(ReplayTokenEnv, "s3cret")
+	o, err := ParseOptions([]string{"--config", filepath.Join(root, "testdata", "reliable", "replay-service.json")}, func(string) string { return "" }, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, path := range o.Files {
+		o.Files[i] = filepath.Join(root, path)
+	}
+	dir := t.TempDir()
+	o.Channels.Directory = dir
+	o.MonitorAddress = "" // the handler is called directly: no port to share with a service that runs
+	queue := o.Channels.Queues["orders"]
+	queue.RetryDelayMS = 20
+	o.Channels.Queues["orders"] = queue
+	logs := &lockedBuffer{}
+	s := New(o, logs)
+	cancel, done := startService(t, s)
+	orders := func() (completed, failed int64) {
+		_, _, _, flows := s.snapshot()
+		for _, f := range flows {
+			if f.ID == "replay-orders" {
+				return f.Completed, f.Failed
+			}
+		}
+		return -1, -1
+	}
+	await(t, func() bool { _, failed := orders(); return failed == 6 }) // three orders, two deliveries each
+	if n := strings.Count(logs.String(), "resumes after step charge"); n != 3 {
+		t.Errorf("%d deliveries resumed after charge, want the second of each order:\n%s", n, logs.String())
+	}
+
+	const bearer = "Bearer s3cret"
+	request := `{"flow":"replay-orders","status":"failed","step":"approve","set":{"approved":"yes"}`
+	plan := report(t, post(s, bearer, request+`,"dryRun":true}`))
+	if len(plan.Items) != 3 {
+		t.Fatalf("dry run = %+v", plan)
+	}
+	for _, it := range plan.Items {
+		if it.Step != "approve" || it.After || it.FailedAt != "approve" || len(it.Warnings) != 0 || it.Skipped != "" || it.Error != "" {
+			t.Errorf("planned item = %+v", it)
+		}
+	}
+	replayed := report(t, post(s, bearer, request+"}"))
+	if len(replayed.Items) != 3 {
+		t.Fatalf("replay = %+v", replayed)
+	}
+	for _, it := range replayed.Items {
+		if it.Outcome != api.ReplayCompleted || it.Steps != 2 {
+			t.Errorf("replayed item = %+v", it)
+		}
+	}
+	if completed, failed := orders(); completed != 3 || failed != 6 {
+		t.Errorf("replay-orders: %d completed, %d failed; want the 3 replays completed", completed, failed)
+	}
+	cancel()
+	if err := finish(t, done); err != nil {
+		t.Fatal(err)
+	}
+
+	// The history: "charge" ran once per order, in its first delivery only,
+	// and every order ended as charged once.
+	h, err := api.OpenHistory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	charges, err := h.Last(t.Context(), api.HistoryFilter{Flow: "replay-orders", Step: "charge", Status: []string{"completed"}}, 0)
+	if err != nil || len(charges) != 3 {
+		t.Errorf("charge completed %d times (%v), want once per order", len(charges), err)
+	}
+	for _, it := range replayed.Items {
+		st, err := h.Message(it.NewState)
+		if err != nil || fmt.Sprint(st.Message["charges"]) != "1" || st.Message["approved"] != "yes" {
+			t.Errorf("order %s after its replay: %v (%v)", it.MessageID, st.Message, err)
+		}
+		timeline, err := h.Timeline(t.Context(), api.HistoryFilter{MessageID: it.MessageID, Flow: "replay-orders"})
+		var firsts []string
+		for _, tr := range timeline {
+			if tr.Flow == "replay-orders" && tr.ID == tr.Exec {
+				firsts = append(firsts, tr.Status)
+			}
+		}
+		if err != nil || strings.Join(firsts, " ") != "received resumed replayed" {
+			t.Errorf("order %s: its executions start as %v (%v); want received, resumed, replayed", it.MessageID, firsts, err)
+		}
+	}
+}

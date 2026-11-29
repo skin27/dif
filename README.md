@@ -173,7 +173,9 @@ The optional monitoring listener provides `/livez`, `/readyz`, `/startupz`,
 and, with a message history, `/history` (the transitions of messages, without
 what they held; see [Message history](#message-history)).
 It is read-only and unauthenticated; restrict network
-access. Readiness becomes false during shutdown, external producers stop, and
+access. Only a service started with `DIF_REPLAY_TOKEN` set also has
+`POST /replay` there, behind that token: the one route that changes anything
+(see [Replay and resume](#replay-and-resume)). Readiness becomes false during shutdown, external producers stop, and
 internal consumers stay running until accepted work drains. The default 25s
 shutdown budget includes source cleanup and HTTP draining. At the deadline,
 remaining work is cancelled and the executable exits nonzero. Queues are
@@ -223,6 +225,7 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `status`                 | Show the number of flows and the message counts on one line             |
 | `errors [flow] [--last n] [--output text\|json]` | Table of the last failures, oldest first: time, flow, step, error class, the error handler that took it, how often the step was tried, the outcome (`handled` or `failed`) and the message id; `--output json` adds the error text and the full ids (see [Error registry](#error-registry)) |
 | `history [message-id] [--dir path \| --config file] [--at step \| --state id] [filters] [--output text\|json]` | Read the message history a service recorded: what happened to a message step by step and what each step changed, the message as it left a step or was in a state, or the transitions that match `--flow`, `--step`, `--status`, `--correlation`, `--since` and `--where key=value` (also top-level `dif history`, see [Message history](#message-history)); flows loaded in the shell are not recorded |
+| `replay` | Says how to replay messages: `dif replay` is a top-level command that asks a running service (`dif run`) to continue failed messages from its message history, see [Replay and resume](#replay-and-resume); the shell keeps no history |
 | `catalog [--tier core\|extended]` | List the steps flows can use: name, type (source, action, router, sink), tier, the Enterprise Integration Pattern it implements and description; `--tier core` lists the steps to learn first (see [Step catalog](#step-catalog)) |
 | `catalog <step>`         | Describe a step: its pattern, tier, the exchanges it supports as an endpoint (see [Exchange patterns](#exchange-patterns)), its capabilities, the connections it takes, what the static checks know of its effect, its options (type, default, required, allowed values) and the titles of its examples |
 | `catalog <step> --example [n]` | Print example `n` (default 1) of the step as DIL text and nothing else: a complete flow with its own `test`, to save and run with `test` |
@@ -717,6 +720,7 @@ identity headers. Other transports keep their existing serialization behavior.
 | `metadata.exchangepattern` | `setoneway` (`InOnly`), `setrequestreply` (`InOut`) | the exchange pattern of the message in its current flow; see [Exchange patterns](#exchange-patterns). Reset when the message enters a flow |
 | `metadata.inbound` | a wire source: `https`, `rest`, a STOMP `SEND` to a served channel | the headers of the request (query parameters that became headers included) as they came in, name to value; it travels with the message, also through channels to other flows, until another wire source receives it. A flow with `headers: "scoped"` does not send them on unchanged, see [Headers at the endpoint boundary](#headers-at-the-endpoint-boundary). The log step leaves it out |
 | `metadata.state` | the engine, only when the flow is recorded in the [message history](#message-history) | the id of the state of the message in the history: of the last transition recorded for it. It travels with the message, also through durable channels, and the next transition follows it |
+| `metadata.redelivery` | the source of a durable queue, on a delivery after the first | the number of the delivery (2 or more), for a flow that [resumes](#replay-and-resume). The engine reads it when the message enters the flow and removes it: steps never see it and it is never stored |
 | `metadata.originalbody` | the engine | the body as the message entered its current flow; `setbody` with simple `${header.metadata.originalbody}` restores it. The log step and the CLI leave it out |
 
 So a message carries where it has been: one taken from a dead letter queue
@@ -1460,9 +1464,13 @@ deliveries move atomically to the durable dead-letter queue, preserving the body
 and adding `error.message` and `error.queue`. An unspecified dead-letter queue
 defaults to `<queue>.DLQ` and is created automatically. An automatically created
 DLQ parks messages if its own consumer exhausts five attempts, preventing endless
-dead-letter chains. Parked records remain stored and visible in monitoring; this
-release has no administrative replay command. A full DLQ or failed settlement
-retains the original delivery and reports a source failure.
+dead-letter chains. Parked records remain stored and visible in monitoring. With a
+[message history](#message-history), `dif replay` continues a message whose
+deliveries are exhausted from the step it failed at, and a flow with
+`resume: true` continues a redelivery after the last step that completed,
+instead of at its first step; see [Replay and resume](#replay-and-resume). A
+replay does not take a dead letter out of its queue. A full DLQ or failed
+settlement retains the original delivery and reports a source failure.
 
 After a process restart, unacknowledged messages are available again. Queue
 reservation is FIFO among currently available deliveries; retries can change
@@ -1638,8 +1646,9 @@ source, `completed` or `failed` at a step (redeliveries are counted in one
 transition, not repeated), `routed` for every message a router sends along a
 link, `gathered` when a router combines the outcomes of its routes, `caught`
 when an error handler takes a failure, `released` for a message a step passes
-on later (an `aggregate` on a timeout), and `exchange.completed`,
-`exchange.handled` or `exchange.failed` at the end. Each has the ids of the
+on later (an `aggregate` on a timeout), `replayed` or `resumed` where a
+[replay or a resumed redelivery](#replay-and-resume) lets a message continue,
+and `exchange.completed`, `exchange.handled` or `exchange.failed` at the end. Each has the ids of the
 message, the flow and its version, the step, the time and duration, and the
 state it follows. A copy for a branch, a part of a `split`, an error route and
 an `after` chain follow the state they come from, and a message that goes to
@@ -1753,6 +1762,233 @@ step that changes a map or list of the message in place instead of replacing
 it is not seen to change it.
 
 Runnable example: [testdata/reliable](testdata/reliable/README.md#message-history).
+
+### Replay and resume
+
+With a [message history](#message-history) a message that failed does not have
+to be sent again from where it came from. A **replay** puts the message
+together as it was in one of its recorded states and lets it continue from
+there: at the step that failed, with the message as it was before that step,
+or at or after any step it went through. The steps before that point do not
+run again. **Resume** is the same thing done by a flow itself, for a message
+that a durable queue delivers a second time.
+
+A replay is a new execution of the same message. Its first transition
+(`replayed`, or `resumed`) has the state the message was put together from as
+its parent, so the history of a message is a tree: the execution that failed
+stays as it was recorded, and the replay branches off it. Nothing in the
+history is rewritten. The message keeps its `Message-Id` and correlation, so
+`dif history <message-id>` shows the failure and the replay under one id.
+
+**`dif replay`** asks a running service (`dif run`) to replay messages. It
+talks to the monitoring listener of the service; nothing is replayed by
+reading files, because a replay runs steps, and those live in the service.
+
+```text
+$ dif replay --address 127.0.0.1:9090 --flow replay-orders --status failed --step approve --set approved=yes --dry-run
+MESSAGE-ID                         FAILED-AT   TIME                  ENTERS       NOTE
+──────────────────────────────────────────────────────────────────────────────────────
+0c2b6bf32dc47888481dd3771680b698   approve     2026-11-29 03:58:00   at approve
+87fbb2da6e3f5dd3de4ddc6f69047a68   approve     2026-11-29 03:58:00   at approve
+1d5f3abb0058092a88939d2489b8a0c6   approve     2026-11-29 03:58:00   at approve
+3 messages would be replayed (dry run)
+
+$ dif replay --address 127.0.0.1:9090 --flow replay-orders --status failed --step approve --set approved=yes
+3 replayed: 3 completed
+
+$ dif history 0c2b6bf32dc47888481dd3771680b698 --dir data/channels/replay-example
+...
+message 0c2b6bf32dc47888481dd3771680b698   flow replay-orders v1   FAILED at approve   2026-11-29
+03:58:00.145   resumed           charge    after the step, from state 1.fde.3; delivery 2; snapshot (body 1 B, 4 headers)
+03:58:00.145   failed            approve   validation failed: ${header.approved} == 'yes'
+03:58:00.120   exchange.failed   approve   in 26ms
+
+message 0c2b6bf32dc47888481dd3771680b698   flow replay-orders v1   COMPLETED   2026-11-29
+03:58:14.925   replayed             approve   from state 1.3eaf.0; replay of execution 1.3eaf.0 (exchange.failed at approve); set approved; snapshot (body 1 B, 5 headers)
+03:58:14.925   completed            approve
+03:58:14.925   completed            archive
+03:58:14.925   exchange.completed             in under 1ms
+```
+
+| Command | Replays |
+|---------|---------|
+| `dif replay <message-id>` | One message, at the step that failed, with the message as it was before that step |
+| `dif replay <message-id> --from <step>` | At that step, with the message as it was before the step ran, the last time the message went through it (in its last execution, or in one that a replay or a resumed delivery continued); with `--after`, after that step, with the message as the step left it (after the step that failed: that step is passed over) |
+| `dif replay --state <id>` | From that state (`dif history <message-id> --output json` shows the ids), also a state of an earlier execution: after the step that made it, or at the step when it failed there; `--from <step>` says another step |
+| `dif replay --flow <id> --status failed` | Every message of the flow whose last execution failed; `--status handled` those whose failure an error route handled |
+| `dif replay --flow <id> --incomplete` | Those whose last execution has no end and started before the service did: it was interrupted by a crash or a forced stop. They continue after the last step that was recorded |
+
+A set is narrowed with `--step` (the step that failed), `--since` and `--until`
+(`15m`, `24h` or an RFC 3339 time: when it failed) and `--limit` (100 by
+default, at most 1000; the command says when more messages match). `--flow`
+with a message id says in which flow, when the message failed in several.
+`--dry-run` shows what would be replayed and where each message would enter,
+and replays nothing. `--output json` prints the report of the service, with
+per message the state it was put together from and the state it ended in.
+The exit code is 1 when a message failed again or could not be replayed, or
+when the service refused the request.
+
+**Corrections.** `--set key=value` and `--unset key` (repeatable) change
+headers of the message before it continues, and `--body text` replaces its
+body: fix what made it fail, then replay. The body, `Message-Id` and
+`metadata.*` cannot be set as headers. The `replayed` transition notes the
+names of what was changed, never the values (the changed values are in the
+snapshot that transition stores, as every other value of the message is).
+
+**What a replay does and does not do.**
+
+- The message goes through the inbox of its flow as any other message: it
+  waits its turn, counts in the flow's statistics, is logged, observed
+  ([events](#events), the [error registry](#error-registry)) and recorded, and
+  a forced stop aborts it. A flow that is paused or stopped takes no replay.
+  One replay request runs at a time, and its messages one after the other.
+- What a flow does when it receives a message is not done again: the flow
+  variables and `metadata.originalbody` are those of the recorded state, the
+  trail goes on (with `replay:<step>`), and the input contract of a service
+  flow is not checked. The format of the link that leads to the first step and
+  the output contract are checked. A message replayed at the source step
+  itself is received as any other, contract included.
+- Error handling works as always: redeliveries, the error route, and an error
+  handler with `useOriginalMessage` gets the message as the flow first
+  received it.
+- Nobody waits for the outcome: a `return` step replies to no one, and the
+  sender of the original message, if it waited, has long had its failure.
+- A step in a **branch of a router** continues to the end of that branch only.
+  A router ends the path it is on and runs its branches itself, so a message
+  that enters inside a branch is not gathered (`enrich`, `splitandaggregate`),
+  its sibling branches do not run, and nothing after the router runs for it.
+  The dry run warns. To run the whole router again, enter at the router
+  (`--from <router>`). In an error route or an observer chain a failure is the
+  outcome; no error handler takes it.
+- When the flow has another `version` than the one that was recorded, the
+  message enters the flow as it is now; the report says `flow version 6 -> 7`.
+  A step that no longer exists cannot be entered.
+- `--timeout` (30 s; at most 10 m) is how long the outcome of one message is
+  waited for. A replay that takes longer goes on in the service and is
+  reported as `pending`.
+
+**What is skipped.** A message is not replayed, and the report says why, when
+
+- its last execution completed, as after an earlier replay: replaying a set
+  twice replays nothing the second time (`--force` replays one message anyway,
+  from where its last execution started, or from `--from` or `--state`);
+- its execution is still in progress, or was interrupted and `--incomplete`
+  was not given;
+- a durable queue still holds it and will deliver it again: the queue is what
+  retries it. Once the queue gave it up (its deliveries are exhausted and it
+  is in the dead letter queue) it can be replayed. The replay does not take
+  the dead letter out of its queue;
+- its flow is not loaded or not started;
+- the state it would continue from is older than the history that is kept.
+
+A state that the history stored without one of its values (a body larger than
+`maxValueBytes`, a value of a type it cannot store) is refused: the message
+cannot be put together whole. Executions whose first transition is no longer
+kept are not seen at all.
+
+`--incomplete` deserves care. The history is not transactional with the steps
+or with the queues: an execution without an end may have done more than was
+recorded when the process died (up to the last 200 ms of steps, and the end of
+an exchange that a queue had already acknowledged). Replaying it runs those
+steps again. Use the dry run, and replay interrupted messages into steps that
+are safe to repeat.
+
+**The endpoint and its token.** The monitoring listener is read-only and
+stays that way unless the service is started with `DIF_REPLAY_TOKEN` (or
+`DIF_REPLAY_TOKEN_FILE`, a file with the token) in its environment. Only then
+it has `POST /replay`; without the variable the route does not exist (404). A
+variable that is set but empty stops the service at startup. The request
+carries the token as `Authorization: Bearer <token>` (compared in constant
+time; 401 otherwise) and a JSON body of at most 1 MiB:
+
+```json
+{"flow": "replay-orders", "status": "failed", "step": "approve",
+ "set": {"approved": "yes"}, "dryRun": true}
+```
+
+with the fields `messageId`, `flow`, `status`, `step`, `from`, `state`,
+`incomplete`, `after`, `dryRun`, `force`, `since`, `until` (RFC 3339), `set`,
+`unset`, `body`, `limit` and `timeoutMs`; an unknown field is refused. The
+answer is the report: `{"dryRun": ..., "items": [...], "more": ...}`, per
+message `messageId`, `flow`, `failedAt`, `step`, `after`, `state`, `warnings`,
+and `skipped`, or `error`, or the `outcome` (`completed`, `handled`, `failed`
+or `pending`) with `newState` and `steps`. Status 400 is a request that
+cannot be (or a service without a history), 503 a service that is stopping or
+replacing its flows (`--watch`), and a request as a whole gets ten minutes.
+Every request is logged at INFO with what it selected, the names of the
+headers it set and the counts of its outcomes; never a value, and never the
+token.
+
+`dif replay` reads the token from the same variable in its own environment;
+it is never a command argument, so that it does not end up in a shell history.
+`--address` (by default `DIF_MONITOR_ADDRESS`) is the monitoring address of
+the service. The listener speaks plain HTTP, so the token crosses the network
+as it is: keep the listener on the loopback interface or a private network, or
+put a TLS proxy in front of it and give its `https://` URL as the address. In
+the interactive shell `replay` only says how to run the command: the shell
+keeps no history.
+
+**Resume.** A flow that reads from a durable queue runs a message again from
+its first step every time the queue delivers it again: after a failure, and
+after a crash. With the flow option `resume: true` it continues instead after
+the last step that completed in the delivery before, with the message as that
+step left it:
+
+```
+flow replay-orders(resume: true) {
+  queue:orders as in -> ... as charge -> ... as approve -> log as archive
+}
+```
+
+```text
+level=INFO msg="message 0c2b6bf32dc47888481dd3771680b698: delivery 2 resumes after step charge" flow_id=replay-orders
+```
+
+The checkpoint is the message history: the flow has to be recorded (a service
+without `channels.history`, or a flow kept out of it, is refused when it
+loads), and the redelivery starts with a `resumed` transition. Without a
+runtime (`dif test`, `dif trace`, the shell) the option is accepted and does
+nothing: nothing is delivered again there. What can be passed over are the
+steps from the source up to the first router, looping router or step that
+releases messages by itself (`aggregate`); beyond that a message is not on one
+path, and it continues from the last step before it. A redelivery is only
+continued when it is the same message that got that far: the same
+`Message-Id`, the same state it came from, the same body and headers as the
+flow received then, and the same `version` of the flow. Otherwise it starts at
+the first step, as without the option.
+
+What this guarantees, and what not:
+
+- A step whose `completed` transition is in the history file does not run
+  again when the message is delivered again. A flow that resumes writes that
+  transition to the file before the next step starts (other flows write
+  within 200 ms), so after a crash of the process the redelivery continues
+  after the last step that finished.
+- The history is **not transactional with what a step does**. When the process
+  dies after a step did its work and before its transition was written, that
+  step runs again on the redelivery, exactly as without resume. A step still
+  has to be safe to repeat: delivery stays at least once per step. What resume
+  removes is the repetition of every step before it.
+- With `"sync": "interval"` a transition is written to the file at once but
+  fsynced about once a second: a power failure or a crash of the operating
+  system can lose that second, and those steps run again. `"sync": "exchange"`
+  fsyncs every completed step of a flow that resumes (and the end of every
+  exchange): nothing recorded is lost, at the price of a disk flush per step.
+  Without it the extra cost is one write per step instead of one per exchange,
+  which `BenchmarkRequestHistoryResume` in `api` does not tell apart from a
+  recorded flow without resume (both about 135 µs for an exchange of six
+  steps on a laptop).
+- Finding the checkpoint reads the newest part of the history, where the
+  delivery before normally is; a redelivered message that the history does
+  not have at all costs a search of everything that is retained.
+
+In Go: `runtime.Replay(ctx, flows, api.ReplayRequest{...})` plans and runs a
+replay against the flows of an `api.Runtime` (`flows` returns the runner of a
+flow id), and `Runner.Replay` and `engine.RunFrom` let one message enter a
+flow at an `engine.EntryPoint`. A flow resumes through an
+`engine.Checkpointer`; the runtime sets the one that reads its history.
+
+Runnable example: [testdata/reliable](testdata/reliable/README.md#replay-and-resume).
 
 ### Served channels (STOMP)
 
@@ -2475,8 +2711,9 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | `internal/transpile/camel` | Transpiles validated DIF flow graphs into portable Apache Camel 4 YAML DSL and Camel XML DSL without decrypting secrets or constructing processors; see [Exporting to Apache Camel](#exporting-to-apache-camel) |
 | `internal/policy`  | Grants of capabilities: parses them, matches a capability against them and checks a program's capability manifest; see [Capabilities and permissions](#capabilities-and-permissions) |
 | `internal/history` | The message history: an append-only, segmented log of the state transitions of messages (changes per message key, snapshots, retention by size and age) and its lock-free reader with cursors; knows messages, not the engine; see [Message history](#message-history) and [docs/message-history.md](docs/message-history.md) |
-| `engine`           | `Run` takes one message through a flow, with redelivery and the error route; `Runner` holds the lifecycle, and reports every step as a transition to an optional `Recorder`; `Engine` is the registry of flows by id |
-| `api`              | Public entry point: `api.Load(path, onResult)` returns a `Flow` with lifecycle methods and `Send`; `api.NewEngine()` manages several flows; `api.RegisterStep` adds steps |
+| `engine`           | `Run` takes one message through a flow, with redelivery and the error route; `RunFrom` lets it enter at or after a step (`replay.go`); `Runner` holds the lifecycle, takes replays (`Replay`), reports every step as a transition to an optional `Recorder` and continues a redelivery from an optional `Checkpointer` (`resume.go`); `Engine` is the registry of flows by id |
+| `api`              | Public entry point: `api.Load(path, onResult)` returns a `Flow` with lifecycle methods and `Send`; `api.NewEngine()` manages several flows; `api.RegisterStep` adds steps; a `Runtime` owns channels, stores and the message history, and replays messages from it (`Runtime.Replay`) |
+| `internal/service` | The foreground service of `dif run`: loads and supervises a group of flows, reloads it with `--watch`, and serves the monitoring listener, with `POST /replay` when a replay token is set |
 | `cli`, `cmd/dif`   | `dif` opens the interactive shell with `load`, `run`, `send`, `log`, `list`/`ps`, `stats`, `catalog` and lifecycle commands on stdin; one log file per flow |
 
 The engine depends only on the flow model and the processor interfaces. New
@@ -2882,11 +3119,12 @@ when the checked-in pages differ. See [test/README.md](test/README.md).
 - Message definitions for `xmltoedifact` (EDIFACT directories such as d96a),
   to restore the positions of omitted elements, and a matching EDIFACT to XML
 - Persisted cookies
-- Replay and resume on top of the [message history](#message-history): continue a
-  message from any recorded state, such as the step it failed at
 - Subscriptions: consume what leaves any step of any flow, live or from the history
 - For the history: a list of headers to leave out, an index, compression
-- A CLI command to inspect/replay durable queues and parked dead letters
+- For [replay](#replay-and-resume): a branch of a router that is gathered again, the parts
+  of a split as a whole, resuming beyond the first router, and taking a replayed
+  dead letter out of its queue
+- A CLI command to inspect durable queues and parked dead letters
 - More expression languages and simple-language functions (`${exchangeId}`, …)
 - More error handling: keeping the original message, and error routes shared by several flows
 - Concurrent message execution within a flow (processors are already safe for it)

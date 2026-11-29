@@ -109,7 +109,7 @@ across crashes are required.
 
 Keep credentials out of ConfigMaps and images. Mount keystore files from a
 Secret and supply passwords with Secret `secretKeyRef` entries using
-`DIF_SERVER_IDENTITY_PASSWORD`, `DIF_TRUSTSTORE_PASSWORD`, `DIF_SMTP_PASSWORD`, `DIF_STOMP_PASSWORD` (the passcode of the STOMP listener's login), and `DIF_ENCRYPTION_PASSWORD` (the password of the `ENC(...)` values in flows).
+`DIF_SERVER_IDENTITY_PASSWORD`, `DIF_TRUSTSTORE_PASSWORD`, `DIF_SMTP_PASSWORD`, `DIF_STOMP_PASSWORD` (the passcode of the STOMP listener's login), `DIF_REPLAY_TOKEN` (the token of `POST /replay` on the monitoring port; unset, there is no such route), and `DIF_ENCRYPTION_PASSWORD` (the password of the `ENC(...)` values in flows).
 Alternatively set their `_FILE` companions to mounted password-file paths.
 Precedence is explicit step option, direct environment variable, then mounted
 file (`DIF_ENCRYPTION_PASSWORD` has no step option). One trailing LF/CRLF is removed; files are limited to 64 KiB. An explicitly
@@ -119,7 +119,12 @@ Do not put credentials in command arguments or remote URLs. HTTPS URL query
 strings are excluded from loader diagnostics; URLs with userinfo are rejected.
 
 The monitoring port is opt-in and read-only, without authentication. Never
-publish it through a public Ingress. `/livez` checks supervisor availability;
+publish it through a public Ingress. With `DIF_REPLAY_TOKEN` (or
+`DIF_REPLAY_TOKEN_FILE`) set it also takes `POST /replay`, which makes failed
+messages continue in their flows and needs that token as a bearer token. The
+port speaks plain HTTP: the token crosses the network as it is, so reach it
+through a port-forward or a TLS-terminating proxy inside the cluster, mount
+the token from a Secret, and leave the variable unset where nobody replays. `/livez` checks supervisor availability;
 it does not probe external dependencies or prove the absence of every deadlock.
 `/readyz` checks required flow/source state; it is false during startup and
 draining. `/startupz` records successful initial startup. `/status` reports

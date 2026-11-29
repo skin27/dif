@@ -134,6 +134,104 @@ Every run adds four orders to the history; it is kept for a week
 and headers of the messages: see "Message history" in the main README for what
 that means, and for `/history` on the monitoring address.
 
+## Replay and resume
+
+`replay-service.json` runs `replay-orders.dil`: three orders go through a
+durable queue into the flow `replay-orders`, which charges an order (it counts
+the charges per order in the durable store `charges`), approves it and
+archives it. No order carries the header `approved`, so every order fails at
+`approve`, after it was charged. The service has a message history and takes
+replays, with a token you choose:
+
+```text
+export DIF_REPLAY_TOKEN=choose-a-token        # PowerShell: $env:DIF_REPLAY_TOKEN = "choose-a-token"
+go run ./cmd/dif validate --config testdata/reliable/replay-service.json
+go run ./cmd/dif run --config testdata/reliable/replay-service.json --log-format text
+```
+
+The queue delivers a failed order twice (`"maxDeliveries": 2`) and then moves
+it to `orders.DLQ`. The flow says `resume: true`, so the second delivery does
+not start at the first step again: it continues after `charge`, and fails at
+`approve` once more.
+
+```text
+level=INFO msg="replay enabled on the monitoring listener"
+level=INFO msg="service ready" flows=2
+level=ERROR msg="message failed" flow_id=replay-orders step_id=approve trace_id=5ae36752837dd226b4aa0a3c31a6657b
+level=INFO msg="message 0c2b6bf32dc47888481dd3771680b698: delivery 2 resumes after step charge" flow_id=replay-orders
+level=ERROR msg="message failed" flow_id=replay-orders step_id=approve trace_id=5ae36752837dd226b4aa0a3c31a6657b
+```
+
+In a second terminal, with the same token in the environment, look at what a
+replay would do, with the header that was missing set:
+
+```text
+export DIF_REPLAY_TOKEN=choose-a-token        # PowerShell: $env:DIF_REPLAY_TOKEN = "choose-a-token"
+go run ./cmd/dif replay --address 127.0.0.1:9090 --flow replay-orders --status failed --step approve --set approved=yes --dry-run
+```
+
+```text
+MESSAGE-ID                         FAILED-AT   TIME                  ENTERS       NOTE
+──────────────────────────────────────────────────────────────────────────────────────
+0c2b6bf32dc47888481dd3771680b698   approve     2026-11-29 03:58:00   at approve
+87fbb2da6e3f5dd3de4ddc6f69047a68   approve     2026-11-29 03:58:00   at approve
+1d5f3abb0058092a88939d2489b8a0c6   approve     2026-11-29 03:58:00   at approve
+3 messages would be replayed (dry run)
+```
+
+Each order would enter the flow at `approve`, with the message as it was
+before that step. Run the same command without `--dry-run`:
+
+```text
+3 replayed: 3 completed
+```
+
+The service log has the three orders as `archive` logged them, each with
+`approved=yes` and `charges=1`: an order was charged once, in its first
+delivery, although the queue delivered it twice and it was replayed after
+that. Its history shows the three executions under one message id:
+
+```text
+go run ./cmd/dif history <message-id> --config testdata/reliable/replay-service.json
+```
+
+```text
+message 0c2b6bf32dc47888481dd3771680b698   flow replay-orders v1   FAILED at approve   2026-11-29
+03:57:59.617   received          in        snapshot (body 1 B, 3 headers)
+03:57:59.617   completed         charged   set charges = "0"
+03:57:59.617   completed         count     set charges = "1"
+03:57:59.617   completed         charge
+03:57:59.618   failed            approve   validation failed: ${header.approved} == 'yes'
+03:57:59.617   exchange.failed   approve   in 2ms
+
+message 0c2b6bf32dc47888481dd3771680b698   flow replay-orders v1   FAILED at approve   2026-11-29
+03:58:00.145   resumed           charge    after the step, from state 1.fde.3; delivery 2; snapshot (body 1 B, 4 headers)
+03:58:00.145   failed            approve   validation failed: ${header.approved} == 'yes'
+03:58:00.120   exchange.failed   approve   in 26ms
+
+message 0c2b6bf32dc47888481dd3771680b698   flow replay-orders v1   COMPLETED   2026-11-29
+03:58:14.925   replayed             approve   from state 1.3eaf.0; replay of execution 1.3eaf.0 (exchange.failed at approve); set approved; snapshot (body 1 B, 5 headers)
+03:58:14.925   completed            approve
+03:58:14.925   completed            archive
+03:58:14.925   exchange.completed             in under 1ms
+```
+
+(Before those it shows the execution of the flow `replay-intake`, which put
+the order in the queue.) Replaying again finds nothing left to do: `No
+messages to replay.`, and `dif replay <message-id> --address 127.0.0.1:9090`
+says that the message was replayed already. To replay one order from another
+step, name the step: `dif replay <message-id> --address 127.0.0.1:9090 --flow
+replay-orders --from charge --force` charges it a second time (`--force`,
+because its last execution completed; `--flow`, because the message was in
+two flows).
+
+Without `DIF_REPLAY_TOKEN` the service has no `/replay` at all (the command
+says so), and the monitoring listener is read-only. The three dead letters
+stay in `orders.DLQ`: a replay continues a message from the history and does
+not take it out of a queue. State lives in `data/channels/replay-example`;
+every run of the service adds three orders, so delete that directory for a
+fresh demonstration.
+
 ## Permissions
 
 `permissions.json` runs the example flow `testdata/examples/permissions.json`
