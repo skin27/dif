@@ -32,7 +32,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runDebugUtility(args, stdin, stdout, stderr)
 	case "mcp":
 		return runMCPCommand(args[1:], stdin, stdout, stderr)
-	case "version", "describe", "diagram", "catalog", "init", "convert", "export", "test", "trace", "explain":
+	case "version", "describe", "diagram", "catalog", "init", "convert", "export", "test", "trace", "explain", "history":
 		return runUtility(args, stdout, stderr)
 	case "--version":
 		return runUtility(append([]string{"version"}, args[1:]...), stdout, stderr)
@@ -46,7 +46,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func startupHelp() string {
-	return "Usage:\n  dif                       Start the interactive shell\n  dif run --file FLOW.json   Start a foreground service\n  dif run --dir DIRECTORY    Start a group of flows\n  dif run --help             Service options\n  dif validate [inputs]      Validate without starting flows\n  dif explain [CODE]         Explain a diagnostic code of validate\n  dif describe FLOW.json     Describe a flow\n  dif diagram FILE|DIR...    Draw flows as a Mermaid flowchart\n  dif convert FILE           Convert a flow between DIL formats (.dil, .json, .yaml, .xml)\n  dif export FILE|DIR...     Transpile validated flows to Apache Camel YAML or XML\n  dif test FILE|DIR...       Run declarative flow tests hermetically\n  dif catalog [STEP]         List the steps (--tier core: those to learn first)\n  dif catalog STEP --example Print an example flow of the step, with its test\n  dif trace FILE [options]   Run a flow once and show step-by-step diffs\n  dif debug FILE [options]   Interactively step-debug a flow hermetically\n  dif mcp [--root DIR]       Start the MCP server over stdio (JSON-RPC 2.0)\n  dif version              Show build information\n  dif help                  Show this help\n\nRun dif.exe (or .\\dif.exe in PowerShell) without arguments for the shell.\nAt the > prompt, type help to explore commands, or help <command> for details."
+	return "Usage:\n  dif                       Start the interactive shell\n  dif run --file FLOW.json   Start a foreground service\n  dif run --dir DIRECTORY    Start a group of flows\n  dif run --help             Service options\n  dif validate [inputs]      Validate without starting flows\n  dif explain [CODE]         Explain a diagnostic code of validate\n  dif describe FLOW.json     Describe a flow\n  dif diagram FILE|DIR...    Draw flows as a Mermaid flowchart\n  dif convert FILE           Convert a flow between DIL formats (.dil, .json, .yaml, .xml)\n  dif export FILE|DIR...     Transpile validated flows to Apache Camel YAML or XML\n  dif test FILE|DIR...       Run declarative flow tests hermetically\n  dif catalog [STEP]         List the steps (--tier core: those to learn first)\n  dif catalog STEP --example Print an example flow of the step, with its test\n  dif trace FILE [options]   Run a flow once and show step-by-step diffs\n  dif debug FILE [options]   Interactively step-debug a flow hermetically\n  dif history [MESSAGE-ID]   Show the recorded history of messages (--dir or --config)\n  dif mcp [--root DIR]       Start the MCP server over stdio (JSON-RPC 2.0)\n  dif version              Show build information\n  dif help                  Show this help\n\nRun dif.exe (or .\\dif.exe in PowerShell) without arguments for the shell.\nAt the > prompt, type help to explore commands, or help <command> for details."
 }
 
 // runUtility executes development commands in the existing shell session.
@@ -67,6 +67,9 @@ func runUtility(args []string, stdout, stderr io.Writer) int {
 	}
 	if doc.name == "export" {
 		return runExportUtility(args, stdout, stderr)
+	}
+	if doc.name == "history" {
+		return runHistoryUtility(args, stdout, stderr)
 	}
 	if doc.name == "completion" && !(len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
 		suggestions, err := completionSuggestions(strings.Join(args[1:], " "))

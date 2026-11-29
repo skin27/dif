@@ -48,6 +48,8 @@ func completionSuggestions(line string) ([]string, error) {
 			choices = []string{diagram.FormatMermaid, diagram.FormatMarkdown}
 		case previous == "--tier":
 			choices = []string{api.TierCore, api.TierExtended}
+		case previous == "--status" && args[0] == "history":
+			choices = historyStatuses
 		case args[0] == "help":
 			for _, c := range commands {
 				choices = append(choices, c.name)
@@ -89,6 +91,8 @@ func completionSuggestions(line string) ([]string, error) {
 				choices = append(choices, "--group")
 			case "errors":
 				choices = append(choices, "--group", "--last", "--output")
+			case "history":
+				choices = append(choices, "--dir", "--config", "--at", "--state", "--flow", "--step", "--status", "--correlation", "--since", "--where", "--last", "--all", "--output")
 			}
 		case args[0] == "catalog":
 			for _, s := range api.StepCatalog() {
