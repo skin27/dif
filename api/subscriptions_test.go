@@ -554,3 +554,29 @@ flow elsewhere { subscribe:other/x as in -> log as got }
 		t.Errorf("the program's diagnostics = %+v", info.Diagnostics)
 	}
 }
+
+// TestReplaySubscriptionMarksWhatTheHistoryDidNotKeep: a value larger than
+// maxValueBytes is not in the history, so a subscription that reads it
+// delivers the message without it, and says which keys are missing. A live
+// subscription has the message itself, whole.
+func TestReplaySubscriptionMarksWhatTheHistoryDidNotKeep(t *testing.T) {
+	r := runtimeNew(t, ChannelConfig{Directory: t.TempDir(), History: &HistoryConfig{MaxValueBytes: 64}})
+	view, viewed := collector(t)
+	live, lived := collector(t)
+	flows := mustLoadFlows(t, r, subscribedOrders(t)+fmt.Sprintf(`
+flow view { subscribe:orders/enrich(from: "beginning") as in -> %s as got }
+flow live { subscribe:orders/enrich as in -> %s as got }
+`, view, live))
+	m := flows["orders"].NewMessage()
+	m[Body], m["approved"] = strings.Repeat("x", 500), "yes"
+	if _, err := flows["orders"].Request(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	if got := collected(t, lived); got[Body] != m[Body] || got[stepimpl.SubscriptionIncomplete] != nil {
+		t.Errorf("the live subscription got %v", got)
+	}
+	got := collected(t, viewed)
+	if got[Body] != nil || got["enriched"] != "yes" || !strings.Contains(fmt.Sprint(got[stepimpl.SubscriptionIncomplete]), "body") {
+		t.Errorf("the subscription that reads the history got %v; want no body, and subscription.incomplete naming it", got)
+	}
+}

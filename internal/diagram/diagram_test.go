@@ -56,6 +56,10 @@ func directory(t *testing.T, dir string) []api.ProgramSource {
 }
 
 func TestGolden(t *testing.T) {
+	// The flows of the subscriptions example: orders, and three flows that
+	// subscribe to its steps.
+	subs := "testdata/reliable/subscriptions/"
+	subscriptions := files(subs+"orders.dil", subs+"audit.dil", subs+"charge-alerts.dil", subs+"customer-totals.dil")
 	for _, tc := range []struct {
 		golden  string
 		sources []api.ProgramSource
@@ -74,6 +78,8 @@ func TestGolden(t *testing.T) {
 		{"orders-flows.md", files("api/testdata/dil/orders.dil"), FormatMarkdown, Options{Level: LevelFlow}},
 		{"channels-flows.mmd", directory(t, "testdata/examples/channels"), FormatMermaid, Options{Level: LevelFlow}},
 		{"request-reply-flows.mmd", directory(t, "testdata/examples/request-reply"), FormatMermaid, Options{Level: LevelFlow}},
+		{"subscriptions-flows.mmd", subscriptions, FormatMermaid, Options{Level: LevelFlow}},
+		{"subscriptions-steps.mmd", subscriptions, FormatMermaid, Options{Level: LevelStep}},
 	} {
 		t.Run(tc.golden, func(t *testing.T) {
 			info := inspect(t, tc.sources...)

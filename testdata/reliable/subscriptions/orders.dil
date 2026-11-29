@@ -1,0 +1,25 @@
+# Subscriptions: every step of a flow is a stream that other flows can
+# consume. This flow knows nothing of that: it takes orders, enriches them,
+# charges them and archives them. The flows beside it (audit.dil,
+# charge-alerts.dil, customer-totals.dil) subscribe to its steps "enrich" and
+# "charge"; nothing here is written for them, and nothing here changes when
+# one of them is added or removed.
+#
+# Every start of the service brings four orders: for alice (30), bob (20),
+# carol (990, which "charge" refuses: at most 499) and alice again (50). The
+# store counts the orders, so that those of a second run are order-5 to
+# order-8.
+store order-numbers { durable: true }
+
+flow orders(name: "Orders", version: 1) {
+  timer:orders(period: 100, repeatCount: 4) as in
+    -> store:order-numbers(operation: "get", key: "last", headerName: "number", default: "0") as last
+    -> setheader(name: "number", value: "${header.number}++") as next
+    -> store:order-numbers(operation: "put", key: "last", value: "${header.number}") as count
+    -> setheader(name: "orderId", value: "order-${header.number}") as key
+    -> setheader(name: "customerId", value: "${iif(${body} == 2, 'bob', ${iif(${body} == 3, 'carol', 'alice')})}") as customer
+    -> setheader(name: "amount", value: "${iif(${body} == 1, 30, ${iif(${body} == 2, 20, ${iif(${body} == 3, 990, 50)})})}") as amount
+    -> setbody(language: "simple", expression: "${header.orderId}: ${header.customerId} orders for ${header.amount}") as enrich
+    -> simplevalidator(expression: "${header.amount} < 500") as charge
+    -> log(showBody: true) as archive
+}

@@ -1,0 +1,21 @@
+# A materialised view: what each customer was charged in total, built from
+# everything "charge" ever let through. It is deployed after the orders flow
+# (see service-with-view.json), and the orders flow is not touched for it:
+# from: "beginning" makes it start at the oldest order the message history
+# retains, so the totals cover the orders that were charged before the view
+# existed. Its name makes its position durable, as the store of the totals
+# is: after a restart it adds what is new, and does not count twice.
+#
+# Each total is also written to a file named after the customer, to look at.
+store totals { durable: true }
+
+flow customer-totals(name: "Charged per customer") {
+  subscribe:orders/charge(name: "customer-totals", from: "beginning") as in
+    -> store:totals(operation: "get", key: "${header.customerId}", headerName: "total", default: "0") as current
+    -> setheader(name: "total", value: "${sum(${header.total},${header.amount})}") as add
+    -> store:totals(operation: "put", key: "${header.customerId}", value: "${header.total}") as save
+    -> setheader(name: "file.name", value: "total-${header.customerId}.txt") as name
+    -> setbody(language: "simple", expression: "${header.customerId} was charged ${header.total} in total, up to ${header.orderId}") as line
+    -> log(showBody: true) as updated
+    -> file:data/channels/subscriptions-example-out(fileExist: "Override") as write
+}

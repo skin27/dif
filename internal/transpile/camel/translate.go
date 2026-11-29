@@ -380,6 +380,13 @@ func (t *translator) translateSource(f *flowdef.Flow, n *flowdef.Node) (From, st
 		t.warn(f.ID, n.ID, CodePartialMapping, fmt.Sprintf("DIF in-memory message source mapped to Camel direct:%s", f.ID))
 		return From{ID: n.ID, URI: "direct:" + f.ID}, ""
 
+	case "subscribe":
+		// Camel has no stream of what leaves a step of another route: the
+		// nearest are a wireTap in that route, which changes it, or its events.
+		msg := "DIF subscribe source (a subscription to a step of another flow, live or from the message history) has no Apache Camel equivalent; add a wireTap to a seda or jms endpoint after that step in the other route and consume it here"
+		t.warn(f.ID, n.ID, CodeUnsupportedStep, msg)
+		return From{ID: n.ID, URI: "direct:" + f.ID}, fmt.Sprintf("UNSUPPORTED DIF source %q (%s): %s", n.ID, name, msg)
+
 	default:
 		msg := fmt.Sprintf("DIF source %q has no direct Apache Camel mapping", name)
 		t.warn(f.ID, n.ID, CodeUnsupportedStep, msg)

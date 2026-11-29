@@ -72,18 +72,19 @@ func (s *Service) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(struct {
-			Channels api.ChannelStatus    `json:"channels"`
-			History  *api.HistoryStatus   `json:"history,omitempty"`
-			STOMP    *api.STOMPStatus     `json:"stomp,omitempty"`
-			Ready    bool                 `json:"ready"`
-			Started  bool                 `json:"started"`
-			Stopping bool                 `json:"stopping"`
-			Active   int64                `json:"active"`
-			Queued   int64                `json:"queued"`
-			Flows    []engine.FlowStatus  `json:"flows"`
-			Groups   []engine.GroupStatus `json:"groups,omitempty"`
-			Reload   *reloadStatus        `json:"reload,omitempty"`
-		}{s.channelStatus(), s.historyStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows), s.reloadStatus()})
+			Channels      api.ChannelStatus        `json:"channels"`
+			History       *api.HistoryStatus       `json:"history,omitempty"`
+			Subscriptions *api.SubscriptionsStatus `json:"subscriptions,omitempty"`
+			STOMP         *api.STOMPStatus         `json:"stomp,omitempty"`
+			Ready         bool                     `json:"ready"`
+			Started       bool                     `json:"started"`
+			Stopping      bool                     `json:"stopping"`
+			Active        int64                    `json:"active"`
+			Queued        int64                    `json:"queued"`
+			Flows         []engine.FlowStatus      `json:"flows"`
+			Groups        []engine.GroupStatus     `json:"groups,omitempty"`
+			Reload        *reloadStatus            `json:"reload,omitempty"`
+		}{s.channelStatus(), s.historyStatus(), s.subscriptionsStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows), s.reloadStatus()})
 	})
 	mux.HandleFunc("GET /history", s.serveHistory)
 	mux.HandleFunc("GET /errors", func(w http.ResponseWriter, r *http.Request) {
@@ -130,6 +131,10 @@ func (s *Service) Handler() http.Handler {
 		if h := s.historyStatus(); h != nil {
 			fmt.Fprintf(w, "# TYPE dif_history_bytes gauge\ndif_history_bytes %d\n# TYPE dif_history_segments gauge\ndif_history_segments %d\n", h.Bytes, h.Segments)
 			fmt.Fprintf(w, "# TYPE dif_history_records_total counter\ndif_history_records_total %d\n# TYPE dif_history_dropped_total counter\ndif_history_dropped_total %d\n", h.Records, h.Dropped)
+		}
+		if subs := s.subscriptionsStatus(); subs != nil {
+			fmt.Fprintf(w, "# TYPE dif_subscriptions gauge\ndif_subscriptions{mode=\"live\"} %d\ndif_subscriptions{mode=\"replay\"} %d\n", len(subs.Live), len(subs.Replay))
+			fmt.Fprintf(w, "# TYPE dif_subscription_dropped_taps_total counter\ndif_subscription_dropped_taps_total %d\n# TYPE dif_subscription_gaps_total counter\ndif_subscription_gaps_total %d\n", subs.DroppedTaps, subs.Gaps)
 		}
 		metrics := []struct {
 			name, kind string
@@ -226,6 +231,22 @@ func (s *Service) historyStatus() *api.HistoryStatus {
 	}
 	status, ok := r.HistoryStatus()
 	if !ok {
+		return nil
+	}
+	return &status
+}
+
+// subscriptionsStatus is nil when no flow subscribes to a step of another
+// and no subscription missed anything: a service without subscriptions.
+func (s *Service) subscriptionsStatus() *api.SubscriptionsStatus {
+	s.mu.RLock()
+	r := s.runtime
+	s.mu.RUnlock()
+	if r == nil {
+		return nil
+	}
+	status := r.Subscriptions()
+	if len(status.Live) == 0 && len(status.Replay) == 0 && status.DroppedTaps == 0 && status.Gaps == 0 {
 		return nil
 	}
 	return &status
