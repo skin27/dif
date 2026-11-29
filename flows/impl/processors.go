@@ -101,6 +101,7 @@ type ProcessorInfo struct {
 
 	connection *stepdef.Connection      // of the expanded action, resolved in the defining document
 	stores     map[string]stepdef.Store // the stores the defining document may refer to
+	views      map[string]stepdef.View  // the views the defining document may refer to
 	call       string                   // of a step a block call expanded into: the id of the call
 }
 
@@ -352,6 +353,7 @@ type expandedFlow struct {
 	services    map[string]*mapping.ServiceBinding
 	stepConns   map[string]*stepdef.Connection
 	stepStores  map[string]map[string]stepdef.Store
+	stepViews   map[string]map[string]stepdef.View
 	preResolved map[string]bool
 }
 
@@ -370,6 +372,7 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 	services := d.serviceBindings()
 	stepConns := map[string]*stepdef.Connection{}
 	stepStores := map[string]map[string]stepdef.Store{}
+	stepViews := map[string]map[string]stepdef.View{}
 	preResolved := map[string]bool{}
 	defaultScope := d.functionBindings()
 	usedSteps, usedLinks := map[string]bool{}, map[string]bool{}
@@ -445,6 +448,7 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 				stepConns[s.ID] = conn
 			}
 			stepStores[s.ID] = stepDoc.storeBindings()
+			stepViews[s.ID] = stepDoc.viewBindings()
 			preResolved[s.ID] = true
 			out = append(out, s)
 			continue
@@ -561,7 +565,7 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 				inner.BlockErrorLinks = nil
 			}
 			scopes[inner.ID] = owner.functionBindings()
-			templates[inner.ID] = ProcessorInfo{Name: p.Name, Origin: owner.origin, connection: conn, stores: owner.storeBindings(), call: call}
+			templates[inner.ID] = ProcessorInfo{Name: p.Name, Origin: owner.origin, connection: conn, stores: owner.storeBindings(), views: owner.viewBindings(), call: call}
 			out = append(out, inner)
 		}
 	}
@@ -574,6 +578,7 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 		services:    services,
 		stepConns:   stepConns,
 		stepStores:  stepStores,
+		stepViews:   stepViews,
 		preResolved: preResolved,
 	}, nil
 }

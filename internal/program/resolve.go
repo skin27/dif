@@ -45,6 +45,7 @@ type DocumentInfo struct {
 	Processors   []flowimpl.ProcessorInfo   `json:"processors,omitempty"`
 	Connections  []flowimpl.ConnectionInfo  `json:"connections,omitempty"`
 	Stores       []flowimpl.StoreInfo       `json:"stores,omitempty"`
+	Views        []flowimpl.ViewInfo        `json:"views,omitempty"`
 	Maps         []mapping.Info             `json:"maps,omitempty"`
 	Services     []mapping.ServiceInfo      `json:"services,omitempty"`
 }
@@ -56,9 +57,14 @@ type TestEntry struct {
 	Origin string
 	Test   flowimpl.TestSpec
 }
+type ViewEntry struct {
+	Origin string
+	View   flowimpl.ViewSpec
+}
 type Result struct {
 	Documents       []DocumentInfo
 	Flows           []Entry
+	Views           []ViewEntry
 	Tests           []TestEntry
 	ProcessorChecks []flowimpl.ProcessorCheck
 	// SourceMaps are, by document name (an Entry's Origin), where the flows,
@@ -203,6 +209,7 @@ func Resolve(ctx context.Context, sources []Source, limits Limits) (*Result, err
 		n.info.Processors = n.doc.ProcessorInfo()
 		n.info.Connections = n.doc.ConnectionInfo()
 		n.info.Stores = n.doc.StoreInfo()
+		n.info.Views = n.doc.ViewInfo()
 	}
 	for _, n := range r.order {
 		if err := n.doc.PrepareMappings(ctx, limits.Mapping); err != nil {
@@ -240,6 +247,20 @@ func Resolve(ctx context.Context, sources []Source, limits Limits) (*Result, err
 		}
 	}
 	ids := map[string]string{}
+	viewsByName := map[string]ViewEntry{}
+	for _, n := range r.order {
+		for _, v := range n.doc.ViewSpecs() {
+			if prev, dup := viewsByName[v.Name]; dup {
+				if !prev.View.Equal(v) {
+					return nil, fmt.Errorf("conflicting view declaration %q in %s and %s", v.Name, prev.Origin, n.name)
+				}
+				continue
+			}
+			entry := ViewEntry{Origin: n.name, View: v}
+			viewsByName[v.Name] = entry
+			result.Views = append(result.Views, entry)
+		}
+	}
 	for _, n := range r.order {
 		if err := ctx.Err(); err != nil {
 			return nil, err
