@@ -62,6 +62,7 @@ type Runner struct {
 	accepting    bool
 
 	observer atomic.Pointer[observerRef] // receives the flow's events; nil: none
+	recorder atomic.Pointer[recorderRef] // records the transitions of its messages; nil: no history
 }
 
 // NewRunner returns a Stopped runner for f. Messages come from the source
@@ -648,15 +649,16 @@ func (r *Runner) processEnvelope(sourceCtx, msgCtx context.Context, e envelope) 
 			}
 		}
 	}
+	hist := newRecording(r.recorder.Load(), r.flow) // nil without a recorder
 	if e.from != nil {
-		res, err = releaseWith(msgCtx, r.flow, e.from, e.msg, stepObs)
+		res, err = releaseWith(msgCtx, r.flow, e.from, e.msg, stepObs, hist)
 	} else {
-		res, err = executeWith(msgCtx, r.flow, e.msg, e.reply, stepObs) // replies to the sender
+		res, err = executeWith(msgCtx, r.flow, e.msg, e.reply, stepObs, hist) // replies to the sender
 	}
 	if err != nil && msgCtx.Err() != nil {
 		err = fmt.Errorf("aborted by forced stop: %w", err)
 	}
-	r.finishEnvelope(sourceCtx, e, started, identity, observed, res, err)
+	r.finishEnvelope(sourceCtx, e, started, identity, observed, res, err, hist)
 }
 
 func (r *Runner) failEnvelope(sourceCtx context.Context, e envelope, err error) {
@@ -668,10 +670,10 @@ func (r *Runner) failEnvelope(sourceCtx context.Context, e envelope, err error) 
 	if e.reply != nil {
 		e.reply(nil, err)
 	}
-	r.finishEnvelope(sourceCtx, e, started, identity, observed, nil, err)
+	r.finishEnvelope(sourceCtx, e, started, identity, observed, nil, err, nil)
 }
 
-func (r *Runner) finishEnvelope(sourceCtx context.Context, e envelope, started time.Time, identity exchangeIdentity, observed bool, res *Result, err error) {
+func (r *Runner) finishEnvelope(sourceCtx context.Context, e envelope, started time.Time, identity exchangeIdentity, observed bool, res *Result, err error, hist *recording) {
 	if e.complete != nil {
 		completionErr := e.complete(err)
 		if completionErr != nil {
@@ -679,6 +681,7 @@ func (r *Runner) finishEnvelope(sourceCtx context.Context, e envelope, started t
 		}
 		err = errors.Join(err, completionErr)
 	}
+	hist.end(res, err, started) // after the source settled the delivery: the history is not part of that
 	if err != nil {
 		r.failed.Add(1)
 	} else {
