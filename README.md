@@ -1737,8 +1737,8 @@ recorded.
 
 **Payloads at rest.** The history holds the headers and bodies of the
 messages as they are, including an inbound `Authorization` header and
-`metadata.inbound`, in files only their owner can read (`0600`) in
-`channels.directory`. Treat that directory as you treat the data itself. There
+`metadata.inbound`, in files only their owner can read (`0600`; on Windows the
+permissions of the directory apply) in `channels.directory`. Treat that directory as you treat the data itself. There
 is no list of headers to leave out yet. To limit what is stored: record only
 the flows that need it (`"record": "marked"`, or `history: false` on a flow),
 lower `maxValueBytes` so that large bodies are recorded as omitted, and set
@@ -1746,9 +1746,11 @@ lower `maxValueBytes` so that large bodies are recorded as omitted, and set
 
 **What it costs.** A flow that is not recorded pays nothing: no copy and no
 allocation. A recorded step costs a shallow copy of the message, the encoding
-of what changed and an append to a buffer, a few microseconds. A step that
-changes a map or list of the message in place instead of replacing it is not
-seen to change it.
+of what changed and an append to a buffer: some microseconds, and one write to
+the operating system when the exchange ends (`BenchmarkRequestHistoryOn` and
+`Off` in `api` measure an exchange of six steps with and without history). A
+step that changes a map or list of the message in place instead of replacing
+it is not seen to change it.
 
 Runnable example: [testdata/reliable](testdata/reliable/README.md#message-history).
 

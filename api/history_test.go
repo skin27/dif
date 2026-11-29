@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -499,3 +500,48 @@ func TestHistoryHasTheMessageOfEveryStateOfEveryRouter(t *testing.T) {
 		t.Errorf("only %d states were checked", seen.Load())
 	}
 }
+
+// benchmarkRequest sends messages through a flow of six steps, with or
+// without a history: what recording costs an exchange, the disk included.
+func benchmarkRequest(b *testing.B, history bool) {
+	c := ChannelConfig{Directory: b.TempDir()}
+	if history {
+		c.History = &HistoryConfig{}
+	}
+	r, err := NewRuntime(c)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Close()
+	path := filepath.Join(b.TempDir(), "bench.dil")
+	src := "flow bench {\n  message as in\n"
+	for i := 1; i <= 5; i++ {
+		src += fmt.Sprintf("    -> setheader(name: \"h%d\", value: \"v\") as s%d\n", i, i)
+	}
+	src += "    -> passthrough as out\n}\n"
+	if err := os.WriteFile(path, []byte(src), 0600); err != nil {
+		b.Fatal(err)
+	}
+	p, err := r.LoadProgram(path, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	flow := p.Flows[0]
+	if err := flow.Start(); err != nil {
+		b.Fatal(err)
+	}
+	defer flow.Stop()
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m := flow.NewMessage()
+		m[Body] = "payload"
+		if _, err := flow.Request(ctx, m); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkRequestHistoryOff(b *testing.B) { benchmarkRequest(b, false) }
+func BenchmarkRequestHistoryOn(b *testing.B)  { benchmarkRequest(b, true) }

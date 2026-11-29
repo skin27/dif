@@ -101,7 +101,8 @@ a state lacks that key, and the reader lists it as incomplete.
 
 The history is the directory `history` in the directory of the channels
 (`channels.directory`), mode `0700`, with segment files
-`<16 hexadecimal digits>.dhl`, mode `0600`, numbered from 1.
+`<16 hexadecimal digits>.dhl`, mode `0600`, numbered from 1 (on Windows the
+permissions of the directory apply).
 
 A segment is a sequence of frames:
 
