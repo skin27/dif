@@ -670,3 +670,43 @@ func TestReplaySubscriptionStops(t *testing.T) {
 	}
 	last.none()
 }
+
+// BenchmarkTapWantsNobody is what every step of every flow pays while no
+// live subscription runs: one atomic load.
+func BenchmarkTapWantsNobody(b *testing.B) {
+	var taps Taps
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if taps.Wants("orders", "enrich") {
+			b.Fatal("somebody listens")
+		}
+	}
+}
+
+// BenchmarkTapWantsAnotherStep is the same question while a subscription to
+// another step of the flow runs.
+func BenchmarkTapWantsAnotherStep(b *testing.B) {
+	var taps Taps
+	taps.subscribe(context.Background(), Subscription{Flow: "orders", Step: "charge", Status: "completed"}, "sub", 1)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if taps.Wants("orders", "enrich") {
+			b.Fatal("somebody listens")
+		}
+	}
+}
+
+// BenchmarkTapEmit is what a step pays per live subscriber: the message the
+// subscriber gets, and its place in the buffer.
+func BenchmarkTapEmit(b *testing.B) {
+	var taps Taps
+	sub := taps.subscribe(context.Background(), Subscription{Flow: "orders", Step: "enrich", Status: "completed"}, "sub", 16)
+	m := message.New("payload")
+	m["a"], m["b"] = "1", "2"
+	at := time.Now()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		taps.Emit(ordersFlow, enrichNode, "completed", -1, m, nil, at)
+		(<-sub.items).release()
+	}
+}
