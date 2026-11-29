@@ -60,6 +60,12 @@ type Flow struct {
 	// runtime (which records every flow, or only those that say true).
 	History *bool
 
+	// Resume: a message the source delivers a second time (a durable queue,
+	// after a failure or a crash) does not start again at the first step, but
+	// continues after the last step that completed in the delivery before,
+	// as far as the runner has a checkpoint of it (see engine.Checkpointer).
+	Resume bool
+
 	// ScopedHeaders: a step that sends message headers to a wire (such as an
 	// HTTPS call) does not send the headers a wire source brought in unchanged
 	// (message.Inbound), unless the step names them. False, the default, sends

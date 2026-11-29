@@ -89,6 +89,9 @@ type Entry struct {
 	Wait    context.Context
 	Release func()
 	ID      uint64
+	// Attempts is the number of this delivery of a message of a durable
+	// queue, from 1: Take sets it. More than 1 is a redelivery.
+	Attempts int
 }
 
 type stored struct {
@@ -473,6 +476,7 @@ func (q *Queue) Take(ctx context.Context) (Entry, error) {
 				if e.attempts > 1 {
 					q.redeliveries++
 				}
+				out.Attempts = e.attempts
 				e.inFlight = true
 			} else {
 				q.detach(i)

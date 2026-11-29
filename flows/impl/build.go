@@ -354,6 +354,9 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 	if flow.History, err = historyOption(df.Options.History); err != nil {
 		return nil, err
 	}
+	if flow.Resume, err = resumeOption(df.Options.Resume); err != nil {
+		return nil, err
+	}
 	if df.Options.PartitionBy != "" {
 		if strings.TrimSpace(df.Options.PartitionBy) == "" {
 			return nil, fmt.Errorf("options.partitionBy: expression must not be empty")
@@ -637,7 +640,18 @@ func headerMode(v any) (scoped bool, err error) {
 
 // historyOption reads flow.options.history: true or false, also as text (DIL
 // converted from XML has only text); nil when the flow does not say.
-func historyOption(v any) (*bool, error) {
+func historyOption(v any) (*bool, error) { return flowBoolOption("history", v) }
+
+// resumeOption reads flow.options.resume: true or false, as history is read;
+// false when the flow does not say.
+func resumeOption(v any) (bool, error) {
+	on, err := flowBoolOption("resume", v)
+	return on != nil && *on, err
+}
+
+// flowBoolOption reads a flow option that is true or false, also as text (DIL
+// converted from XML has only text); nil when the flow does not have it.
+func flowBoolOption(name string, v any) (*bool, error) {
 	var on bool
 	switch x := v.(type) {
 	case nil:
@@ -650,10 +664,10 @@ func historyOption(v any) (*bool, error) {
 			on = true
 		case "false":
 		default:
-			return nil, &OptionError{Option: "history", Allowed: []string{"true", "false"}}
+			return nil, &OptionError{Option: name, Allowed: []string{"true", "false"}}
 		}
 	default:
-		return nil, &OptionError{Option: "history", Allowed: []string{"true", "false"}}
+		return nil, &OptionError{Option: name, Allowed: []string{"true", "false"}}
 	}
 	return &on, nil
 }

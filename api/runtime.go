@@ -109,7 +109,10 @@ func (r *Runtime) LoadBytes(data []byte, onResult func(*Result, error)) (*Flow, 
 	if err != nil {
 		return nil, fmt.Errorf("runtime load: %w", err)
 	}
-	return newFlow(f, onResult, r.events, r.errors, r.recorderFor(f)), nil
+	if err := r.checkResume(f); err != nil {
+		return nil, fmt.Errorf("runtime load: %w", err)
+	}
+	return newFlow(f, onResult, r.events, r.errors, r.recorderFor(f), r.checkpointerFor(f)), nil
 }
 
 // SetPolicy makes the runtime refuse to load a program (or flow) whose

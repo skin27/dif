@@ -64,6 +64,7 @@ type queued struct {
 	wait    context.Context
 	release func()
 	id      uint64
+	attempt int // the number of this delivery of a durable queue; 0 otherwise
 }
 
 func (e queued) entry() channels.Entry {
@@ -97,7 +98,7 @@ func (q *memQueue) putPolicy(ctx context.Context, e queued, p channels.Policy) e
 }
 func (q *memQueue) take(ctx context.Context) (queued, error) {
 	e, err := q.core.Take(ctx)
-	return queued{m: e.Message, reply: e.Reply, wait: e.Wait, release: e.Release, id: e.ID}, err
+	return queued{m: e.Message, reply: e.Reply, wait: e.Wait, release: e.Release, id: e.ID, attempt: e.Attempts}, err
 }
 func (q *memQueue) putBack(e queued) { _ = q.core.Return(e.entry()) }
 func (q *memQueue) len() int         { return q.core.Depth() }

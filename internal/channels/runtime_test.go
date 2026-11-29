@@ -478,6 +478,9 @@ func TestPendingMessageIDs(t *testing.T) {
 	enqueue(t, q, "second")
 	first := take(t, q)
 	id, _ := first.Message[message.MessageID].(string)
+	if first.Attempts != 1 {
+		t.Errorf("the first delivery says it is delivery %d", first.Attempts)
+	}
 	if got := q.PendingMessageIDs(); len(got) != 2 || !got[id] {
 		t.Fatalf("pending = %v, want both messages, also the one in flight (%s)", got, id)
 	}
@@ -490,6 +493,9 @@ func TestPendingMessageIDs(t *testing.T) {
 	again := take(t, q) // the retry: the last delivery it gets
 	if again.ID != first.ID {
 		again = take(t, q)
+	}
+	if again.Attempts != 2 {
+		t.Errorf("the redelivery says it is delivery %d, want 2", again.Attempts)
 	}
 	if err := q.Complete(again.ID, errors.New("boom")); err != nil {
 		t.Fatal(err)

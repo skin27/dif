@@ -63,6 +63,8 @@ type Runner struct {
 
 	observer atomic.Pointer[observerRef] // receives the flow's events; nil: none
 	recorder atomic.Pointer[recorderRef] // records the transitions of its messages; nil: no history
+
+	checkpointer atomic.Pointer[checkpointerRef] // knows how far a redelivered message got; nil: it starts again
 }
 
 // NewRunner returns a Stopped runner for f. Messages come from the source
@@ -661,7 +663,10 @@ func (r *Runner) processEnvelope(sourceCtx, msgCtx context.Context, e envelope) 
 	case e.from != nil:
 		res, err = releaseWith(msgCtx, r.flow, e.from, e.msg, stepObs, hist)
 	default:
-		res, err = executeWith(msgCtx, r.flow, e.msg, e.reply, stepObs, hist) // replies to the sender
+		var resumed bool
+		if res, err, resumed = r.resumeDelivery(msgCtx, e, stepObs, hist); !resumed {
+			res, err = executeWith(msgCtx, r.flow, e.msg, e.reply, stepObs, hist) // replies to the sender
+		}
 	}
 	if err != nil && msgCtx.Err() != nil {
 		err = fmt.Errorf("aborted by forced stop: %w", err)
