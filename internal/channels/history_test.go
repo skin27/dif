@@ -93,3 +93,26 @@ func TestEncodeValueRoundTrip(t *testing.T) {
 		t.Error("DecodeValue accepted invalid JSON")
 	}
 }
+
+// TestStateTravelsWithTheMessage: the state of a message in the history
+// survives a copy, a child and a durable channel, where the flow variables
+// do not.
+func TestStateTravelsWithTheMessage(t *testing.T) {
+	m := message.New("payload")
+	m[message.State] = "1.3f20.2"
+	m.SetVar("local", 1)
+	if got := m.Copy()[message.State]; got != "1.3f20.2" {
+		t.Errorf("Copy has state %v", got)
+	}
+	if got := m.Child("part")[message.State]; got != "1.3f20.2" {
+		t.Errorf("Child has state %v", got)
+	}
+	data, err := encodeMessage(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := decodeMessage(data)
+	if err != nil || back[message.State] != "1.3f20.2" || back[message.Vars] != nil {
+		t.Errorf("through the durable codec: %v, %v", back, err)
+	}
+}
