@@ -14,6 +14,7 @@ import (
 	flowdef "dif/flows/definition"
 	"dif/internal/history"
 	"dif/message"
+	stepdef "dif/steps/definition"
 )
 
 // fakeHistory is a history in memory for the planner: the transitions of
@@ -184,10 +185,10 @@ func TestPlanReplayOfOneMessage(t *testing.T) {
 			want: "m1 after approve from {failed approve} (failed at approve)"},
 		{name: "from a step the execution did not get to",
 			req:  func(map[string]string) ReplayRequest { return ReplayRequest{MessageID: "m1", From: "left"} },
-			want: "m1 error: its last execution did not get to step left (failed at approve)"},
+			want: "m1 error: the message did not get to step left on its way to where it is now (failed at approve)"},
 		{name: "from a step in an observer chain is not a step of the message",
 			req:  func(map[string]string) ReplayRequest { return ReplayRequest{MessageID: "m1", From: "audit"} },
-			want: "m1 error: its last execution did not get to step audit (failed at approve)"},
+			want: "m1 error: the message did not get to step audit on its way to where it is now (failed at approve)"},
 		{name: "a state: after the step that made it",
 			req:  func(ids map[string]string) ReplayRequest { return ReplayRequest{State: ids["completed charge"]} },
 			want: "m1 after charge from {completed charge} (failed at approve)"},
@@ -287,6 +288,26 @@ func TestPlanReplayOfOneMessage(t *testing.T) {
 				return h.exec("orders", "7", "m1", "replayed approve", "failed approve", "exchange.failed approve")
 			},
 			want: "m1 at approve from {replayed approve} (failed at approve)"},
+		{name: "from a step that ran in the execution a replay continued",
+			history: func(h *fakeHistory) map[string]string {
+				ids := h.exec("orders", "7", "m1", failedOrder...)
+				again := h.exec("orders", "7", "m1", "replayed approve", "failed approve", "exchange.failed approve")
+				for i := range h.list { // the replay continued the state charge left
+					if h.list[i].ID == again["replayed approve"] {
+						h.list[i].Parent = ids["completed charge"]
+					}
+				}
+				return ids
+			},
+			req:  func(map[string]string) ReplayRequest { return ReplayRequest{MessageID: "m1", From: "charge"} },
+			want: "m1 at charge from {received in} (failed at approve)"},
+		{name: "from a step of an execution it did not continue",
+			history: func(h *fakeHistory) map[string]string {
+				h.exec("orders", "7", "m1", failedOrder...)
+				return h.exec("orders", "7", "m1", "received in", "failed charge", "exchange.failed charge") // delivered again, from the start
+			},
+			req:  func(map[string]string) ReplayRequest { return ReplayRequest{MessageID: "m1", From: "approve"} },
+			want: "m1 error: the message did not get to step approve on its way to where it is now (failed at charge)"},
 		{name: "handled by an error route",
 			history: func(h *fakeHistory) map[string]string {
 				return h.exec("orders", "7", "m1", "received in", "failed charge", "caught err", "completed park", "exchange.handled charge")
@@ -558,6 +579,33 @@ func TestPlanReplayChangesTheMessage(t *testing.T) {
 	}
 	if p.at != (engine.EntryPoint{Step: "approve"}) {
 		t.Errorf("entry = %+v", p.at)
+	}
+}
+
+// gathers is a router that gathers the outcomes of its branches.
+type gathers struct{}
+
+func (gathers) Route(context.Context, Message) ([]stepdef.Route, error) { return nil, nil }
+func (gathers) Gather(context.Context, Message, []stepdef.Outcome) ([]stepdef.Route, error) {
+	return nil, nil
+}
+
+// TestPlanReplayInAGatheredBranch: a message that enters a branch of a router
+// that gathers is warned about twice: the branch ends it, and its outcome is
+// not gathered.
+func TestPlanReplayInAGatheredBranch(t *testing.T) {
+	lookup := &flowdef.Node{ID: "lookup", Kind: flowdef.Action}
+	enrich := &flowdef.Node{ID: "enrich-route", Kind: flowdef.Router, Processor: gathers{}, Next: []*flowdef.Node{lookup}}
+	f := &flowdef.Flow{ID: "orders", Version: "7", Source: &flowdef.Node{ID: "in", Kind: flowdef.Source, Next: []*flowdef.Node{enrich}}}
+	env := replayEnv{started: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), flow: func(string) (*replayFlow, error) {
+		return &replayFlow{Version: "7", State: Started, Locate: func(step string) (engine.Position, error) { return engine.Locate(f, step) }}, nil
+	}}
+	h := newFakeHistory()
+	ids := h.exec("orders", "7", "m1", "received in", "completed enrich-route", "routed enrich-route 0", "failed lookup", "exchange.failed lookup")
+	plans, _, err := planReplay(context.Background(), h, env, ReplayRequest{MessageID: "m1"})
+	want := "m1 at lookup from " + ids["routed enrich-route 0"] + " (failed at lookup) [step lookup is in a branch of router enrich-route: it continues to the end of that branch only, and its outcome is not gathered]"
+	if err != nil || planText(plans) != want {
+		t.Errorf("plan = %q, %v\nwant   %q", planText(plans), err, want)
 	}
 }
 

@@ -242,6 +242,23 @@ func TestReplayCommand(t *testing.T) {
 		t.Errorf("nothing to replay: code %d, %q", code, out)
 	}
 
+	// A message that was in two flows: the table says which row is which.
+	s.report = api.ReplayReport{Items: []api.ReplayItem{
+		{MessageID: "3f9a1c", Flow: "intake", Skipped: "its last execution completed"},
+		{MessageID: "3f9a1c", Flow: "orders", Skipped: "it was replayed already, and that completed"},
+	}}
+	code, out, _ = difReplay(s, "s3cret", "3f9a1c")
+	want = strings.Join([]string{
+		"MESSAGE-ID   FLOW     FAILED-AT   ENTERS   OUTCOME   NOTE",
+		"──────────",
+		"3f9a1c       intake                        skipped   its last execution completed",
+		"3f9a1c       orders                        skipped   it was replayed already, and that completed",
+		"0 replayed; 2 skipped",
+	}, "\n")
+	if code != 0 || !sameLines(out, want) {
+		t.Errorf("a message in two flows: code %d\n%s\nwant\n%s", code, out, want)
+	}
+
 	// JSON: the report as the service gave it.
 	s.report = api.ReplayReport{Items: []api.ReplayItem{{MessageID: "3f9a1c", Flow: "orders", Step: "charge", Outcome: api.ReplayFailed, Error: "boom"}}}
 	code, out, _ = difReplay(s, "s3cret", "3f9a1c", "--output", "json")

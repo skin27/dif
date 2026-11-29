@@ -39,9 +39,10 @@ type ReplayRequest struct {
 	// Step selects, of a set, the messages that failed at this step.
 	Step string `json:"step,omitempty"`
 	// From is the step the message enters at, with the message as it was
-	// before that step ran; with After it continues after that step, with the
-	// message as the step left it. Without From and State the message enters
-	// at the step that failed.
+	// before that step ran, the last time the message went through it: in its
+	// last execution, or in one that execution continued. With After it
+	// continues after that step, with the message as the step left it.
+	// Without From and State the message enters at the step that failed.
 	From string `json:"from,omitempty"`
 	// State is the state the message is put together from, as dif history
 	// shows it with --output json. It continues after the step that made the
@@ -362,12 +363,13 @@ func (req *ReplayRequest) selects(status string) bool {
 
 // collectExecutions reads the history of flow ("" for every flow) and returns
 // the last execution of every message in every flow, in the order in which
-// they started. With messageID only those of that message. For a set it
-// keeps only what the request can select: an execution that ended otherwise
-// is forgotten, and with it everything the message did before.
+// they started. With messageID only those of that message, and then also
+// every execution of it by id: the ones its last execution continued. For a
+// set it keeps only what the request can select: an execution that ended
+// otherwise is forgotten, and with it everything the message did before.
 //
 // Only executions whose first transition is retained are seen.
-func collectExecutions(ctx context.Context, h replayHistory, flow, messageID string, req *ReplayRequest) ([]*replayExecution, error) {
+func collectExecutions(ctx context.Context, h replayHistory, flow, messageID string, req *ReplayRequest) ([]*replayExecution, map[string]*replayExecution, error) {
 	type key struct{ flow, message string }
 	execs := map[string]*replayExecution{}
 	latest := map[key]*replayExecution{}
@@ -381,7 +383,7 @@ func collectExecutions(ctx context.Context, h replayHistory, flow, messageID str
 			x.last = &x.first
 			seq++
 			k := key{t.Flow, t.MessageID}
-			if old := latest[k]; old != nil {
+			if old := latest[k]; old != nil && messageID == "" {
 				delete(execs, old.id)
 			}
 			latest[k], execs[t.ID] = x, x
@@ -411,14 +413,14 @@ func collectExecutions(ctx context.Context, h replayHistory, flow, messageID str
 		return true
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	list := make([]*replayExecution, 0, len(latest))
 	for _, x := range latest {
 		list = append(list, x)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].seq < list[j].seq })
-	return list, nil
+	return list, execs, nil
 }
 
 // plannedReplay is one message of a plan: what is reported of it and, with
@@ -440,6 +442,7 @@ type replayPlanner struct {
 	req   *ReplayRequest
 	state *HistoryTransition // the transition of req.State
 	flows map[string]*replayFlow
+	execs map[string]*replayExecution // of one message: all its executions, by id
 }
 
 // planReplay decides what a request replays: per message the state it is put
@@ -471,10 +474,11 @@ func planReplay(ctx context.Context, h replayHistory, env replayEnv, req ReplayR
 		}
 		messageID, flow, p.state = first.MessageID, t.Flow, &t
 	}
-	execs, err := collectExecutions(ctx, h, flow, messageID, &req)
+	execs, byID, err := collectExecutions(ctx, h, flow, messageID, &req)
 	if err != nil {
 		return nil, false, err
 	}
+	p.execs = byID
 
 	if req.single() {
 		if len(execs) == 0 {
@@ -696,10 +700,10 @@ func (p *replayPlanner) entry(x *replayExecution, fl *replayFlow) (engine.EntryP
 		}
 		return at, state, err
 	case req.From != "":
-		t := x.from
+		t := p.reached(x)
 		switch {
 		case t == nil:
-			return engine.EntryPoint{}, "", fmt.Errorf("its last execution did not get to step %s", req.From)
+			return engine.EntryPoint{}, "", fmt.Errorf("the message did not get to step %s on its way to where it is now", req.From)
 		case req.After:
 			return engine.EntryPoint{Step: req.From, After: true}, t.ID, nil
 		case t.Parent == "":
@@ -719,6 +723,27 @@ func (p *replayPlanner) entry(x *replayExecution, fl *replayFlow) (engine.EntryP
 	// No step failed: it was interrupted, or stopped. It continues from the
 	// last state that was recorded.
 	return continueFrom(*x.last, fl, false)
+}
+
+// reached returns the transition of the step the request names as from, the
+// last time the message went through it on its way to where it is now: in
+// its last execution x, or in the one that x continued (as a replay or a
+// resumed redelivery does), and so on back. nil if it never got there.
+func (p *replayPlanner) reached(x *replayExecution) *HistoryTransition {
+	for hops := 0; x != nil && hops < 64; hops++ {
+		if x.from != nil {
+			return x.from
+		}
+		if s := x.first.Status; (s != history.StatusReplayed && s != history.StatusResumed) || x.first.Parent == "" {
+			return nil
+		}
+		parent, err := p.h.Get(x.first.Parent)
+		if err != nil {
+			return nil
+		}
+		x = p.execs[parent.Exec]
+	}
+	return nil
 }
 
 // continueFrom says where a message that was last in the state of t goes on,

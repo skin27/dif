@@ -263,6 +263,11 @@ func replayText(report *api.ReplayReport) string {
 	}
 	counts := map[string]int{}
 	var rows [][]string
+	// The flow of a message is shown when the report is about more than one.
+	flows := false
+	for _, it := range report.Items {
+		flows = flows || it.Flow != report.Items[0].Flow
+	}
 	for _, it := range report.Items {
 		enters, outcome, note := "", it.Outcome, strings.Join(it.Warnings, "; ")
 		if it.Step != "" {
@@ -290,21 +295,31 @@ func replayText(report *api.ReplayReport) string {
 		if !it.Time.IsZero() {
 			when = it.Time.Local().Format("2006-01-02 15:04:05")
 		}
+		var row []string
 		switch {
 		case report.DryRun:
 			if outcome != "planned" {
 				note = outcome + ": " + note
 			}
-			rows = append(rows, []string{it.MessageID, it.FailedAt, when, enters, note})
+			row = []string{it.MessageID, it.FailedAt, when, enters, note}
 		case outcome != api.ReplayCompleted:
-			rows = append(rows, []string{it.MessageID, it.FailedAt, enters, outcome, note})
+			row = []string{it.MessageID, it.FailedAt, enters, outcome, note}
+		default:
+			continue
 		}
+		if flows {
+			row = append([]string{row[0], it.Flow}, row[1:]...)
+		}
+		rows = append(rows, row)
 	}
 	var b strings.Builder
 	if len(rows) > 0 {
 		header := []string{"MESSAGE-ID", "FAILED-AT", "ENTERS", "OUTCOME", "NOTE"}
 		if report.DryRun {
 			header = []string{"MESSAGE-ID", "FAILED-AT", "TIME", "ENTERS", "NOTE"}
+		}
+		if flows {
+			header = append([]string{header[0], "FLOW"}, header[1:]...)
 		}
 		b.WriteString(renderTable(header, rows, nil, nil) + "\n")
 	}
