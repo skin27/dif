@@ -294,7 +294,8 @@ func TestRunnerReplayNeedsAStartedFlow(t *testing.T) {
 	}
 	must(t, r.Resume())
 	var nf *StepNotFoundError
-	if _, err := r.Replay(ctx, EntryPoint{Step: "nope"}, message.New("x"), ReplayOptions{}); !errors.As(err, &nf) {
+	var refused *ReplayRefused
+	if _, err := r.Replay(ctx, EntryPoint{Step: "nope"}, message.New("x"), ReplayOptions{}); !errors.As(err, &nf) || !errors.As(err, &refused) {
 		t.Errorf("an unknown step: %v", err)
 	}
 	if len(ran) != 0 {
@@ -335,7 +336,8 @@ func TestRunnerReplayPendingWhenTheCallerGivesUp(t *testing.T) {
 	// The flow is busy with it: a second replay is not taken, and says so.
 	busy, cancelBusy := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancelBusy()
-	if _, err := r.Replay(busy, EntryPoint{Step: "d"}, message.New("y"), ReplayOptions{}); err == nil || errors.Is(err, ErrReplayPending) || !strings.HasPrefix(err.Error(), "cannot replay: ") {
+	var refused *ReplayRefused
+	if _, err := r.Replay(busy, EntryPoint{Step: "d"}, message.New("y"), ReplayOptions{}); !errors.As(err, &refused) || errors.Is(err, ErrReplayPending) || !strings.HasPrefix(err.Error(), "cannot replay: ") {
 		t.Errorf("a replay the flow did not take: %v", err)
 	}
 

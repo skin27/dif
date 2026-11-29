@@ -35,6 +35,7 @@ type Service struct {
 	runtime                  *api.Runtime
 	stomp                    *api.STOMPServer
 	policy                   *api.Policy
+	replayToken              string // of POST /replay; "": the monitor has no such route
 }
 
 // STOMPPasswordEnv holds the passcode of the STOMP login; STOMPPasswordEnv+"_FILE"
@@ -55,6 +56,10 @@ func New(o Options, logs io.Writer) *Service {
 func (s *Service) Run(ctx context.Context) (resultErr error) {
 	if err := s.options.Validate(); err != nil {
 		return err
+	}
+	token, tokenErr := replayToken()
+	if tokenErr != nil {
+		return tokenErr
 	}
 	config := api.ChannelConfig{}
 	if s.options.Channels != nil {
@@ -78,7 +83,18 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	s.runtime = runtime
 	s.stomp = stompServer
 	s.policy = policy
+	s.replayToken = token
 	s.mu.Unlock()
+	if token != "" {
+		switch {
+		case s.options.MonitorAddress == "":
+			s.logger.Warn("replay token set, but the service has no monitoring listener (--monitor-address): nothing can be replayed")
+		case runtime.History() == nil:
+			s.logger.Warn("replay token set, but the service keeps no message history (channels.history): nothing can be replayed")
+		default:
+			s.logger.Info("replay enabled on the monitoring listener")
+		}
+	}
 	var stompDone <-chan struct{}
 	if stompServer != nil {
 		defer stompServer.Close()

@@ -78,6 +78,13 @@ type ReplayOptions struct {
 // done. The replay goes on.
 var ErrReplayPending = errors.New("replay accepted; outcome not known yet")
 
+// ReplayRefused is the error of a Replay that the flow did not take: nothing
+// ran and nothing was recorded. It reads as the error it wraps.
+type ReplayRefused struct{ Err error }
+
+func (e *ReplayRefused) Error() string { return e.Err.Error() }
+func (e *ReplayRefused) Unwrap() error { return e.Err }
+
 // StepNotFoundError is returned for a step id a flow does not have, with the
 // ids of its steps that look like it.
 type StepNotFoundError struct {
@@ -281,7 +288,8 @@ func runFrom(ctx context.Context, f *flowdef.Flow, e *entry, msg message.Message
 // and observed, and a forced stop aborts it. A flow that is not started
 // refuses it, and so does a step the flow does not have.
 //
-// When ctx is done before the flow took the message, it is not replayed.
+// A replay the flow did not take fails with a *ReplayRefused: the flow is not
+// started, it has no such step, or ctx was done before it took the message.
 // When ctx is done after that, Replay returns ErrReplayPending and the replay
 // goes on.
 func (r *Runner) Replay(ctx context.Context, at EntryPoint, msg message.Message, o ReplayOptions) (*Result, error) {
@@ -290,7 +298,7 @@ func (r *Runner) Replay(ctx context.Context, at EntryPoint, msg message.Message,
 	}
 	e, err := resolveEntry(r.flow, at)
 	if err != nil {
-		return nil, err
+		return nil, &ReplayRefused{err}
 	}
 	e.opts = o
 	if msg == nil {
@@ -303,7 +311,7 @@ func (r *Runner) Replay(ctx context.Context, at EntryPoint, msg message.Message,
 	done := make(chan outcome, 1) // the flow never waits for a caller that gave up
 	env := envelope{msg: msg, entry: e, done: func(res *Result, err error) { done <- outcome{res, err} }}
 	if err := r.sendAs(ctx, env, "replay"); err != nil {
-		return nil, err
+		return nil, &ReplayRefused{err}
 	}
 	select {
 	case out := <-done:

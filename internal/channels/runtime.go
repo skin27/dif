@@ -4,6 +4,7 @@ package channels
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -284,6 +285,43 @@ func (q *Queue) waiting() int {
 		}
 	}
 	return n
+}
+
+// PendingMessageIDs returns the Message-Id of every message a durable queue
+// still has to deliver: waiting, waiting for its next delivery after a
+// failure, or being processed. A parked message is not one of them (the queue
+// does not deliver it again), nor is one that moved to a dead letter queue
+// (it is a message of that queue). It is nil for a queue that is not durable:
+// such a queue does not deliver a message again.
+//
+// It decodes the stored messages, so it costs what the queue holds; the
+// messages are decoded outside the lock of the runtime.
+func (q *Queue) PendingMessageIDs() map[string]bool {
+	if !q.Durable() {
+		return nil
+	}
+	q.r.mu.Lock()
+	stored := make([][]byte, 0, len(q.items))
+	for _, e := range q.items {
+		if !e.parked {
+			stored = append(stored, e.data) // never changed once stored
+		}
+	}
+	q.r.mu.Unlock()
+	ids := map[string]bool{}
+	for _, data := range stored {
+		// Only the id is needed: the values of the other keys stay undecoded.
+		var w struct {
+			Map map[string]json.RawMessage `json:"m"`
+		}
+		var id struct {
+			Text string `json:"v"`
+		}
+		if json.Unmarshal(data, &w) == nil && json.Unmarshal(w.Map[message.MessageID], &id) == nil && id.Text != "" {
+			ids[id.Text] = true
+		}
+	}
+	return ids
 }
 
 // TrackRecovered registers backlog before a source reports ready. Existing

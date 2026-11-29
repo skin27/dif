@@ -3,6 +3,8 @@ package api
 import (
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"dif/engine"
 	flowdef "dif/flows/definition"
@@ -38,11 +40,15 @@ type Runtime struct {
 
 	history       *history.Writer // the message history; nil when the configuration has none
 	historyMarked bool            // only the flows that say history: true are recorded
+
+	started  time.Time  // when the runtime was made: what the history holds from before is of an earlier run
+	replayMu sync.Mutex // one Replay at a time
 }
 
 func ValidateChannelConfig(config ChannelConfig) error { return channels.Validate(config) }
 
 func NewRuntime(config ChannelConfig) (*Runtime, error) {
+	started := time.Now() // before anything of this run is recorded
 	r, err := stepimpl.NewChannels(config)
 	if err != nil {
 		return nil, err
@@ -53,7 +59,7 @@ func NewRuntime(config ChannelConfig) (*Runtime, error) {
 	if err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
-	return &Runtime{channels: r, events: newEventObserver(r), errors: engine.NewErrorRegistry(0), history: w, historyMarked: marked}, nil
+	return &Runtime{channels: r, events: newEventObserver(r), errors: engine.NewErrorRegistry(0), history: w, historyMarked: marked, started: started}, nil
 }
 
 // Close closes the history, then the channels, which gives up the directory.

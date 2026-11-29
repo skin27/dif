@@ -227,6 +227,8 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 				handleShellDebug(rest, sc, eng, programs, flowError, con)
 			case "mcp":
 				con.fail("mcp runs as a top-level stdio server; start it from the command line: dif mcp [--root dir]")
+			case "replay":
+				con.say("%s", replayHint)
 			case "load", "run":
 				parsed, err := utilityArguments(rest)
 				if err != nil {
