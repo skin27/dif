@@ -1,0 +1,131 @@
+package api
+
+import (
+	"log"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"dif/engine"
+	flowdef "dif/flows/definition"
+	"dif/internal/channels"
+	"dif/internal/history"
+)
+
+// HistoryConfig is the history block of a ChannelConfig: it turns on the
+// message history, a durable record of every state transition of every
+// message, kept in the history directory under the channels directory.
+type HistoryConfig = channels.HistoryConfig
+
+// HistoryStatus is what the message history of a Runtime holds on disk.
+type HistoryStatus = history.Stats
+
+// HistoryReader reads a message history; see Runtime.History and OpenHistory.
+// docs/message-history.md describes what it guarantees.
+type HistoryReader = history.Reader
+
+// History types, as HistoryReader returns and takes them.
+type (
+	HistoryTransition = history.Transition
+	HistoryFilter     = history.Filter
+	HistoryState      = history.State
+	HistoryPosition   = history.Position
+	HistoryChange     = history.Change
+)
+
+// Errors of a HistoryReader.
+var (
+	ErrHistoryNotFound = history.ErrNotFound
+	ErrHistoryExpired  = history.ErrExpired
+)
+
+// openHistory opens the history the configuration of c asks for; nil when it
+// asks for none.
+func openHistory(c *channels.Runtime) (*history.Writer, bool, error) {
+	cfg, dir, ok := c.History()
+	if !ok {
+		return nil, false, nil
+	}
+	w, err := history.Open(dir, history.Options{
+		MaxBytes:          cfg.MaxBytes,
+		Retention:         time.Duration(cfg.RetentionMS) * time.Millisecond,
+		SnapshotEvery:     cfg.SnapshotEvery,
+		MaxValueBytes:     cfg.MaxValueBytes,
+		SyncEveryExchange: cfg.Sync == channels.HistorySyncExchange,
+		OnError: func(err error) {
+			log.Printf("message history: recording stopped, the flows go on without it: %v", err)
+		},
+	})
+	return w, cfg.Record == channels.HistoryRecordMarked, err
+}
+
+// History returns a reader of the message history of the runtime; nil when
+// the runtime keeps none. It sees every transition recorded before a call.
+func (r *Runtime) History() *HistoryReader {
+	if r.history == nil {
+		return nil
+	}
+	return r.history.Reader()
+}
+
+// HistoryStatus returns what the message history holds and whether the
+// runtime keeps one.
+func (r *Runtime) HistoryStatus() (HistoryStatus, bool) {
+	if r.history == nil {
+		return HistoryStatus{}, false
+	}
+	return r.history.Stats(), true
+}
+
+// HistoryChanged returns a channel that is closed the next time transitions
+// are written to the history: the signal to read on with History. Ask for a
+// new one after each. It is nil, and so never ready, without a history.
+func (r *Runtime) HistoryChanged() <-chan struct{} {
+	if r.history == nil {
+		return nil
+	}
+	return r.history.Changed()
+}
+
+// OpenHistory returns a reader of the message history under a channels
+// directory (the directory of a ChannelConfig). It takes no lock: it reads
+// beside the service that writes the history, and after that has stopped.
+func OpenHistory(channelsDirectory string) (*HistoryReader, error) {
+	return history.OpenReader(filepath.Join(channelsDirectory, channels.HistoryDirectory))
+}
+
+// recorderFor returns the recorder for the messages of f: that of the
+// runtime's history, unless the flow or the configuration keeps it out.
+func (r *Runtime) recorderFor(f *flowdef.Flow) engine.Recorder {
+	if r == nil || r.history == nil {
+		return nil
+	}
+	if f.History != nil && !*f.History || f.History == nil && r.historyMarked {
+		return nil
+	}
+	return historyRecorder{r.history}
+}
+
+// historyRecorder writes the transitions the engine reports to a history.
+type historyRecorder struct{ w *history.Writer }
+
+func (h historyRecorder) Record(t engine.Transition) string {
+	// The scheme of a step's URI, as events have it: the rest may hold secrets.
+	scheme, _, _ := strings.Cut(t.URI, ":")
+	e := history.Entry{
+		Exec: t.Exec, Parent: t.Parent, Joins: t.Joins,
+		Step: t.Step, Kind: t.Kind, Scheme: scheme, Link: t.Link, Status: t.Status,
+		Time: t.Time, Duration: t.Duration,
+		Error: t.Error, ErrorClass: t.ErrorClass, Handler: t.Handler, Attempts: t.Attempts, Detached: t.Detached,
+		Before: t.Before, After: t.After, Full: t.Full,
+		MessageID: t.MessageID, CorrelationID: t.CorrelationID, TraceID: t.TraceID,
+	}
+	if t.Flow != nil {
+		e.Flow, e.Version = t.Flow.ID, t.Flow.Version
+	}
+	switch t.Status {
+	case engine.StatusFailed, engine.StatusExchangeCompleted, engine.StatusExchangeHandled, engine.StatusExchangeFailed:
+		e.Commit = true // a failure and the end of an exchange are on disk when the message goes on
+	}
+	return h.w.Append(e)
+}

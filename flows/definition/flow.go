@@ -55,6 +55,11 @@ type Flow struct {
 	PartitionExpr  string                                                 // optional raw partitionBy expression, for static flowcheck only; never shown in describe
 	PartitionReads [][]string                                             // optional headers read by PartitionExpr, for static flowcheck only
 
+	// History says whether the messages of the flow are recorded in the
+	// message history, when the runtime keeps one: nil leaves it to the
+	// runtime (which records every flow, or only those that say true).
+	History *bool
+
 	// ScopedHeaders: a step that sends message headers to a wire (such as an
 	// HTTPS call) does not send the headers a wire source brought in unchanged
 	// (message.Inbound), unless the step names them. False, the default, sends

@@ -1,0 +1,682 @@
+package history
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"time"
+
+	"dif/message"
+)
+
+// Errors of a Reader.
+var (
+	// ErrNotFound: there is no such state, or its record cannot be read.
+	ErrNotFound = errors.New("history: state not found")
+	// ErrExpired: the position or state is older than what is retained.
+	ErrExpired = errors.New("history: expired: older than the retained history")
+)
+
+// Transition is one record of the history: what happened to a message at a
+// step, and the state that made. It is what dif history prints as JSON.
+type Transition struct {
+	// ID is the id of the state the transition made; Parent is the state the
+	// message was in before it ("" if it had none), and Joins are the other
+	// states it was made from, as the outcomes a router gathered.
+	ID     string   `json:"id"`
+	Parent string   `json:"parent,omitempty"`
+	Joins  []string `json:"joins,omitempty"`
+	// Exec is the id of the first state of the execution the transition is
+	// part of: one run of a message through a flow. The first transition of
+	// an execution has its own ID here.
+	Exec string `json:"exec"`
+
+	MessageID     string `json:"messageId,omitempty"`
+	CorrelationID string `json:"correlationId,omitempty"`
+	CausationID   string `json:"causationId,omitempty"`
+	TraceID       string `json:"traceId,omitempty"`
+
+	Flow    string `json:"flow,omitempty"`
+	Version string `json:"version,omitempty"`
+	Step    string `json:"step,omitempty"`
+	Kind    string `json:"kind,omitempty"`   // source, action, router, sink or error
+	Scheme  string `json:"scheme,omitempty"` // the scheme of the step's URI, never the URI
+	Link    int    `json:"link"`             // the outbound link of a routed transition; else -1
+	Status  string `json:"status"`
+
+	Time     time.Time     `json:"time"` // the start of the step
+	Duration time.Duration `json:"durationNanos"`
+
+	Error      string `json:"error,omitempty"`
+	ErrorClass string `json:"errorClass,omitempty"`
+	Handler    string `json:"handler,omitempty"`
+	Attempts   int    `json:"attempts,omitempty"`
+	Detached   bool   `json:"detached,omitempty"`
+	// Snapshot: the record holds the whole message, not what changed.
+	Snapshot bool `json:"snapshot,omitempty"`
+
+	// Changes is what the transition changed in the message (for a snapshot:
+	// every key, set). Only filled when asked for (Filter.Changes, Get,
+	// Message, Timeline with Changes).
+	Changes []Change `json:"changes,omitempty"`
+
+	// Position is where the record is, and Next where the record after it
+	// starts: the cursor to resume a Scan after this transition.
+	Position Position `json:"position"`
+	Next     Position `json:"next"`
+}
+
+// Output reports whether the transition is a message leaving its step: a
+// message received at the source or released by a step, a step that is not a
+// router completing, or a router sending a message along a link.
+func (t Transition) Output() bool {
+	switch t.Status {
+	case StatusReceived, StatusReleased, StatusRouted:
+		return true
+	case StatusCompleted:
+		return t.Kind != kindRouter
+	}
+	return false
+}
+
+// End reports whether the transition is the end of its execution.
+func (t Transition) End() bool { return isEnd(t.Status) }
+
+func isEnd(status string) bool {
+	return len(status) > len(exchangePrefix) && status[:len(exchangePrefix)] == exchangePrefix
+}
+
+// Filter selects transitions; the zero Filter selects all. Every field that
+// is set must match.
+type Filter struct {
+	MessageID, CorrelationID, TraceID string
+	Exec                              string // the transitions of this execution
+	Flow, Step                        string
+	Status                            []string // any of these
+	Since, Until                      time.Time
+	// Where selects the transitions that set a key of the message to a value
+	// (compared as text): a header as a step set it, or, on the first state
+	// of an execution and on every other snapshot, as the message had it.
+	Where map[string]string
+	// Changes fills Transition.Changes.
+	Changes bool
+}
+
+// State is a message as it was in a state.
+type State struct {
+	Transition Transition      // the transition that made the state, with its changes
+	Message    message.Message // the message; its metadata.state is the id of the state
+	// Incomplete lists the keys whose value is missing, because the history
+	// stored it as omitted (too large, or of a type it cannot store).
+	Incomplete []string
+}
+
+// Reader reads the history in a directory. It takes no lock and keeps no
+// file open between calls, so it works beside a Writer in this or another
+// process, and on a history nobody writes any more. A Reader is safe for
+// concurrent use.
+type Reader struct {
+	dir   string
+	flush func() error // of the Writer it belongs to; nil for a directory
+}
+
+// OpenReader returns a Reader of the history in dir, the history directory
+// itself (for a channels directory: its "history" subdirectory).
+func OpenReader(dir string) (*Reader, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("history: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("history: %s is not a directory", dir)
+	}
+	return &Reader{dir: dir}, nil
+}
+
+// sync makes the writer of this process, if the Reader belongs to one, write
+// what it has buffered. That recording stopped is not a reason not to read.
+func (r *Reader) sync() {
+	if r.flush != nil {
+		_ = r.flush()
+	}
+}
+
+// Oldest returns the position of the oldest retained record: where to start
+// (again) after ErrExpired. It is the zero Position for an empty history.
+func (r *Reader) Oldest() (Position, error) {
+	segs, err := listSegments(r.dir)
+	if err != nil || len(segs) == 0 {
+		return Position{}, err
+	}
+	return Position{Segment: segs[0]}, nil
+}
+
+// Scan calls fn with the transitions that match f, in log order, starting at
+// from, until fn returns false, the log ends or ctx is done. It returns the
+// position after the last record it examined, matching or not: persist it and
+// pass it to the next Scan to continue there, which delivers every transition
+// at least once. A from older than the retained history is ErrExpired.
+func (r *Reader) Scan(ctx context.Context, from Position, f Filter, fn func(Transition) bool) (Position, error) {
+	r.sync()
+	mt := newMatcher(f)
+	var failed error
+	next, err := r.scan(ctx, from, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
+		t, ok, err := mt.transition(pos, next, m, data)
+		if err != nil {
+			failed = err
+			return false
+		}
+		return !ok || fn(t)
+	})
+	if err == nil {
+		err = failed
+	}
+	return next, err
+}
+
+// Last returns the last n transitions that match f, oldest first; all of
+// them when n is 0 or less. It reads the newest segments first and stops as
+// soon as it has n.
+func (r *Reader) Last(ctx context.Context, f Filter, n int) ([]Transition, error) {
+	r.sync()
+	segs, err := listSegments(r.dir)
+	if err != nil {
+		return nil, fmt.Errorf("history: %w", err)
+	}
+	mt := newMatcher(f)
+	var out []Transition
+	for i := len(segs) - 1; i >= 0 && (n <= 0 || len(out) < n); i-- {
+		var part []Transition
+		var failed error
+		_, _, err := r.scanSegment(ctx, segs[i], 0, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
+			t, ok, err := mt.transition(pos, next, m, data)
+			if err != nil {
+				failed = err
+				return false
+			}
+			if ok {
+				part = append(part, t)
+				if n > 0 && len(part) >= 2*n {
+					part = append(part[:0], part[len(part)-n:]...)
+				}
+			}
+			return true
+		})
+		if err == nil {
+			err = failed
+		}
+		if os.IsNotExist(err) {
+			continue // dropped since the listing
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(part, out...)
+	}
+	if n > 0 && len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return out, nil
+}
+
+// Get returns the transition that made state id, with its changes.
+func (r *Reader) Get(id string) (Transition, error) {
+	r.sync()
+	pos, _, ok := parseState(id)
+	if !ok {
+		return Transition{}, fmt.Errorf("%w: %q is not a state id", ErrNotFound, id)
+	}
+	files := segmentFiles{dir: r.dir}
+	defer files.close()
+	m, data, next, err := files.readAt(pos)
+	if err != nil {
+		return Transition{}, err
+	}
+	return transitionOf(pos, next, m, data, true)
+}
+
+// maxChain bounds the records between a state and its snapshot.
+const maxChain = 4096
+
+// Message returns the message as it was in state id. It reads the record of
+// the state and follows Parent back to the nearest snapshot, which is in the
+// same execution, then makes the changes forward. The message it returns has
+// id as its metadata.state, so that what is done with it continues from that
+// state. Values the history did not store are listed in State.Incomplete.
+func (r *Reader) Message(id string) (State, error) {
+	r.sync()
+	return r.message(id)
+}
+
+func (r *Reader) message(id string) (State, error) {
+	pos, _, ok := parseState(id)
+	if !ok {
+		return State{}, fmt.Errorf("%w: %q is not a state id", ErrNotFound, id)
+	}
+	files := segmentFiles{dir: r.dir}
+	defer files.close()
+	m, data, next, err := files.readAt(pos)
+	if err != nil {
+		return State{}, err
+	}
+	t, err := transitionOf(pos, next, m, data, true)
+	if err != nil {
+		return State{}, err
+	}
+	var chain [][]change
+	for at := pos; ; {
+		cs, err := decodeChanges(data)
+		if err != nil {
+			return State{}, err
+		}
+		chain = append(chain, cs)
+		if m.Full {
+			break
+		}
+		parent, _, ok := parseState(m.Parent)
+		if !ok || !parent.Before(at) || len(chain) > maxChain {
+			return State{}, fmt.Errorf("%w: state %s has no snapshot to start from", ErrNotFound, id)
+		}
+		if m, data, _, err = files.readAt(parent); err != nil {
+			return State{}, err
+		}
+		at = parent
+	}
+	msg, incomplete := message.Message{}, map[string]bool{}
+	for i := len(chain) - 1; i >= 0; i-- {
+		if err := apply(msg, incomplete, chain[i]); err != nil {
+			return State{}, err
+		}
+	}
+	msg[message.State] = t.ID
+	st := State{Transition: t, Message: msg}
+	for k := range incomplete {
+		st.Incomplete = append(st.Incomplete, k)
+	}
+	sort.Strings(st.Incomplete)
+	return st, nil
+}
+
+// Timeline returns every transition of the executions in which a transition
+// matches f, in log order: a message from the moment a flow received it to
+// the end of that exchange, with the branches, parts and error routes in
+// between. With f.Changes each has its changes.
+func (r *Reader) Timeline(ctx context.Context, f Filter) ([]Transition, error) {
+	r.sync()
+	probe := f
+	probe.Changes = false
+	mt := newMatcher(probe)
+	execs := map[string]bool{}
+	var start Position
+	var failed error
+	if _, err := r.scan(ctx, Position{}, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
+		t, ok, err := mt.transition(pos, next, m, data)
+		if err != nil {
+			failed = err
+			return false
+		}
+		if ok && !execs[t.Exec] {
+			if p, _, ok := parseState(t.Exec); ok && (len(execs) == 0 || p.Before(start)) {
+				start = p
+			}
+			execs[t.Exec] = true
+		}
+		return true
+	}); err != nil {
+		return nil, err
+	}
+	if failed != nil || len(execs) == 0 {
+		return nil, failed
+	}
+	if oldest, err := r.Oldest(); err == nil && start.Before(oldest) {
+		start = oldest // the first states of an execution were dropped already
+	}
+	open := len(execs)
+	var out []Transition
+	_, err := r.scan(ctx, start, nil, func(pos, next Position, m *meta, data []byte) bool {
+		exec := m.Exec
+		if exec == "" {
+			exec = stateID(pos.Segment, pos.Offset, m.Depth)
+		}
+		if !execs[exec] {
+			return true
+		}
+		t, err := transitionOf(pos, next, m, data, f.Changes)
+		if err != nil {
+			failed = err
+			return false
+		}
+		out = append(out, t)
+		if isEnd(m.Status) { // nothing of an execution follows its end
+			open--
+		}
+		return open > 0
+	})
+	if err == nil {
+		err = failed
+	}
+	return out, err
+}
+
+// Outputs calls fn with every message that left step of flow, in log order,
+// starting at from: the transitions for which Output is true, each with the
+// message as it was then. An empty flow or step matches every flow or step.
+// It returns the position to continue at, as Scan does. An output whose
+// message cannot be put together again, because retention already dropped
+// its snapshot or the record is damaged, is passed over.
+func (r *Reader) Outputs(ctx context.Context, flow, step string, from Position, fn func(Transition, State) bool) (Position, error) {
+	r.sync()
+	mt := newMatcher(Filter{Flow: flow, Step: step})
+	return r.scan(ctx, from, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
+		t, ok, err := mt.transition(pos, next, m, data)
+		if err != nil || !ok || !t.Output() {
+			return true
+		}
+		st, err := r.message(t.ID)
+		if err != nil {
+			return true
+		}
+		return fn(t, st)
+	})
+}
+
+// scan reads the records from from on and calls fn with each, until fn
+// returns false. pre, if not nil, sees the undecoded meta first and passes
+// over a record by returning false. It returns the position after the last
+// record it read.
+func (r *Reader) scan(ctx context.Context, from Position, pre func(Position, []byte) bool, fn func(pos, next Position, m *meta, data []byte) bool) (Position, error) {
+	segs, err := listSegments(r.dir)
+	if err != nil {
+		return from, fmt.Errorf("history: %w", err)
+	}
+	if len(segs) == 0 {
+		return from, nil
+	}
+	pos := from
+	if from.IsZero() {
+		pos = Position{Segment: segs[0]}
+	} else if from.Segment < segs[0] {
+		return from, ErrExpired
+	}
+	i := sort.Search(len(segs), func(i int) bool { return segs[i] >= pos.Segment })
+	if i == len(segs) {
+		return from, nil // ahead of the log: nothing yet
+	}
+	if segs[i] != pos.Segment {
+		pos = Position{Segment: segs[i]}
+	}
+	for ; i < len(segs); i++ {
+		end, stopped, err := r.scanSegment(ctx, segs[i], pos.Offset, pre, fn)
+		if os.IsNotExist(err) { // dropped since the listing
+			if !from.IsZero() && segs[i] == from.Segment {
+				return from, ErrExpired
+			}
+			err = nil
+		} else {
+			pos = Position{segs[i], end}
+		}
+		if err != nil || stopped {
+			return pos, err
+		}
+		if i+1 < len(segs) {
+			// The segment ended, or its next frame is torn or damaged: with
+			// a later segment, nothing more will come of this one.
+			pos = Position{Segment: segs[i+1]}
+		}
+	}
+	return pos, nil
+}
+
+// scanSegment reads the records of one segment from offset on. It returns
+// the offset after the last whole frame it read, and whether fn stopped it.
+// A frame that is cut off or damaged ends the reading there without an error:
+// in the newest segment it is what is being written.
+func (r *Reader) scanSegment(ctx context.Context, segment uint64, offset int64, pre func(Position, []byte) bool, fn func(pos, next Position, m *meta, data []byte) bool) (end int64, stopped bool, err error) {
+	f, err := openSegmentFile(segmentPath(r.dir, segment))
+	if err != nil {
+		return offset, false, err
+	}
+	defer f.Close()
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return offset, false, fmt.Errorf("history: %w", err)
+		}
+	}
+	br := bufio.NewReaderSize(f, 64<<10)
+	var buf []byte
+	for n := 0; ; n++ {
+		if n&0xff == 0 && ctx.Err() != nil {
+			return offset, true, ctx.Err()
+		}
+		head, data, size, err := readFrame(br, &buf)
+		if err == io.EOF || err == errTorn {
+			return offset, false, nil
+		}
+		if err != nil {
+			return offset, false, fmt.Errorf("history: %w", err)
+		}
+		pos := Position{segment, offset}
+		offset += size
+		if pre != nil && !pre(pos, head) {
+			continue
+		}
+		var m meta
+		if err := json.Unmarshal(head, &m); err != nil || m.Status == statusSegment {
+			continue // not a transition; a frame that is whole but unreadable is passed over
+		}
+		if !fn(pos, Position{segment, offset}, &m, data) {
+			return offset, true, nil
+		}
+	}
+}
+
+// openSegmentFile opens a segment for reading. A segment the writer is
+// deleting at this moment is waited for: it is gone a moment later, and the
+// caller then finds that it does not exist.
+func openSegmentFile(path string) (*os.File, error) {
+	for attempt := 1; ; attempt++ {
+		f, err := os.Open(path)
+		if err == nil || !beingDropped(err) || attempt == 25 {
+			return f, err
+		}
+		time.Sleep(time.Duration(attempt) * time.Millisecond)
+	}
+}
+
+// segmentFiles reads records at positions, keeping the segments it opened
+// until close.
+type segmentFiles struct {
+	dir   string
+	files map[uint64]*os.File
+}
+
+func (s *segmentFiles) close() {
+	for _, f := range s.files {
+		f.Close()
+	}
+}
+
+// readAt reads the record at pos.
+func (s *segmentFiles) readAt(pos Position) (*meta, []byte, Position, error) {
+	f := s.files[pos.Segment]
+	if f == nil {
+		var err error
+		if f, err = openSegmentFile(segmentPath(s.dir, pos.Segment)); err != nil {
+			if os.IsNotExist(err) {
+				if segs, lerr := listSegments(s.dir); lerr == nil && len(segs) > 0 && pos.Segment < segs[0] {
+					return nil, nil, Position{}, ErrExpired
+				}
+				return nil, nil, Position{}, ErrNotFound
+			}
+			return nil, nil, Position{}, fmt.Errorf("history: %w", err)
+		}
+		if s.files == nil {
+			s.files = map[uint64]*os.File{}
+		}
+		s.files[pos.Segment] = f
+	}
+	var buf []byte
+	head, data, size, err := readFrame(io.NewSectionReader(f, pos.Offset, 1<<62), &buf)
+	if err != nil {
+		if err == io.EOF || err == errTorn {
+			return nil, nil, Position{}, ErrNotFound
+		}
+		return nil, nil, Position{}, fmt.Errorf("history: %w", err)
+	}
+	var m meta
+	if err := json.Unmarshal(head, &m); err != nil || m.Status == statusSegment {
+		return nil, nil, Position{}, ErrNotFound
+	}
+	return &m, data, Position{pos.Segment, pos.Offset + size}, nil
+}
+
+// transitionOf makes the Transition of the record at pos.
+func transitionOf(pos, next Position, m *meta, data []byte, withChanges bool) (Transition, error) {
+	t := Transition{
+		ID: stateID(pos.Segment, pos.Offset, m.Depth), Parent: m.Parent, Joins: m.Joins, Exec: m.Exec,
+		MessageID: m.Message, CorrelationID: m.Corr, CausationID: m.Cause, TraceID: m.Trace,
+		Flow: m.Flow, Version: m.Version, Step: m.Step, Kind: m.Kind, Scheme: m.Scheme, Link: -1, Status: m.Status,
+		Time: time.Unix(0, m.Time), Duration: time.Duration(m.Duration),
+		Error: m.Error, ErrorClass: m.Class, Handler: m.Handler, Attempts: m.Attempts, Detached: m.Detached,
+		Snapshot: m.Full, Position: pos, Next: next,
+	}
+	if t.Exec == "" {
+		t.Exec = t.ID
+	}
+	if m.Link != nil {
+		t.Link = *m.Link
+	}
+	if withChanges {
+		cs, err := decodeChanges(data)
+		if err == nil {
+			t.Changes, err = publicChanges(cs)
+		}
+		if err != nil {
+			return t, err
+		}
+	}
+	return t, nil
+}
+
+// matcher is a Filter prepared for a scan.
+type matcher struct {
+	f       Filter
+	needles [][]byte // texts every matching meta holds, undecoded
+	status  map[string]bool
+	where   [][]byte // the keys of Where, as they are in the data
+}
+
+func newMatcher(f Filter) *matcher {
+	mt := &matcher{f: f}
+	// An id is in the meta as it is, unless JSON writes it differently.
+	for _, s := range []string{f.MessageID, f.CorrelationID, f.TraceID, f.Flow, f.Step} {
+		if s != "" && plain(s) {
+			mt.needles = append(mt.needles, []byte(`"`+s+`"`))
+		}
+	}
+	if len(f.Status) > 0 {
+		mt.status = map[string]bool{}
+		for _, s := range f.Status {
+			mt.status[s] = true
+		}
+	}
+	for k := range f.Where {
+		if plain(k) {
+			mt.where = append(mt.where, []byte(`"`+k+`"`))
+		}
+	}
+	return mt
+}
+
+// plain reports whether JSON writes s as it is.
+func plain(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c >= 0x7f || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return false
+		}
+	}
+	return true
+}
+
+// pre passes over a record whose undecoded meta cannot match.
+func (mt *matcher) pre(_ Position, head []byte) bool {
+	for _, n := range mt.needles {
+		if !bytes.Contains(head, n) {
+			return false
+		}
+	}
+	return true
+}
+
+// transition returns the Transition of a record if it matches the filter.
+func (mt *matcher) transition(pos, next Position, m *meta, data []byte) (Transition, bool, error) {
+	f := &mt.f
+	switch {
+	case f.MessageID != "" && m.Message != f.MessageID,
+		f.CorrelationID != "" && m.Corr != f.CorrelationID,
+		f.TraceID != "" && m.Trace != f.TraceID,
+		f.Flow != "" && m.Flow != f.Flow,
+		f.Step != "" && m.Step != f.Step,
+		mt.status != nil && !mt.status[m.Status],
+		!f.Since.IsZero() && m.Time < f.Since.UnixNano(),
+		!f.Until.IsZero() && m.Time > f.Until.UnixNano():
+		return Transition{}, false, nil
+	}
+	if f.Exec != "" && m.Exec != f.Exec && (m.Exec != "" || stateID(pos.Segment, pos.Offset, m.Depth) != f.Exec) {
+		return Transition{}, false, nil
+	}
+	if len(f.Where) > 0 {
+		for _, n := range mt.where {
+			if !bytes.Contains(data, n) {
+				return Transition{}, false, nil
+			}
+		}
+		cs, err := decodeChanges(data)
+		if err != nil {
+			return Transition{}, false, nil // a record that cannot be read does not match
+		}
+		if !setAll(cs, f.Where) {
+			return Transition{}, false, nil
+		}
+	}
+	t, err := transitionOf(pos, next, m, data, f.Changes)
+	return t, err == nil, err
+}
+
+// setAll reports whether the changes set every key of where to its value.
+func setAll(cs []change, where map[string]string) bool {
+	found := 0
+	for _, c := range cs {
+		want, ok := where[c.Key]
+		if !ok || c.Op != OpSet || c.Value == nil {
+			continue
+		}
+		pub, err := publicChanges([]change{c})
+		if err != nil || valueText(pub[0].Value) != want {
+			return false
+		}
+		found++
+	}
+	return found == len(where)
+}
+
+// ParseSince reads a point in time as a search takes it: how long ago, as a
+// Go duration such as 15m or 24h, or a time in RFC 3339.
+func ParseSince(s string, now time.Time) (time.Time, error) {
+	if d, err := time.ParseDuration(s); err == nil {
+		if d < 0 {
+			return time.Time{}, fmt.Errorf("history: %q is in the future", s)
+		}
+		return now.Add(-d), nil
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, nil
+	}
+	return time.Time{}, fmt.Errorf("history: %q is neither a duration such as 15m nor an RFC 3339 time", s)
+}

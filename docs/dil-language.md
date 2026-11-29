@@ -127,7 +127,7 @@ collection as an array.
 | `header Name: "v"` in a message | `{"name": "Name", "value": "v"}` in the message's `headers.header[]`; `header Name: simple "${...}"` adds `"language": "simple"` |
 | `integration I(f: v ...) { ... }` | `{"id": "I", "f": v, ..., "flows": {"flow": [...]}}` in `dil.integrations.integration[]`; its field `headers` is the default of its flows' `headers` option |
 | `flow F(...)` outside an integration | a flow of one integration without fields, placed where the first such flow is written |
-| `flow F(name: n, o: v ...)` | `{"id": "F", "name": n, "options": {"o": v, ...}, "steps": {"step": [...]}}`: `name` (and `id`) are the flow's own fields, every other parameter one of its `options` (`inputMessage`, `service`, `tenant`, `environment`, `version`, `concurrency`, `partitionBy`, `headers`) |
+| `flow F(name: n, o: v ...)` | `{"id": "F", "name": n, "options": {"o": v, ...}, "steps": {"step": [...]}}`: `name` (and `id`) are the flow's own fields, every other parameter one of its `options` (`inputMessage`, `service`, `tenant`, `environment`, `version`, `concurrency`, `partitionBy`, `headers`, `history`) |
 | `uri(o: v ...) as S` | a step `{"id": "S", "type": ..., "uri": "uri", "options": {"o": v, ...}}` |
 | `A -> B` | a link from `A` to `B`: an outbound link on `A` and an inbound link with the same generated id on `B` (`l1`, `l2`, ... per flow) |
 | `A -[F]-> B` | the same link, with `"format": "F"` on the outbound link |
@@ -332,6 +332,22 @@ names with `*` and `?` as wildcards (lowered as written; the step gets it as
 comma-separated text). Any other value of `headers` is an `option-enum` error at
 the parameter, or at the integration's field it comes from. See the README's
 [Headers at the endpoint boundary](../README.md#headers-at-the-endpoint-boundary).
+
+### Message history
+
+```text
+flow payments(history: true) { ... }
+flow audit-log(history: false) { ... }
+```
+
+The flow parameter `history` is `true` or `false`: whether the messages of the
+flow are recorded in the message history of the service that runs it. Without
+it the service decides: with `"record": "all"` (the default) every flow is
+recorded, with `"record": "marked"` only the flows that say `history: true`. A
+service without a history records nothing, whatever a flow says. Any other
+value is an `option-enum` error at the parameter. DIL XML has the value as
+text (`<history>false</history>`). See the README's
+[Message history](../README.md#message-history).
 
 ### The exchange of an endpoint
 

@@ -21,4 +21,4 @@ The goal of this MVP is **not** to build a production-ready integration platform
 7. **EIP-oriented** — steps should eventually represent Enterprise Integration Patterns.
 8. **Extensible** — steps must be pluggable without modifying the engine.
 9. **DSL-independent engine** — the engine should execute an internal flow model, not depend directly on DIL.
-10. **Future state support** — design the message/flow model so state can eventually be persisted, but DO NOT implement persistence in the MVP.
+10. **Opt-in persistence** — nothing is persisted unless it is configured (durable channels, stores, the message history), and the engine stays storage-agnostic: it reports state through interfaces and never knows how or where it is stored.

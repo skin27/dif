@@ -168,8 +168,10 @@ Exit codes are 0 for orderly termination, 1 for startup/runtime/drain failure,
 and 2 for invalid arguments or service configuration.
 
 The optional monitoring listener provides `/livez`, `/readyz`, `/startupz`,
-`/status`, `/metrics` and `/errors` (the last failures as JSON, oldest first;
-`?flow=<id>` and `?last=<n>` narrow it, see [Error registry](#error-registry)).
+`/status`, `/metrics`, `/errors` (the last failures as JSON, oldest first;
+`?flow=<id>` and `?last=<n>` narrow it, see [Error registry](#error-registry))
+and, with a message history, `/history` (the transitions of messages, without
+what they held; see [Message history](#message-history)).
 It is read-only and unauthenticated; restrict network
 access. Readiness becomes false during shutdown, external producers stop, and
 internal consumers stay running until accepted work drains. The default 25s
@@ -220,6 +222,7 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `stats <flow>`           | State, message counts, startup time and uptime of one flow              |
 | `status`                 | Show the number of flows and the message counts on one line             |
 | `errors [flow] [--last n] [--output text\|json]` | Table of the last failures, oldest first: time, flow, step, error class, the error handler that took it, how often the step was tried, the outcome (`handled` or `failed`) and the message id; `--output json` adds the error text and the full ids (see [Error registry](#error-registry)) |
+| `history [message-id] [--dir path \| --config file] [--at step \| --state id] [filters] [--output text\|json]` | Read the message history a service recorded: what happened to a message step by step and what each step changed, the message as it left a step or was in a state, or the transitions that match `--flow`, `--step`, `--status`, `--correlation`, `--since` and `--where key=value` (also top-level `dif history`, see [Message history](#message-history)); flows loaded in the shell are not recorded |
 | `catalog [--tier core\|extended]` | List the steps flows can use: name, type (source, action, router, sink), tier, the Enterprise Integration Pattern it implements and description; `--tier core` lists the steps to learn first (see [Step catalog](#step-catalog)) |
 | `catalog <step>`         | Describe a step: its pattern, tier, the exchanges it supports as an endpoint (see [Exchange patterns](#exchange-patterns)), its capabilities, the connections it takes, what the static checks know of its effect, its options (type, default, required, allowed values) and the titles of its examples |
 | `catalog <step> --example [n]` | Print example `n` (default 1) of the step as DIL text and nothing else: a complete flow with its own `test`, to save and run with `test` |
@@ -713,14 +716,18 @@ identity headers. Other transports keep their existing serialization behavior.
 | `metadata.step` | the engine | the id of the step the message is in, or was last in |
 | `metadata.exchangepattern` | `setoneway` (`InOnly`), `setrequestreply` (`InOut`) | the exchange pattern of the message in its current flow; see [Exchange patterns](#exchange-patterns). Reset when the message enters a flow |
 | `metadata.inbound` | a wire source: `https`, `rest`, a STOMP `SEND` to a served channel | the headers of the request (query parameters that became headers included) as they came in, name to value; it travels with the message, also through channels to other flows, until another wire source receives it. A flow with `headers: "scoped"` does not send them on unchanged, see [Headers at the endpoint boundary](#headers-at-the-endpoint-boundary). The log step leaves it out |
+| `metadata.state` | the engine, only when the flow is recorded in the [message history](#message-history) | the id of the state of the message in the history: of the last transition recorded for it. It travels with the message, also through durable channels, and the next transition follows it |
 | `metadata.originalbody` | the engine | the body as the message entered its current flow; `setbody` with simple `${header.metadata.originalbody}` restores it. The log step and the CLI leave it out |
 
 So a message carries where it has been: one taken from a dead letter queue
 still shows the flow and step it failed in. Its trail is its own path; the
 trail of a run (below) lists the steps of all branches.
 
-Keys are case-sensitive. A message is a plain map, so it is JSON-serializable
-and can be persisted later; nothing is persisted now.
+Keys are case-sensitive. A message is a plain map. Persistence is opt-in:
+durable queues, idempotency keys and stores keep what they hold in the journal
+of the channels (see [Durable channels and backpressure](#durable-channels-and-backpressure)),
+and the [message history](#message-history) records every state of every
+message. Without them nothing is written to disk.
 
 ## Processors
 
@@ -1584,6 +1591,169 @@ Runnable examples: [testdata/examples/stores](testdata/examples/stores/README.md
 (in memory) and [testdata/reliable](testdata/reliable/README.md#durable-stores)
 (durable).
 
+### Message history
+
+A runtime with a `history` block in its channel configuration records what
+happens to every message: each step is a durable **state transition**, with
+what the step changed in the message, and every state knows the state before
+it. What happened to a message last Tuesday is then a lookup, not a search
+through logs, and the message as it was at any step can be put together again.
+Nothing else is needed: no database, no tracing system.
+
+```json
+{
+  "files": ["testdata/reliable/history.dil"],
+  "channels": {
+    "directory": "data/channels/orders",
+    "history": {"retention": 604800000}
+  }
+}
+```
+
+The block turns history on; every field has a default. It needs
+`channels.directory`: the history is the directory `history` in it, and the
+lock of that directory makes the service its only writer.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `record` | `"all"` | `"all"` records every flow that does not say `history: false`; `"marked"` only the flows that say `history: true` |
+| `maxBytes` | 1 GiB | The size of the history (at least 8 MiB). The oldest part is dropped first |
+| `retention` | 0 | Milliseconds after which history is dropped; 0 keeps it until `maxBytes` |
+| `snapshotEvery` | 32 | A whole copy of a message is stored at least every this many transitions (1 to 1024) |
+| `maxValueBytes` | 1 MiB | A larger body or header is recorded as omitted, with its size (at most 64 MiB) |
+| `sync` | `"interval"` | When the history is fsynced: about once a second, or with `"exchange"` when an exchange ends |
+
+A flow says for itself whether it is recorded, with the flow option `history`:
+
+```
+flow audit-log(history: false) { ... }    # never recorded
+flow payments(history: true) { ... }      # recorded, also with "record": "marked"
+```
+
+`dif validate --config` checks the block without touching the disk. `dif
+describe` shows the option of a flow as `HISTORY:`.
+
+**What is recorded.** One transition per step of a message: `received` at the
+source, `completed` or `failed` at a step (redeliveries are counted in one
+transition, not repeated), `routed` for every message a router sends along a
+link, `gathered` when a router combines the outcomes of its routes, `caught`
+when an error handler takes a failure, `released` for a message a step passes
+on later (an `aggregate` on a timeout), and `exchange.completed`,
+`exchange.handled` or `exchange.failed` at the end. Each has the ids of the
+message, the flow and its version, the step, the time and duration, and the
+state it follows. A copy for a branch, a part of a `split`, an error route and
+an `after` chain follow the state they come from, and a message that goes to
+another flow through a queue, a topic or a flowlink continues there from the
+state in which it was sent: the history of a message is a graph across flows.
+[docs/message-history.md](docs/message-history.md) has the details, the format on
+disk and what the reader guarantees.
+
+**`dif history`** reads the history from the directory of the channels,
+beside the running service or after it stopped. `--dir` names that directory;
+`--config` (by default the file `DIF_CONFIG` names) the service configuration
+that has it.
+
+```text
+$ dif history --dir data/channels/orders
+TIME                  MESSAGE-ID                         FLOW             STEP     STATUS               DETAIL
+2026-11-29 02:34:20   b49e03a66bfe79bcb42b301ca89a20c7   history-orders            exchange.completed   1ms
+2026-11-29 02:34:20   bc563f3103428c332602495dde2f0f9b   history-orders            exchange.completed   under 1ms
+2026-11-29 02:34:20   e2f56c1755bc9b1e5e78bcdbcd435d0e   history-orders   charge   exchange.failed      validation failed: ${header.orderId} != 'order-3'
+2026-11-29 02:34:20   54e1175bbcbaa20f7a212c68fc156ca9   history-orders            exchange.completed   2ms
+
+$ dif history e2f56c1755bc9b1e5e78bcdbcd435d0e --dir data/channels/orders
+message e2f56c1755bc9b1e5e78bcdbcd435d0e   flow history-orders v1   FAILED at charge   2026-11-29
+02:34:20.408   received          in         snapshot (body 1 B, 2 headers)
+02:34:20.408   completed         key        set orderId = "order-3"
+02:34:20.408   completed         validate   set status = "validated"
+02:34:20.408   completed         enrich     set body (1 B -> 28 B)
+02:34:20.408   failed            charge     validation failed: ${header.orderId} != 'order-3'
+02:34:20.408   exchange.failed   charge     in under 1ms
+
+$ dif history e2f56c1755bc9b1e5e78bcdbcd435d0e --at enrich --dir data/channels/orders
+state 1.2305.3   flow history-orders v1   completed enrich   2026-11-29 02:34:20.408
+message e2f56c1755bc9b1e5e78bcdbcd435d0e
+
+HEADERS
+  Correlation-Id   "e2f56c1755bc9b1e5e78bcdbcd435d0e"
+  Message-Id       "e2f56c1755bc9b1e5e78bcdbcd435d0e"
+  orderId          "order-3"
+  status           "validated"
+
+BODY
+order 3 for customer order-3
+```
+
+| Command | Shows |
+|---------|-------|
+| `dif history` | The last 20 exchanges (`--last n` for more or fewer) |
+| `dif history <message-id>` | What happened to the message: per execution (a message a queue delivered twice has two) its transitions and what each changed; `--all` shows the changes to `metadata.*` too |
+| `dif history <message-id> --at <step>` | The message as it last left that step |
+| `dif history --state <id>` | The message as it was in a state; `--output json` shows the ids of the states of a timeline |
+| `dif history --flow orders --status failed --since 24h` | The last transitions that match. Filters: `--flow`, `--step`, `--status` (a status as above, repeatable), `--correlation`, `--since` (`15m`, `24h` or an RFC 3339 time) |
+| `dif history --where customerId=123` | The transitions that set a header to a value: the step that set it, and for a header a message came in with, the first transition of its execution |
+
+`--output json` prints the transitions (with their changes, for a timeline) or
+the message. In text, credential headers such as `Authorization` are shown as
+`***`; JSON has them as they are stored. The command is also in the shell
+(`history ...`), but flows loaded in the shell use in-memory channels and are
+not recorded: a history is recorded by `dif run` with a configuration, or by a
+program that makes an `api.NewRuntime` with `History`. `dif trace`, `dif test`
+and `dif debug` never record.
+
+The monitoring listener has `/history`: the last transitions as JSON, oldest
+first, narrowed with `?message=`, `?correlation=`, `?flow=`, `?step=`,
+`?status=` (comma-separated), `?since=` and `?last=` (100 by default, at most
+1000). It shows which message was where and when, and the text of errors, but
+never what a message held: for that there is `dif history`, which needs the
+files. `/status` has a `history` object (`segments`, `bytes`, `records`,
+`dropped`, `failed`, `oldest`) and `/metrics` has `dif_history_bytes`,
+`dif_history_segments`, `dif_history_records_total` and
+`dif_history_dropped_total`.
+
+In Go, `runtime.History()` returns a reader of the history of an
+`api.Runtime`, and `api.OpenHistory(directory)` one of a directory:
+`Timeline`, `Message(stateID)`, `Scan` with a cursor, `Last`, and `Outputs`,
+which delivers every message that left a step, in order.
+
+**How durable it is.** History is written through a buffer, so that a step
+does not wait for the disk:
+
+- `"sync": "interval"` (the default): a transition is handed to the operating
+  system when its exchange ends, when its step fails, or within 200 ms, and is
+  on stable storage within about a second. If the process crashes, at most the
+  steps of exchanges still in flight that were not yet written are lost; a
+  power failure loses about the last second.
+- `"sync": "exchange"`: the transitions of an exchange are fsynced when it
+  ends; exchanges that end together share an fsync.
+
+In both, history is **not transactional with the channel journal**. After a
+crash a message that a durable queue already acknowledged can lack its last
+transitions, and a message that is delivered again shows two executions.
+History records what happened; the queues stay what guarantees delivery. A
+failing disk stops the recording, with one line in the log, and never a
+message: the flows go on without history and `/status` counts what was not
+recorded.
+
+**Payloads at rest.** The history holds the headers and bodies of the
+messages as they are, including an inbound `Authorization` header and
+`metadata.inbound`, in files only their owner can read (`0600`; on Windows the
+permissions of the directory apply) in `channels.directory`. Treat that directory as you treat the data itself. There
+is no list of headers to leave out yet. To limit what is stored: record only
+the flows that need it (`"record": "marked"`, or `history: false` on a flow),
+lower `maxValueBytes` so that large bodies are recorded as omitted, and set
+`retention`.
+
+**What it costs.** A flow that is not recorded pays nothing: no copy and no
+allocation. A recorded step costs a shallow copy of the message, the encoding
+of what changed and an append to a buffer: some microseconds, and one write to
+the operating system when the exchange ends (`BenchmarkRequestHistoryOn` and
+`Off` in `api` measure an exchange of six steps with and without history). A
+step that changes a map or list of the message in place instead of replacing
+it is not seen to change it.
+
+Runnable example: [testdata/reliable](testdata/reliable/README.md#message-history).
+
 ### Served channels (STOMP)
 
 A service can serve some of its queues and topics to programs outside the
@@ -2304,7 +2474,8 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | `internal/diagram` | Draws the inspected model of a program (`api.ProgramInfo`) as a Mermaid flowchart, at the step or the flow level; see [Diagrams](#diagrams) |
 | `internal/transpile/camel` | Transpiles validated DIF flow graphs into portable Apache Camel 4 YAML DSL and Camel XML DSL without decrypting secrets or constructing processors; see [Exporting to Apache Camel](#exporting-to-apache-camel) |
 | `internal/policy`  | Grants of capabilities: parses them, matches a capability against them and checks a program's capability manifest; see [Capabilities and permissions](#capabilities-and-permissions) |
-| `engine`           | `Run` takes one message through a flow, with redelivery and the error route; `Runner` holds the lifecycle; `Engine` is the registry of flows by id |
+| `internal/history` | The message history: an append-only, segmented log of the state transitions of messages (changes per message key, snapshots, retention by size and age) and its lock-free reader with cursors; knows messages, not the engine; see [Message history](#message-history) and [docs/message-history.md](docs/message-history.md) |
+| `engine`           | `Run` takes one message through a flow, with redelivery and the error route; `Runner` holds the lifecycle, and reports every step as a transition to an optional `Recorder`; `Engine` is the registry of flows by id |
 | `api`              | Public entry point: `api.Load(path, onResult)` returns a `Flow` with lifecycle methods and `Send`; `api.NewEngine()` manages several flows; `api.RegisterStep` adds steps |
 | `cli`, `cmd/dif`   | `dif` opens the interactive shell with `load`, `run`, `send`, `log`, `list`/`ps`, `stats`, `catalog` and lifecycle commands on stdin; one log file per flow |
 
@@ -2711,6 +2882,10 @@ when the checked-in pages differ. See [test/README.md](test/README.md).
 - Message definitions for `xmltoedifact` (EDIFACT directories such as d96a),
   to restore the positions of omitted elements, and a matching EDIFACT to XML
 - Persisted cookies
+- Replay and resume on top of the [message history](#message-history): continue a
+  message from any recorded state, such as the step it failed at
+- Subscriptions: consume what leaves any step of any flow, live or from the history
+- For the history: a list of headers to leave out, an index, compression
 - A CLI command to inspect/replay durable queues and parked dead letters
 - More expression languages and simple-language functions (`${exchangeId}`, …)
 - More error handling: keeping the original message, and error routes shared by several flows

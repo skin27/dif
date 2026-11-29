@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 
 	"dif/engine"
 	flowdef "dif/flows/definition"
 	"dif/internal/channels"
+	"dif/internal/history"
 	"dif/internal/stomp"
 	stepdef "dif/steps/definition"
 	stepimpl "dif/steps/impl"
@@ -33,6 +35,9 @@ type Runtime struct {
 	events   *eventObserver
 	errors   *engine.ErrorRegistry
 	policy   *Policy
+
+	history       *history.Writer // the message history; nil when the configuration has none
+	historyMarked bool            // only the flows that say history: true are recorded
 }
 
 func ValidateChannelConfig(config ChannelConfig) error { return channels.Validate(config) }
@@ -42,9 +47,23 @@ func NewRuntime(config ChannelConfig) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Runtime{channels: r, events: newEventObserver(r), errors: engine.NewErrorRegistry(0)}, nil
+	// The history comes after the channels: their lock on the directory is
+	// what makes this runtime its only writer.
+	w, marked, err := openHistory(r.Runtime)
+	if err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
+	return &Runtime{channels: r, events: newEventObserver(r), errors: engine.NewErrorRegistry(0), history: w, historyMarked: marked}, nil
 }
-func (r *Runtime) Close() error                  { return r.channels.Close() }
+
+// Close closes the history, then the channels, which gives up the directory.
+func (r *Runtime) Close() error {
+	var err error
+	if r.history != nil {
+		err = r.history.Close()
+	}
+	return errors.Join(err, r.channels.Close())
+}
 func (r *Runtime) Failed() <-chan struct{}       { return r.channels.Failed() }
 func (r *Runtime) Err() error                    { return r.channels.Err() }
 func (r *Runtime) ChannelStatus() ChannelStatus  { return r.channels.Snapshot() }
@@ -84,7 +103,7 @@ func (r *Runtime) LoadBytes(data []byte, onResult func(*Result, error)) (*Flow, 
 	if err != nil {
 		return nil, fmt.Errorf("runtime load: %w", err)
 	}
-	return newFlow(f, onResult, r.events, r.errors), nil
+	return newFlow(f, onResult, r.events, r.errors, r.recorderFor(f)), nil
 }
 
 // SetPolicy makes the runtime refuse to load a program (or flow) whose

@@ -83,6 +83,7 @@ type dilFlow struct {
 		Concurrency  any    `json:"concurrency,omitempty"`
 		PartitionBy  string `json:"partitionBy,omitempty"`
 		Headers      any    `json:"headers,omitempty"` // "open" (the default) or "scoped"
+		History      any    `json:"history,omitempty"` // true or false: record the flow in the message history
 	} `json:"options"`
 	Steps struct {
 		Step oneOrMany[dilStep] `json:"step"`
