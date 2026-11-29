@@ -212,6 +212,25 @@ func decodeMessage(data []byte) (message.Message, error) {
 // with the type-preserving encoding of the channel journal. It fails for a
 // value of a type that encoding does not carry.
 func EncodeValue(v any) ([]byte, error) {
+	// Texts and bytes, most of what a message holds, without the detour
+	// through a value: the same bytes, sooner.
+	switch x := v.(type) {
+	case string:
+		if x == "" {
+			return []byte(`{"t":"string"}`), nil
+		}
+		text, err := json.Marshal(x)
+		if err != nil {
+			return nil, err
+		}
+		return append(append(append(make([]byte, 0, len(text)+20), `{"t":"string","v":`...), text...), '}'), nil
+	case []byte:
+		if len(x) > 0 {
+			b := append(make([]byte, 0, base64.StdEncoding.EncodedLen(len(x))+20), `{"t":"bytes","v":"`...)
+			b = base64.StdEncoding.AppendEncode(b, x)
+			return append(b, '"', '}'), nil
+		}
+	}
 	w, err := encodeValue(v, 0)
 	if err != nil {
 		return nil, err

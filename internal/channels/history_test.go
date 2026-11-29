@@ -78,6 +78,14 @@ func TestEncodeValueRoundTrip(t *testing.T) {
 			t.Errorf("round trip of %#v (%T) = %#v (%T)", v, v, got, got)
 		}
 	}
+	// The short way for texts and bytes writes what the long way does.
+	for _, v := range []any{"", "plain", "quote \" and <tag> & \u00e9 \x00\n", "\xff bad utf8", []byte("bytes"), []byte{0, 255}} {
+		w, _ := encodeValue(v, 0)
+		want, _ := json.Marshal(w)
+		if got, err := EncodeValue(v); err != nil || string(got) != string(want) {
+			t.Errorf("EncodeValue(%q) = %s, %v; want %s", v, got, err, want)
+		}
+	}
 	if _, err := EncodeValue(nonDurableType{}); err == nil {
 		t.Error("EncodeValue accepted a type the codec does not carry")
 	}

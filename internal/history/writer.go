@@ -97,6 +97,7 @@ type Writer struct {
 	file        *os.File
 	segment     uint64
 	offset      int64  // the end of the active segment, what is buffered included
+	inSegment   int    // records in the active segment
 	buf         []byte // appended but not yet written to the file
 	sealed      []sealedSegment
 	sealedBytes int64
@@ -170,17 +171,13 @@ func (w *Writer) openSegment(n uint64) error {
 	if err != nil {
 		return err
 	}
-	head, err := marshalMeta(&meta{Status: statusSegment, Number: n, Time: time.Now().UnixNano(), Format: formatVersion})
-	if err != nil {
-		f.Close()
-		return err
-	}
+	head := (&meta{Status: statusSegment, Number: n, Time: time.Now().UnixNano(), Format: formatVersion}).appendJSON(nil)
 	frame := appendFrame(nil, head, nil)
 	if _, err := f.Write(frame); err != nil {
 		f.Close()
 		return err
 	}
-	w.file, w.segment, w.offset = f, n, int64(len(frame))
+	w.file, w.segment, w.offset, w.inSegment = f, n, int64(len(frame)), 0
 	w.written += int64(len(frame))
 	return nil
 }
@@ -237,19 +234,21 @@ func (w *Writer) Append(e Entry) string {
 		m.Message, m.Corr = text(e.After, message.MessageID), text(e.After, message.CorrelationID)
 		m.Cause, m.Trace = text(e.After, message.CausationID), text(e.After, message.TraceID)
 	}
-	head, err := marshalMeta(&m)
-	var data []byte
-	if err == nil && len(changes) > 0 {
-		data, err = json.Marshal(changes)
+	// Meta and data in one buffer, one after the other.
+	record := m.appendJSON(make([]byte, 0, 512))
+	head := len(record)
+	if len(changes) > 0 {
+		record = appendChanges(record, changes)
 	}
-	if err == nil && len(head) > maxMetaBytes {
+	var err error
+	if head > maxMetaBytes {
 		err = errors.New("history: record too large")
 	}
-	size := int64(headerSize + len(head) + len(data))
+	size := int64(headerSize + len(record))
 
 	w.mu.Lock()
-	if err == nil && w.offset+size > w.o.SegmentBytes && w.offset > headerSize+64 && !w.failed && !w.closed {
-		w.rotate()
+	if err == nil && w.offset+size > w.o.SegmentBytes && w.inSegment > 0 && !w.failed && !w.closed {
+		w.rotate() // a record larger than a segment gets a segment of its own
 	}
 	if err != nil || w.failed || w.closed {
 		w.dropped++ // a record that cannot be encoded is dropped alone; the next one may be written
@@ -257,8 +256,9 @@ func (w *Writer) Append(e Entry) string {
 		return ""
 	}
 	id := stateID(w.segment, w.offset, m.Depth)
-	w.buf = appendFrame(w.buf, head, data)
+	w.buf = appendFrame(w.buf, record[:head], record[head:])
 	w.offset += size
+	w.inSegment++
 	w.records++
 	if e.Commit || e.Status == StatusFailed || len(w.buf) >= flushBytes {
 		w.flush()

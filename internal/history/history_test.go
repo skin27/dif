@@ -857,3 +857,29 @@ func BenchmarkAppendDelta(b *testing.B) {
 			Link: -1, Status: StatusCompleted, Time: now, Attempts: 1, Before: before, After: m})
 	}
 }
+
+// TestRecordLargerThanASegment: such a record gets a segment of its own, and
+// no segment is left empty for it.
+func TestRecordLargerThanASegment(t *testing.T) {
+	dir := t.TempDir()
+	w := openWriter(t, dir, Options{SegmentBytes: 1 << 10, MaxBytes: 1 << 20})
+	var ids []string
+	for i := 0; i < 4; i++ {
+		m := message.New(strings.Repeat("x", 3<<10))
+		ids = append(ids, w.Append(Entry{Flow: "f", Status: StatusReceived, Link: -1, Time: time.Now(), After: m, Full: true}))
+	}
+	segs, _ := listSegments(dir)
+	if len(segs) != 4 {
+		t.Fatalf("segments = %v, want one per record", segs)
+	}
+	r := w.Reader()
+	for i, id := range ids {
+		pos, _, _ := parseState(id)
+		if st, err := r.Message(id); err != nil || pos.Segment != uint64(i+1) || len(st.Message[message.Body].(string)) != 3<<10 {
+			t.Errorf("record %d: state %s, %v", i, id, err)
+		}
+	}
+	if got := all(t, r, Filter{}); len(got) != 4 {
+		t.Errorf("scan = %d transitions, want 4", len(got))
+	}
+}

@@ -15,7 +15,6 @@ package history
 
 import (
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -254,5 +253,3 @@ func parseState(id string) (Position, int, bool) {
 	}
 	return p, int(d), true
 }
-
-func marshalMeta(m *meta) ([]byte, error) { return json.Marshal(m) }

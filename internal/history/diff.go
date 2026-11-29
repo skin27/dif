@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -82,7 +83,7 @@ func diff(before, after message.Message, maxValue int) []change {
 			cs = append(cs, change{Key: k, Op: OpDelete})
 		}
 	}
-	sort.Slice(cs, func(i, j int) bool { return cs[i].Key < cs[j].Key })
+	slices.SortFunc(cs, func(a, b change) int { return strings.Compare(a.Key, b.Key) })
 	return cs
 }
 
