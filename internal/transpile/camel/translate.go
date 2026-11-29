@@ -167,6 +167,11 @@ func (t *translator) translateFlow(doc *Document, f *flowdef.Flow) {
 	if f.Contract != nil {
 		t.warn(f.ID, "", CodeDIFOnlyFeature, fmt.Sprintf("flow binds DIF service contract %q, which has no direct Camel equivalent", f.Contract.Name))
 	}
+	if f.Rollback != "" {
+		msg := fmt.Sprintf("flow sets rollback=%q; DIF compensating graph rollback has no direct Camel equivalent (configure Camel Saga EIP manually)", f.Rollback)
+		t.warn(f.ID, "", CodeUnsupportedStep, msg)
+		doc.Comments = append(doc.Comments, fmt.Sprintf("UNSUPPORTED DIF flow %q rollback=%q: %s", f.ID, f.Rollback, msg))
+	}
 
 	// Partition error handlers into step-level catches vs flow-level onException.
 	tree := treeSteps(f.Source)
@@ -428,6 +433,11 @@ func (t *translator) translateChain(flowID string, start *flowdef.Node, inlineCa
 		}
 
 		stepOut, next := t.translateNode(flowID, cur, inlineCatches)
+		if cur.Compensate != nil {
+			msg := fmt.Sprintf("step %q declares a DIF compensate route (%s), which has no direct Apache Camel equivalent; implement Camel Saga EIP compensation manually", cur.ID, cur.Compensate.ID)
+			t.warn(flowID, cur.ID, CodeUnsupportedStep, msg)
+			stepOut = append(stepOut, CommentStep{Text: fmt.Sprintf("UNSUPPORTED DIF compensate %q on step %q: %s", cur.Compensate.ID, cur.ID, msg)})
+		}
 		if len(inlineCatches[cur.ID]) > 0 {
 			out = append(out, t.wrapDoTry(flowID, cur.ID, stepOut, inlineCatches[cur.ID], inlineCatches))
 		} else {

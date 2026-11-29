@@ -12,6 +12,7 @@ package flowcheck
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -237,6 +238,15 @@ func (c *checker) reach(n *flowdef.Node, t Type) {
 	out := apply(e, t, n.ID)
 	for _, after := range n.After {
 		c.reach(after, out)
+	}
+	if n.Compensate != nil && n.Compensate.Route != nil {
+		compIn := out
+		compIn.Headers = maps.Clone(out.Headers)
+		compIn.Vars = maps.Clone(out.Vars)
+		for _, hdr := range []string{"rollback.step", "rollback.failedStep", "rollback.error", "rollback.targetState", "rollback.mode"} {
+			compIn.set(hdr, Set)
+		}
+		c.reach(n.Compensate.Route, compIn)
 	}
 	c.follow(n, e, out)
 }

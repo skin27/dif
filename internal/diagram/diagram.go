@@ -332,6 +332,16 @@ func (c *chart) steps(f *api.FlowInfo, indent int, prefix string) map[string]str
 		}
 		dashed = append(dashed, from+" -.->|"+quote(catchLabel(h))+"| "+route)
 	}
+	for _, s := range f.Steps {
+		if s.Compensate == nil {
+			continue
+		}
+		from, route := nodes[s.ID], nodes[s.Compensate.Target]
+		if from == "" || route == "" {
+			continue
+		}
+		dashed = append(dashed, from+" -.->|"+quote(compensateLabel(s.Compensate))+"| "+route)
+	}
 
 	for _, s := range f.Steps {
 		for _, l := range s.Links {
@@ -434,6 +444,17 @@ func catchLabel(h api.ErrorInfo) string {
 	}
 	if len(others) > 0 {
 		label += " (" + strings.Join(others, ", ") + ")"
+	}
+	return label
+}
+
+func compensateLabel(c *api.CompensationInfo) string {
+	label := "compensate"
+	switch {
+	case c.Redeliveries == 1:
+		label += ": 1 redelivery"
+	case c.Redeliveries > 1:
+		label += fmt.Sprintf(": %d redeliveries", c.Redeliveries)
 	}
 	return label
 }
