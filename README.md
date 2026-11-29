@@ -1023,6 +1023,7 @@ the generated pages do not have.
 | `topic:<name>` | source | — | Creates an independent subscription while running; paused subscriptions buffer messages; see [Topics](#topics) |
 | `topic:<name>` | action | — | Publishes a copy to every active subscription without waiting for processing; see [Topics](#topics) |
 | `event:<type>` | source | `flowId` ("": every flow) | Receives the events of the flows of the process: `flow.started`, `flow.paused`, `flow.resumed`, `flow.stopped`, `source.failed`, `exchange.completed`, `exchange.handled`, `exchange.failed`, `step.completed`, `step.failed`, or `*` for all; see [Events](#events) |
+| `subscribe:<flow>/<step>` | source | `status` completed\|failed\|any (completed), `from` latest\|beginning (latest), `name`; `flow` and `step` instead of the URI | Receives every message that leaves a step of another flow (or fails there), without that flow knowing. Live without `name` and `from`: at most once, no history needed. With a `name` or `from: "beginning"` it reads the message history from a position of its own: at least once, in order, one at a time; see [Subscriptions](#subscriptions) |
 | `https://<host>:<port>/<path>` | source | `matchPrefix` or `matchOnUriPrefix` (false), `exchange` request-reply\|one-way (request-reply; also written `exchangePattern` InOut\|InOnly), `preserveHttpHeaders` (false), `exposeErrors` (false: a failed flow is answered with 500 and only its `Message-Id`), `authenticationPreemptive` (no effect), `serverIdentityFile` (`security/server-identity.p12`), `serverIdentityPassword` | Receives HTTPS requests and replies with the flow's outcome, see [HTTPS](#https) |
 | `https://<host>[:<port>]/<path>` | action | `httpMethod` GET\|POST\|PUT\|PATCH\|DELETE\|HEAD\|OPTIONS\|TRACE (GET), `authMethod` None\|Basic (None) with `authUsername` and `authPassword`, `trustStoreFile` (`security/outbound-truststore.p12`), `trustStorePassword`, `connectTimeout` ms (30000), `socketTimeout` ms (30000), `retryRequests` (false) with `retryAttempts` (5) and `retryInterval` ms (30000), `excludeHeaders` (regular expression), `forwardHeaders` ("": with `headers: "scoped"`, the request headers to send on unchanged, see [Headers at the endpoint boundary](#headers-at-the-endpoint-boundary)), `throwExceptionOnFailure` or `useErrorRoute` (false); no effect: `authenticationPreemptive`, `maxTotalConnections`, `connectionsPerRoute`, `useCustomDateHeader`, `sslContextParameters` | Calls the endpoint, written `https://host/path` or, as DIL has it, `https:https://host/path`; the address may hold `${…}` parts, which are evaluated for each message. The response becomes the message, see [HTTPS](#https) |
 | `rest` | action | `method` (post), `host` (`https://localhost:9002`), `path` (required), `produces` ("": Content-Type of the request when the message sets none), `consumes` ("": its Accept header), `forwardHeaders` (""), `trustStoreFile`, `trustStorePassword`, `socketTimeout` ms (30000), `throwExceptionOnFailure` (true) | Calls `host`/`path` as the https action does |
@@ -2246,6 +2247,195 @@ message.
 
 `testdata/examples/events/` logs a failure of another flow.
 
+### Subscriptions
+
+Every step of a flow is a stream: a place where a message is processed, and a
+place where other flows can pick it up. A flow whose source is
+`subscribe:<flow>/<step>` gets every message that leaves that step, and the
+flow that is subscribed to is not changed for it: it has no wire tap, no topic
+and no knowledge of its subscribers. A view, an audit trail or an alert is a
+flow that is added beside it, or taken away again.
+
+```
+flow orders {                      # not changed in any way
+  queue:orders as in
+    -> setheader(name: "status", value: "validated") as validate
+    -> ... as enrich
+    -> ... as charge
+    -> ... as archive
+}
+
+store totals { durable: true }
+
+# deployed later: a total per customer of everything charge ever let through
+flow customer-totals {
+  subscribe:orders/charge(name: "customer-totals", from: "beginning") as in
+    -> store:totals(operation: "get", key: "${header.customerId}", headerName: "total", default: "0")
+    -> setheader(name: "total", value: "${sum(${header.total},${header.amount})}")
+    -> store:totals(operation: "put", key: "${header.customerId}", value: "${header.total}")
+}
+
+flow charge-alerts { subscribe:orders/charge(status: "failed") as in -> log(showHeaders: true) }
+flow watch         { subscribe:orders/enrich as in -> log(showBody: true) }
+```
+
+The step is named in the URI, cut at the first slash (so `subscribe:orders/pay/charge`
+is the step `pay/charge`, a step of a block), or with the options `flow` and
+`step` (for a flow id that holds a slash); not both. The id of the flow's
+source gives every message the flow receives.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `status` | `completed` | `completed`: the messages that left the step. `failed`: the messages as they were when the step failed, after its redeliveries. `any`: both |
+| `from` | `latest` | Where a subscription without a saved position starts: `latest`, what leaves the step from now on, or `beginning`, the oldest message the history retains |
+| `name` | – | Makes the position durable: letters, digits, `_`, `.` and `-` (as a store). A name is one position in one stream |
+
+**What "left the step" means** is the same in both modes, and the same as
+`Transition.Output()` of the [message history](#message-history):
+
+| Step | A subscriber gets |
+|---|---|
+| the source | the message as the flow received it, before any step |
+| an action or a sink | the message as the step left it, once it completed |
+| a router | one message per route it takes, as it is sent along that link, with the header `subscription.link` (the index of the link); a router that takes no route (a filter that drops) gives nothing. A loop gives one per round |
+| a step that releases messages by itself (`aggregate`) | each message it releases |
+| any step, with `status: "failed"` | the message as it was when the step failed, with `error.message` (at most 500 characters), `error.step` and `error.class` |
+
+Steps in a branch of a router, in a parallel branch, in an error route and in
+an `after` or `onError` chain are steps like any other. A message that a
+[replay or a resume](#replay-and-resume) puts back is not an output; the steps
+that then run are, so a step that a replay really runs again is delivered
+again, as a new state. Not delivered: a failure that an error handler took
+(`caught`, subscribe to the failed step instead), what a router gathered, and
+the end of an exchange.
+
+**The message** a subscriber gets is a child of the one that left the step: a
+`Message-Id` of its own, the other message as its `Causation-Id`, the same
+`Correlation-Id` and trace. It has the body and the headers as they were at
+that step, and not the flow variables of the other flow, nor its exchange: a
+subscriber is never whom that flow answers. Added are `subscription.flow`,
+`subscription.step`, `subscription.status` (`completed` or `failed`) and
+`subscription.time` (RFC 3339, when it left the step). With a history the
+message keeps its state (`metadata.state`), so the first state of the
+subscriber's execution has the state subscribed to as its parent: the
+subscription is an edge in the history, as a queue between two flows is, and
+`dif history --correlation <id>` shows an order and what its subscribers made
+of it.
+
+#### Two modes
+
+The options alone choose the mode; a subscription is never quietly given the
+other one.
+
+| | Live | With a position (replay) |
+|---|---|---|
+| Chosen by | no `name`, and `from: "latest"` | a `name`, `from: "beginning"`, or both |
+| Needs | nothing: works without a history, and for flows loaded without a runtime | the message history: a service with `channels.history`, and the flow recorded in it |
+| Delivery | at most once | at least once, over what the history retains |
+| Order | per subscriber, the order in which messages left the step | the order of the history, one message at a time: the next comes when the flow is done with the one before |
+| While the subscriber is stopped | missed | kept (with a `name`): it continues where it was |
+| Slow subscriber | a buffer of 10,000 messages; when it is full, messages are dropped for that subscriber and counted (`droppedTaps`) | it falls behind; the history does not wait for it |
+| `Message-Id` | new | the same every time a state is delivered |
+
+**Live.** The engine asks at every step whether anybody listens there, which
+costs one atomic load while no live subscription runs at all; a flow that is
+subscribed to copies the message once per subscriber, at that step only. The
+flow never waits for a subscriber and never fails because of one. A
+subscription exists from the start of its flow to its stop, so a subscriber
+that is loaded later, or again after a `--watch` reload, listens to the flows
+that run then. A paused subscriber keeps buffering.
+
+**With a position.** The subscription reads the history from its own
+position:
+
+- `name` and `from: "latest"`: the first start begins at the end of the
+  history; every later start continues from the saved position, so what left
+  the step while the subscriber was stopped comes then.
+- `name` and `from: "beginning"`: the first start begins at the oldest record
+  the history retains; later starts continue from the saved position.
+- `from: "beginning"` without a name: every start reads everything again.
+  Nothing is saved. This fits a view in memory that is built again at start.
+
+The position of a named subscription is kept in the durable store
+`dif.subscriptions` of the runtime (it shows in `/status` with the other
+stores), by name, with the step it belongs to: the same name for another
+step, and the same name in two flows that run at once, are refused at start.
+It is written at most once a second, and when the subscription stops. After a crash the messages since the
+last write come again, with the same `Message-Id` as before: the id is made
+from the name (without one: the flow and the id of its source) and the state.
+An `idempotent` step, whose key is the `Message-Id` by default, then lets each
+through once.
+
+A message is done when the subscriber's flow is done with it, **whether it
+failed or not**: the position moves on. A message that keeps failing does not
+hold up the ones after it; it is the business of the flow's error route (or a
+dead letter queue), and as the subscriber is recorded too, `dif replay` can
+run it again.
+
+The history is not kept for a slow subscriber. When a position is older than
+what is retained, the subscription logs how far, continues at the oldest
+record, and marks the next message with `subscription.gap: "true"`; `/status`
+counts it (`gaps`). The same mark follows an output whose record is still
+there while the snapshot it builds on was dropped (`skipped`). A gap never
+stops the service. A value the history did not keep (larger than
+`maxValueBytes`) is missing in the message, and `subscription.incomplete`
+lists the keys. Further headers in this mode: `subscription.name` and
+`subscription.state` (the id of the state, as `dif history --state` takes it).
+
+#### Diagnostics and monitoring
+
+`dif validate` checks the subscriptions of a program; unlike the findings of
+the [static checks](#static-flow-checking), the errors also keep the program
+from loading.
+
+| Code | Severity | When |
+|---|---|---|
+| `subscribe-invalid` | error | no step is named, both forms are used, the name has other characters, or the flow subscribes to a step of its own (every message it took would give it another) |
+| `subscribe-unknown-step` | error | the flow is in the program and has no such step; the hint has the ids that were probably meant |
+| `subscribe-unknown-flow` | warning | the flow is not in the program. It may be loaded beside it; if not, the subscription gets nothing |
+| `subscribe-no-history` | error | the subscription has a position, and the service configuration is known (`dif validate --config`, `dif run`) and has no `channels.history`, or the flow says `history: false`, or `record` is `"marked"` and the flow does not say `history: true` |
+
+Without a configuration nothing is known of the history, so plain
+`dif validate` does not report `subscribe-no-history`; the subscription then
+fails when its flow starts, with the same reason. A program has a `subscribe`
+link from the step to the subscriber (`dif describe --output json`), which
+[`dif diagram`](#diagrams) draws dashed. Camel has no equivalent: `dif export`
+leaves a comment, and refuses with `--strict`.
+
+`/status` has a `subscriptions` block when a subscription runs or missed
+something: `live` (per subscription: `flow`, `node`, `status`, `waiting`,
+`delivered`, `dropped`) and `droppedTaps`; `replay` (`name`, `flow`, `node`,
+`position`, `caughtUp`, `delivered`, `gaps`, `skipped`) and `gaps`.
+`/metrics` has `dif_subscriptions{mode="live"|"replay"}`,
+`dif_subscription_dropped_taps_total` and `dif_subscription_gaps_total`.
+`Runtime.Subscriptions()` returns the same.
+
+#### Limits, and what else there is
+
+- Retention does not know the subscribers: it drops by size and age, also
+  what a subscriber has not read yet.
+- There is no index: a subscription with a position reads the history
+  sequentially from where it is, passing over the records of other steps and
+  flows (cheaply: they are not decoded). Every write to the history wakes it.
+- A router delivers per route, and a subscriber cannot ask for one route; it
+  can filter on `subscription.link`.
+- A subscriber of a flow that is not recorded (`history: false`) can only be
+  live. A flow that is loaded with `api.Load`, without a runtime, likewise.
+- Two flows that subscribe to each other's steps feed each other for ever;
+  only a subscription to the flow itself is refused.
+- In a service, subscribers stop after the flows they listen to, and what a
+  live subscription has buffered is processed before the service stops. A
+  subscriber that is stopped on its own discards what it has buffered.
+
+An [`event`](#events) source tells that something happened, without the
+message: use it to react to a failure or a stop. A [`topic`](#topics) is
+published to on purpose, by a step of the publishing flow, and has no
+history. A subscription needs neither a step nor a decision in the flow it
+listens to, and can start in the past.
+
+Runnable example: [testdata/reliable/subscriptions](testdata/reliable/subscriptions/README.md),
+a view that is deployed after the orders it covers.
+
 ### Flow links
 
 A flow with a `flowlink` source can be called by other flows of the same `dif`
@@ -2600,7 +2790,11 @@ model `describe` lists, at two of DIL's levels:
 - `--level flow` draws the flows of a program: a box per integration, a node
   per flow, and a link per `flowlink`, `service` call (with the name of the
   service) or `event` source between two flows, and from a flow that writes to
-  a queue or topic to each flow that reads from it. Such a link says the kind
+  a queue or topic to each flow that reads from it. A
+  [subscription](#subscriptions) is a dashed link from the flow that is
+  subscribed to, with the step (`subscribe enrich`, `subscribe charge (failed)`);
+  at the step level, in a chart of several flows, it starts at that step and
+  ends at the source that subscribes. Such a link says the kind
   of the channel and never its name: `queue`, `topic`, `deadletter`, `request`
   (the queue a `request` step sends to) or `reply` (the flow that gets the
   replies to those requests). A flow that only calls others is `inbound`, one
@@ -2696,7 +2890,7 @@ $ dif export testdata/examples/orders-catch.dil --to camel-xml --queue-scheme jm
 
 - `--queue-scheme` chooses `seda` (default), `jms` or `activemq` for `queue`, `topic` and `deadletter` steps.
 - `--flow` exports a single flow from a multi-flow program.
-- `--strict` fails instead of emitting partial output when any step has no direct Camel mapping (`unsupported-step`, such as `mapper`, `store`, `event`, `service`, or `guard`). In non-strict mode, unsupported steps emit a structured warning on `stderr` and a comment at the corresponding point in the generated route.
+- `--strict` fails instead of emitting partial output when any step has no direct Camel mapping (`unsupported-step`, such as `mapper`, `store`, `event`, `subscribe`, `service`, or `guard`). In non-strict mode, unsupported steps emit a structured warning on `stderr` and a comment at the corresponding point in the generated route.
 - `--output` writes a new file and never overwrites an existing file.
 
 The MCP server exposes the same transpiler as the `dif_export` tool.
@@ -2706,7 +2900,7 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | Package            | Role                                                                     |
 |--------------------|--------------------------------------------------------------------------|
 | `message`          | `Message`: one map with the body, headers and `metadata.*` headers        |
-| `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`) and `Definition` (with the optional `Channels`: the queues and topics a step reads from and writes to, known from its options) |
+| `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`) and `Definition` (with the optional `Channels`: the queues and topics a step reads from and writes to, known from its options); `NodeLog`, the log of what left the steps as a subscription reads it |
 | `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links; the step catalog (`Steps`: tiers, options, capabilities, effects, examples) |
 | `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate), their schemas and their catalog examples (`examples/`); the simple language, XPath 2.0 and the jsonpath subset |
 | `keystore`         | Reads PKCS#12 keystores: server identity and trust store                 |
@@ -2720,8 +2914,8 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | `internal/transpile/camel` | Transpiles validated DIF flow graphs into portable Apache Camel 4 YAML DSL and Camel XML DSL without decrypting secrets or constructing processors; see [Exporting to Apache Camel](#exporting-to-apache-camel) |
 | `internal/policy`  | Grants of capabilities: parses them, matches a capability against them and checks a program's capability manifest; see [Capabilities and permissions](#capabilities-and-permissions) |
 | `internal/history` | The message history: an append-only, segmented log of the state transitions of messages (changes per message key, snapshots, retention by size and age) and its lock-free reader with cursors; knows messages, not the engine; see [Message history](#message-history) and [docs/message-history.md](docs/message-history.md) |
-| `engine`           | `Run` takes one message through a flow, with redelivery and the error route; `RunFrom` lets it enter at or after a step (`replay.go`); `Runner` holds the lifecycle, takes replays (`Replay`), reports every step as a transition to an optional `Recorder` and continues a redelivery from an optional `Checkpointer` (`resume.go`); `Engine` is the registry of flows by id |
-| `api`              | Public entry point: `api.Load(path, onResult)` returns a `Flow` with lifecycle methods and `Send`; `api.NewEngine()` manages several flows; `api.RegisterStep` adds steps; a `Runtime` owns channels, stores and the message history, and replays messages from it (`Runtime.Replay`) |
+| `engine`           | `Run` takes one message through a flow, with redelivery and the error route; `RunFrom` lets it enter at or after a step (`replay.go`); `Runner` holds the lifecycle, takes replays (`Replay`), reports every step as a transition to an optional `Recorder`, hands what leaves a step to an optional `Tap` (`tap.go`: what subscriptions listen to) and continues a redelivery from an optional `Checkpointer` (`resume.go`); `Engine` is the registry of flows by id |
+| `api`              | Public entry point: `api.Load(path, onResult)` returns a `Flow` with lifecycle methods and `Send`; `api.NewEngine()` manages several flows; `api.RegisterStep` adds steps; a `Runtime` owns channels, stores and the message history, replays messages from it (`Runtime.Replay`) and connects the [subscriptions](#subscriptions) of its flows (`subscriptions.go`) |
 | `internal/service` | The foreground service of `dif run`: loads and supervises a group of flows, reloads it with `--watch`, and serves the monitoring listener, with `POST /replay` when a replay token is set |
 | `cli`, `cmd/dif`   | `dif` opens the interactive shell with `load`, `run`, `send`, `log`, `list`/`ps`, `stats`, `catalog` and lifecycle commands on stdin; one log file per flow |
 
@@ -2781,7 +2975,9 @@ Typing is gradual and never wrong. A step whose effect is not known makes the
 message unknown from there on, and unknown produces nothing. An **error** means
 that every message that reaches the step fails there; anything less certain is a
 **warning**. A flow with errors fails validation (exit code 1); warnings fail it
-only with `--strict`. Loading and running a flow are never blocked by them.
+only with `--strict`. Loading and running a flow are never blocked by them
+(the errors of a [subscription](#subscriptions) are: they are not findings
+about the message, but a source that would never get one).
 
 | Code | Severity | Reported when |
 |---|---|---|
@@ -3128,7 +3324,7 @@ when the checked-in pages differ. See [test/README.md](test/README.md).
 - Message definitions for `xmltoedifact` (EDIFACT directories such as d96a),
   to restore the positions of omitted elements, and a matching EDIFACT to XML
 - Persisted cookies
-- Subscriptions: consume what leaves any step of any flow, live or from the history
+- For [subscriptions](#subscriptions): retention that waits for a named subscriber, one route of a router, a `tail` command, and subscribing from another process
 - For the history: a list of headers to leave out, an index, compression
 - For [replay](#replay-and-resume): a branch of a router that is gathered again, the parts
   of a split as a whole, resuming beyond the first router, and taking a replayed

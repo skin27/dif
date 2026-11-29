@@ -166,7 +166,9 @@ of the URI and a counter per flow: `setbody-1`, `setbody-2`, `service-1`,
 the flow. Generated ids
 are deterministic, but they change when steps are added before them: give an
 id with `as` to every step that something refers to (error handlers with
-`errorStep`, interceptors with `pointcut.steps`, flowlinks, logs you search).
+`errorStep`, interceptors with `pointcut.steps`, flowlinks, logs you search,
+and the steps another flow [subscribes](#subscriptions) to: there the id is
+the interface of the flow).
 `dif convert` always writes the ids.
 
 A step that calls a processor with `steps` (`processor:<name>`) stands for
@@ -373,6 +375,34 @@ at the parameter; DIL XML has the value as text (`<resume>true</resume>`). See
 the README's [Replay and resume](../README.md#replay-and-resume) for what
 resume guarantees and what it does not.
 
+### Subscriptions
+
+```text
+flow watch         { subscribe:orders/enrich as in -> log(showBody: true) }
+flow charge-alerts { subscribe:orders/charge(status: "failed") as in -> log }
+flow totals        { subscribe:orders/charge(name: "totals", from: "beginning") as in -> ... }
+```
+
+A flow whose source is `subscribe:<flow>/<step>` gets every message that
+leaves that step of the other flow, which is not written for it: the path of
+the URI is the id of the flow, a slash, and the id of the step, cut at the
+first slash, so the step may be one of a block (`subscribe:orders/intake/check`).
+A flow id that holds a slash is given with the options instead:
+`subscribe(flow: "a/b", step: "check")`. The id of the flow's source stands
+for every message the flow receives.
+
+`status` is `completed` (the default), `failed` or `any`. Without `name` and
+`from` the subscription is live; `name: "..."` (letters, digits, `_`, `.`,
+`-`) gives it a durable position in the message history, and `from:
+"beginning"` starts it at the oldest message the history retains. Validation
+reports `subscribe-invalid` for a target that names no step of another flow,
+`subscribe-unknown-step` for a step the flow does not have (with the ids that
+were probably meant), `subscribe-unknown-flow`, a warning, for a flow that is
+not in the program, and, when it is given the service configuration,
+`subscribe-no-history` for a subscription with a position in a service that
+keeps no history for that flow. See the README's
+[Subscriptions](../README.md#subscriptions).
+
 ### The exchange of an endpoint
 
 ```text
@@ -542,7 +572,7 @@ says as a Mermaid flowchart: at the step level the chain of a flow, with a
 shape per step type, the `when` and `otherwise` of a router on its links, a
 dashed link from a step to the route of its `catch` and a node per `on error`;
 at the flow level the flows, in a box per `integration`, with the flowlinks,
-service calls, event sources, queues and topics between them. It shows ids and names only,
+service calls, event sources, subscriptions, queues and topics between them. It shows ids and names only,
 never an option value, an expression, a URI path or a channel name; see
 [Diagrams](../README.md#diagrams).
 
