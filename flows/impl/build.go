@@ -252,7 +252,7 @@ func wireImplicitLinks(df *dilFlow) {
 		if s.Type == "error" {
 			continue
 		}
-		if len(s.Links.Link) > 0 || s.Type == flowdef.Router {
+		if len(s.Links.Link) > 0 || s.Type == flowdef.Router || s.Compensate != nil {
 			return
 		}
 		indices = append(indices, i)
@@ -348,6 +348,7 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 		outLinks   = map[*flowdef.Node][]dilLink{}      // node -> outbound links
 		afterLinks = map[*flowdef.Node][]string{}       // node -> detached after observer inbound link ids
 		errorLinks = map[*flowdef.Node][]string{}       // node -> detached onError observer inbound link ids
+		compLinks  = map[*flowdef.Node]string{}         // node -> compensate route inbound link id
 		errh       *flowdef.ErrorHandler                // the error step that takes every error
 		matched    []*flowdef.ErrorHandler              // the error steps that take particular errors
 		blocks     = map[string]string{}                // step of a block -> the id of its block, the call it was expanded from
@@ -368,6 +369,9 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 		return nil, err
 	}
 	if flow.Resume, err = resumeOption(df.Options.Resume); err != nil {
+		return nil, err
+	}
+	if flow.Rollback, err = rollbackMode(df.Options.Rollback); err != nil {
 		return nil, err
 	}
 	if df.Options.PartitionBy != "" {
@@ -505,6 +509,14 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 		if len(s.ErrorLinks) > 0 {
 			errorLinks[n] = s.ErrorLinks
 		}
+		if s.Compensate != nil {
+			comp, link, err := compensation(s.ID, s.Compensate)
+			if err != nil {
+				return nil, fmt.Errorf("step %s: %w", s.ID, err)
+			}
+			n.Compensate = comp
+			compLinks[n] = link
+		}
 	}
 
 	if source == nil {
@@ -573,9 +585,20 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 			}
 			n.OnError = append(n.OnError, target)
 		}
+		if link := compLinks[n]; link != "" {
+			target, ok := byInLink[link]
+			if !ok {
+				return nil, fmt.Errorf("step %s: compensate link %s has no target", n.ID, link)
+			}
+			n.Compensate.Route = target
+		}
 	}
 
-	starts := []*flowdef.Node{source}
+	type walkItem struct {
+		node         *flowdef.Node
+		noCompensate bool
+	}
+	starts := []walkItem{{node: source}}
 	for _, h := range append(append([]*flowdef.ErrorHandler(nil), matched...), errh) {
 		if h == nil || errLinks[h] == "" {
 			continue
@@ -585,23 +608,36 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 			return nil, fmt.Errorf("step %s: outbound link %s has no target", h.ID, errLinks[h])
 		}
 		h.Route = route
-		starts = append(starts, route)
+		starts = append(starts, walkItem{node: route, noCompensate: true})
 	}
 
-	// Walk every path from the source and the error step so the engine never
-	// sees a cycle or a dangling step. Every step has one inbound link, so the
-	// paths form trees.
+	// Walk every path from the source, error steps and compensation routes so
+	// the engine never sees a cycle or a dangling step. Every step has one
+	// inbound link, so the paths form trees.
 	seen := map[*flowdef.Node]bool{}
 	for todo := starts; len(todo) > 0; {
-		n := todo[len(todo)-1]
+		item := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
+		n := item.node
 		if seen[n] {
 			return nil, fmt.Errorf("step %s: flow contains a cycle", n.ID)
 		}
 		seen[n] = true
-		todo = append(todo, n.Next...)
-		todo = append(todo, n.After...)
-		todo = append(todo, n.OnError...)
+		if item.noCompensate && n.Compensate != nil {
+			return nil, fmt.Errorf("step %s: a step in an error or compensate route cannot have a compensate", n.ID)
+		}
+		for _, next := range n.Next {
+			todo = append(todo, walkItem{node: next, noCompensate: item.noCompensate})
+		}
+		for _, after := range n.After {
+			todo = append(todo, walkItem{node: after, noCompensate: item.noCompensate})
+		}
+		for _, onErr := range n.OnError {
+			todo = append(todo, walkItem{node: onErr, noCompensate: item.noCompensate})
+		}
+		if n.Compensate != nil && n.Compensate.Route != nil {
+			todo = append(todo, walkItem{node: n.Compensate.Route, noCompensate: true})
+		}
 	}
 	if len(seen) != len(nodes) {
 		return nil, fmt.Errorf("flow has %d steps not reachable from the source", len(nodes)-len(seen))
@@ -660,6 +696,27 @@ func historyOption(v any) (*bool, error) { return flowBoolOption("history", v) }
 func resumeOption(v any) (bool, error) {
 	on, err := flowBoolOption("resume", v)
 	return on != nil && *on, err
+}
+
+// rollbackMode reads flow.options.rollback: "auto" or "manual" (case-insensitive);
+// "" when the flow does not say (which defaults to auto when any step compensates).
+func rollbackMode(v any) (string, error) {
+	if v == nil {
+		return "", nil
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", &OptionError{Option: "rollback", Allowed: []string{"auto", "manual"}}
+	}
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "":
+		return "", nil
+	case "auto":
+		return "auto", nil
+	case "manual":
+		return "manual", nil
+	}
+	return "", &OptionError{Option: "rollback", Allowed: []string{"auto", "manual"}}
 }
 
 // flowBoolOption reads a flow option that is true or false, also as text (DIL

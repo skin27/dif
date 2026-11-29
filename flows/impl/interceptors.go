@@ -307,6 +307,9 @@ func (d *Document) weaveInterceptors(df dilFlow, extra []ProgramInterceptor) (di
 		for _, id := range s.ErrorLinks {
 			used[id] = true
 		}
+		if s.Compensate != nil && s.Compensate.Link != "" {
+			used[s.Compensate.Link] = true
+		}
 	}
 	if source < 0 {
 		return df, nil, nil // the builder reports a flow without a source

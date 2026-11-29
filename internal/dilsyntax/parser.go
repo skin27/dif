@@ -61,7 +61,7 @@ type Flow struct {
 	Handlers []*Handler
 }
 
-// Step is: [kind] uri [(option: value ...)] [as id] [catch] [{ branch ... }].
+// Step is: [kind] uri [(option: value ...)] [as id] [catch] [compensate] [{ branch ... }].
 // Only the last step of a chain has a block.
 type Step struct {
 	Pos           Pos
@@ -71,10 +71,11 @@ type Step struct {
 	Options       object
 	HasOptions    bool
 	ID            string
-	HasID         bool     // false: the id is generated
-	Catch         *Handler // the error handler of the step itself; nil if none
-	NextFormat    string   // format declared on the outbound link to the next step in a chain; "" if none
-	NextFormatPos Pos      // where the text of NextFormat starts
+	HasID         bool          // false: the id is generated
+	Catch         *Handler      // the error handler of the step itself; nil if none
+	Compensate    *Compensation // the compensating rollback route of the step; nil if none
+	NextFormat    string        // format declared on the outbound link to the next step in a chain; "" if none
+	NextFormatPos Pos           // where the text of NextFormat starts
 	Block         bool
 	Branches      []*Branch
 }
@@ -95,6 +96,18 @@ type Branch struct {
 // or, at a step, catch [(option: value ...)] [as id] [{ chain }]. Pos is where
 // its keyword (on or catch) is.
 type Handler struct {
+	Pos        Pos
+	ID         string
+	HasID      bool // false: the id is generated
+	Options    object
+	HasOptions bool
+	Route      []*Step
+}
+
+// Compensation is a step's compensating rollback route:
+// compensate [(option: value ...)] [as id] { chain }. Pos is where the
+// compensate keyword is.
+type Compensation struct {
 	Pos        Pos
 	ID         string
 	HasID      bool // false: the id is generated
@@ -159,10 +172,11 @@ func Parse(name string, src []byte) (*File, error) {
 }
 
 type parser struct {
-	toks    []token
-	i       int
-	depth   int
-	inRoute int // > 0 while reading the route of an error handler, where a step has no catch
+	toks         []token
+	i            int
+	depth        int
+	inRoute      int // > 0 while reading the route of an error handler, where a step has no catch or compensate
+	inCompensate int // > 0 while reading a compensate route, where a step has no catch or compensate
 }
 
 func (p *parser) peek() token { return p.toks[p.i] }
@@ -346,6 +360,9 @@ func (p *parser) catch() (*Handler, error) {
 	if p.inRoute > 0 {
 		return nil, p.errorf(t.pos, "a step of an error route cannot have a catch: a failure in an error route is not handled again")
 	}
+	if p.inCompensate > 0 {
+		return nil, p.errorf(t.pos, "a step of a compensate route cannot have a catch")
+	}
 	h := &Handler{Pos: t.pos}
 	if err := p.handlerRest(h, true); err != nil {
 		return nil, err
@@ -355,10 +372,52 @@ func (p *parser) catch() (*Handler, error) {
 			return nil, p.errorf(m.pos, "a catch takes the failures of its own step: it cannot set errorStep (use 'on error' for a pattern)")
 		}
 	}
-	if p.isWord("catch") {
-		return nil, p.errorf(p.peek().pos, "a step has at most one catch")
-	}
 	return h, nil
+}
+
+// compensate reads the compensating rollback route of a step:
+// compensate [(option: value ...)] [as id] { chain }.
+func (p *parser) compensate() (*Compensation, error) {
+	t := p.next()
+	if p.inRoute > 0 {
+		return nil, p.errorf(t.pos, "a step of an error route cannot have a compensate")
+	}
+	if p.inCompensate > 0 {
+		return nil, p.errorf(t.pos, "a step of a compensate route cannot have a compensate")
+	}
+	c := &Compensation{Pos: t.pos}
+	if p.peek().kind == tokLParen {
+		var err error
+		if c.Options, err = p.params("option"); err != nil {
+			return nil, err
+		}
+		c.HasOptions = true
+	}
+	if p.isWord("as") {
+		p.next()
+		id, err := p.name("an id after 'as'")
+		if err != nil {
+			return nil, err
+		}
+		c.ID, c.HasID = id.text, true
+	}
+	if _, err := p.expect(tokLBrace, "'{' to start the compensate route"); err != nil {
+		return nil, err
+	}
+	if p.peek().kind == tokRBrace {
+		return nil, p.errorf(p.peek().pos, "a compensate needs a route: write { step ... }")
+	}
+	p.inCompensate++
+	route, err := p.chain()
+	p.inCompensate--
+	if err != nil {
+		return nil, err
+	}
+	c.Route = route
+	if _, err := p.expect(tokRBrace, "'}' to end the compensate route"); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // handlerRest reads what follows the keyword of an error handler.
@@ -475,11 +534,24 @@ func (p *parser) step() (*Step, error) {
 		}
 		s.ID, s.HasID = id.text, true
 	}
-	// catch is a keyword only here, right after a step; where a step starts it
-	// is a step's name, as in "-> catch".
-	if p.isWord("catch") {
-		if s.Catch, err = p.catch(); err != nil {
-			return nil, err
+	// catch and compensate are keywords only here, right after a step; where a
+	// step starts they are step names, as in "-> catch" or "-> compensate".
+	// They may appear in either order.
+	for p.isWord("catch") || p.isWord("compensate") {
+		if p.isWord("catch") {
+			if s.Catch != nil {
+				return nil, p.errorf(p.peek().pos, "a step has at most one catch")
+			}
+			if s.Catch, err = p.catch(); err != nil {
+				return nil, err
+			}
+		} else {
+			if s.Compensate != nil {
+				return nil, p.errorf(p.peek().pos, "a step has at most one compensate")
+			}
+			if s.Compensate, err = p.compensate(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if p.peek().kind == tokLBrace {
@@ -495,6 +567,9 @@ func (p *parser) step() (*Step, error) {
 		p.next()
 		if p.isWord("catch") {
 			return nil, p.errorf(p.peek().pos, "a router's catch comes before its routes: write it before '{' (a branch rule named catch is quoted)")
+		}
+		if p.isWord("compensate") {
+			return nil, p.errorf(p.peek().pos, "a router's compensate comes before its routes: write it before '{' (a branch rule named compensate is quoted)")
 		}
 	}
 	return s, nil

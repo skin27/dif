@@ -85,9 +85,10 @@ type dilFlow struct {
 		Version      any    `json:"version"` // a number or a text
 		Concurrency  any    `json:"concurrency,omitempty"`
 		PartitionBy  string `json:"partitionBy,omitempty"`
-		Headers      any    `json:"headers,omitempty"` // "open" (the default) or "scoped"
-		History      any    `json:"history,omitempty"` // true or false: record the flow in the message history
-		Resume       any    `json:"resume,omitempty"`  // true or false: continue a redelivered message where it got to
+		Headers      any    `json:"headers,omitempty"`  // "open" (the default) or "scoped"
+		History      any    `json:"history,omitempty"`  // true or false: record the flow in the message history
+		Resume       any    `json:"resume,omitempty"`   // true or false: continue a redelivered message where it got to
+		Rollback     any    `json:"rollback,omitempty"` // "auto" or "manual": compensating rollback mode
 	} `json:"options"`
 	Steps struct {
 		Step oneOrMany[dilStep] `json:"step"`
@@ -95,11 +96,12 @@ type dilFlow struct {
 }
 
 type dilStep struct {
-	ID      string         `json:"id"`
-	Type    string         `json:"type"`
-	URI     string         `json:"uri"`
-	Options map[string]any `json:"options"`
-	Links   struct {
+	ID         string           `json:"id"`
+	Type       string           `json:"type"`
+	URI        string           `json:"uri"`
+	Options    map[string]any   `json:"options"`
+	Compensate *dilCompensation `json:"compensate,omitempty"`
+	Links      struct {
 		Link oneOrMany[dilLink] `json:"link"`
 	} `json:"links"`
 	// Internal fields set by interceptor weaving and integration inheritance so
@@ -113,6 +115,12 @@ type dilStep struct {
 	// that the step calls, per step of the block. Weaving sets them and the
 	// expansion of the call, in the same pass, hands them out: never serialized.
 	BlockErrorLinks [][]string `json:"-"`
+}
+
+type dilCompensation struct {
+	ID      string         `json:"id,omitempty"`
+	Options map[string]any `json:"options,omitempty"`
+	Link    string         `json:"link"`
 }
 
 type dilLink struct {

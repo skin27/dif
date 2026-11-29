@@ -152,6 +152,68 @@ func parseErrorOptions(options map[string]any) (errorOptions, *errorOptionError)
 	return o, nil
 }
 
+// parseCompensationOptions checks and parses the options of a compensate block.
+func parseCompensationOptions(options map[string]any) (errorOptions, *errorOptionError) {
+	o := errorOptions{numbers: map[string]int{"maximumRedeliveries": -1, "redeliveryAttempts": -1, "redeliveryDelay": -1, "redeliveryInterval": -1, "maximumRedeliveryDelay": -1}}
+	for k, v := range options {
+		var err error
+		want := "must be a non-negative integer"
+		switch k {
+		case "maximumRedeliveries", "redeliveryAttempts", "redeliveryDelay", "redeliveryInterval", "maximumRedeliveryDelay":
+			o.numbers[k], err = nonNegativeInt(v)
+		case "backoffMultiplier":
+			if o.backoff, err = floatOption(v); err == nil && o.backoff < 1 {
+				err = fmt.Errorf("want a number of 1 or more, got %v", v)
+			}
+			want = "must be a number of 1 or more"
+		default:
+			return o, &errorOptionError{name: k}
+		}
+		if err != nil {
+			return o, &errorOptionError{name: k, want: want, cause: err}
+		}
+	}
+	return o, nil
+}
+
+// compensation builds a Compensation from a step's dilCompensation declaration
+// and returns the inbound link id of its compensation route.
+func compensation(stepID string, c *dilCompensation) (*flowdef.Compensation, string, error) {
+	if c.Link == "" {
+		return nil, "", fmt.Errorf("compensate needs a link to its route")
+	}
+	o, bad := parseCompensationOptions(c.Options)
+	if bad != nil {
+		if bad.cause == nil {
+			return nil, "", fmt.Errorf("compensate: unknown option %s", bad.name)
+		}
+		return nil, "", fmt.Errorf("compensate: option %s: %v", bad.name, bad.cause)
+	}
+	id := c.ID
+	if id == "" {
+		id = "compensate-" + stepID
+	}
+	pick := func(name, alias string, def int) int {
+		if o.numbers[name] >= 0 {
+			return o.numbers[name]
+		}
+		if o.numbers[alias] >= 0 {
+			return o.numbers[alias]
+		}
+		return def
+	}
+	comp := &flowdef.Compensation{
+		ID:              id,
+		Redeliveries:    pick("maximumRedeliveries", "redeliveryAttempts", 0),
+		RedeliveryDelay: time.Duration(pick("redeliveryDelay", "redeliveryInterval", 1000)) * time.Millisecond,
+		Backoff:         o.backoff,
+	}
+	if o.numbers["maximumRedeliveryDelay"] > 0 {
+		comp.MaxDelay = time.Duration(o.numbers["maximumRedeliveryDelay"]) * time.Millisecond
+	}
+	return comp, c.Link, nil
+}
+
 // errorMatch holds what an error step matches a failure on; a nil member
 // matches everything.
 type errorMatch struct {

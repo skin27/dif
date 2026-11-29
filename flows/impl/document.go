@@ -302,6 +302,14 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 						return nil, fmt.Errorf("integration %q flow %q step %q: error option %s %s", in.ID, df.ID, s.ID, bad.name, bad.want)
 					}
 				}
+				if s.Compensate != nil {
+					if _, bad := parseCompensationOptions(s.Compensate.Options); bad != nil {
+						if bad.cause == nil {
+							return nil, fmt.Errorf("integration %q flow %q step %q: compensate unknown option %s", in.ID, df.ID, s.ID, bad.name)
+						}
+						return nil, fmt.Errorf("integration %q flow %q step %q: compensate option %s %s", in.ID, df.ID, s.ID, bad.name, bad.want)
+					}
+				}
 				scheme, rest, _ := strings.Cut(s.URI, ":")
 				if name, ok := s.Options["store"].(string); ok && name != "" {
 					refs = append(refs, ReferenceInfo{s.ID, "store", name})
