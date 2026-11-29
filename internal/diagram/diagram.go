@@ -68,7 +68,7 @@ func Mermaid(info *api.ProgramInfo, o Options) (Result, error) {
 	case level == LevelFlow:
 		c = flowChart(info)
 	case len(flows) == 1:
-		c = stepChart(flows[0])
+		c = stepChartWithViews(flows[0], programViews(info))
 	default:
 		c = newChart("flowchart TB")
 		nodes := map[string]map[string]string{} // the node of a step, by flow and step
@@ -93,6 +93,17 @@ func Mermaid(info *api.ProgramInfo, o Options) (Result, error) {
 				c.line(1, from+" -.->|"+quote(subscribeLabel(l, false))+"| "+to)
 				c.edges++
 			}
+		}
+		// Materialized views: cylinder nodes linked from their source step.
+		for _, v := range programViews(info) {
+			from := nodes[v.Flow][v.Step]
+			if from == "" {
+				continue
+			}
+			vid := c.id("v_", v.Name)
+			c.line(1, vid+"[("+quote(v.Name, "view")+")]")
+			c.line(1, from+" -.->|"+quote(viewLabel(v))+"| "+vid)
+			c.edges++
 		}
 		c.classes()
 	}
@@ -219,10 +230,52 @@ func (c *chart) classes() {
 
 // stepChart draws one flow at the step level.
 func stepChart(f *api.FlowInfo) *chart {
+	return stepChartWithViews(f, nil)
+}
+
+func stepChartWithViews(f *api.FlowInfo, views []api.ViewInfo) *chart {
 	c := newChart("flowchart LR")
-	c.steps(f, 1, "")
+	nodes := c.steps(f, 1, "")
+	for _, v := range views {
+		if v.Flow != f.ID {
+			continue
+		}
+		from := nodes[v.Step]
+		if from == "" {
+			continue
+		}
+		vid := c.id("v_", v.Name)
+		c.line(1, vid+"[("+quote(v.Name, "view")+")]")
+		c.line(1, from+" -.->|"+quote(viewLabel(v))+"| "+vid)
+		c.edges++
+	}
 	c.classes()
 	return c
+}
+
+func programViews(info *api.ProgramInfo) []api.ViewInfo {
+	if info == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []api.ViewInfo
+	for _, doc := range info.Documents {
+		for _, v := range doc.Views {
+			if v.Name == "" || seen[v.Name] {
+				continue
+			}
+			seen[v.Name] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func viewLabel(v api.ViewInfo) string {
+	if v.Durable {
+		return "view (durable)"
+	}
+	return "view"
 }
 
 // steps writes the steps of f, its error handlers, and then its links. prefix
@@ -462,6 +515,48 @@ func flowChart(info *api.ProgramInfo) *chart {
 		}
 		c.line(1, from+arrow+quote(label)+"| "+to)
 		c.edges++
+	}
+	// Render declared materialized views as cylinder nodes linked from their source flows.
+	viewNodes := map[string]string{}
+	for _, v := range programViews(info) {
+		vid := c.id("v_", v.Name)
+		viewNodes[v.Name] = vid
+		c.line(1, vid+"[("+quote(v.Name, "view")+")]")
+		if from := nodes[v.Flow]; from != "" {
+			label := "view"
+			if v.Step != "" {
+				label += " " + v.Step
+			}
+			c.line(1, from+" -.->|"+quote(label)+"| "+vid)
+			c.edges++
+		}
+	}
+	// Link views to flows that query them via view:<name>.
+	seenRead := map[[2]string]bool{}
+	for _, f := range info.Flows {
+		if f.Flow == nil {
+			continue
+		}
+		to := nodes[f.Flow.ID]
+		if to == "" {
+			continue
+		}
+		for _, ref := range f.References {
+			if ref.Kind != "view" {
+				continue
+			}
+			name := ref.Name
+			if _, after, ok := strings.Cut(name, ":"); ok {
+				name = after
+			}
+			vid := viewNodes[name]
+			if vid == "" || seenRead[[2]string{vid, to}] {
+				continue
+			}
+			seenRead[[2]string{vid, to}] = true
+			c.line(1, vid+" -.->|"+quote("query")+"| "+to)
+			c.edges++
+		}
 	}
 	return c
 }

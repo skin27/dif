@@ -24,11 +24,15 @@ func ExportProgram(prog *api.PreparedProgram, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Export(flows, opts)
+	return exportWithViews(flows, prog.Views(), opts)
 }
 
 // Export transpiles validated DIF flow graphs into Apache Camel YAML or XML.
 func Export(flows []*flowdef.Flow, opts Options) (Result, error) {
+	return exportWithViews(flows, nil, opts)
+}
+
+func exportWithViews(flows []*flowdef.Flow, views []api.ViewSpec, opts Options) (Result, error) {
 	format := opts.Format
 	if format == "" {
 		format = FormatYAML
@@ -69,6 +73,14 @@ func Export(flows []*flowdef.Flow, opts Options) (Result, error) {
 		usedHelperURIs: map[string]bool{},
 	}
 	doc := tr.translateProgram(selected)
+	for _, v := range views {
+		if opts.Flow != "" && v.Flow != opts.Flow {
+			continue
+		}
+		msg := fmt.Sprintf("DIF materialized view %q (from %s) has no Apache Camel equivalent; implement a stateful projection (such as a database table or Kafka Streams) in Camel", v.Name, v.Node())
+		tr.warn(v.Flow, "view:"+v.Name, CodeUnsupportedStep, msg)
+		doc.Comments = append(doc.Comments, fmt.Sprintf("UNSUPPORTED DIF view %q (from %s): %s", v.Name, v.Node(), msg))
+	}
 
 	if opts.Strict {
 		var unsupported []string
@@ -660,6 +672,11 @@ func (t *translator) translateNode(flowID string, n *flowdef.Node, inlineCatches
 		}
 		dlq = t.sanitizeValue(flowID, n.ID, "deadLetterQueue", dlq)
 		return []Step{ToStep{ID: n.ID, URI: t.queueScheme + ":" + dlq}}, next
+
+	case "view":
+		msg := fmt.Sprintf("DIF view step (%s) has no Apache Camel equivalent; query an external database or state store in Camel", n.URI)
+		t.warn(flowID, n.ID, CodeUnsupportedStep, msg)
+		return []Step{CommentStep{Text: fmt.Sprintf("UNSUPPORTED DIF step %q (%s): %s", n.ID, name, msg)}}, next
 
 	default:
 		msg := fmt.Sprintf("DIF step %q (%s) has no direct Apache Camel mapping", name, n.Kind)

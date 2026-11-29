@@ -23,6 +23,12 @@ func emitXML(doc Document) (string, error) {
 	if err := enc.EncodeToken(routesStart); err != nil {
 		return "", err
 	}
+	for _, comment := range doc.Comments {
+		safe := strings.ReplaceAll(comment, "--", "- -")
+		if err := enc.EncodeToken(xml.Comment(" " + safe + " ")); err != nil {
+			return "", err
+		}
+	}
 
 	// Group flow-level OnExceptions by owning RouteID so each <onException> is
 	// emitted inside its <route> (Camel Spring XML requires <onException> inside

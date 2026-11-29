@@ -51,6 +51,8 @@ func (s *Service) Handler() http.Handler {
 	s.mu.RUnlock()
 	if token != "" {
 		mux.HandleFunc("/replay", func(w http.ResponseWriter, r *http.Request) { s.serveReplay(w, r, token) })
+		mux.HandleFunc("/views", func(w http.ResponseWriter, r *http.Request) { s.serveViewsList(w, r, token) })
+		mux.HandleFunc("/views/", func(w http.ResponseWriter, r *http.Request) { s.serveViewQuery(w, r, token) })
 	}
 	for _, path := range []string{"/livez", "/readyz", "/startupz"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +77,7 @@ func (s *Service) Handler() http.Handler {
 			Channels      api.ChannelStatus        `json:"channels"`
 			History       *api.HistoryStatus       `json:"history,omitempty"`
 			Subscriptions *api.SubscriptionsStatus `json:"subscriptions,omitempty"`
+			Views         []api.ViewStatus         `json:"views,omitempty"`
 			STOMP         *api.STOMPStatus         `json:"stomp,omitempty"`
 			Ready         bool                     `json:"ready"`
 			Started       bool                     `json:"started"`
@@ -84,7 +87,7 @@ func (s *Service) Handler() http.Handler {
 			Flows         []engine.FlowStatus      `json:"flows"`
 			Groups        []engine.GroupStatus     `json:"groups,omitempty"`
 			Reload        *reloadStatus            `json:"reload,omitempty"`
-		}{s.channelStatus(), s.historyStatus(), s.subscriptionsStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows), s.reloadStatus()})
+		}{s.channelStatus(), s.historyStatus(), s.subscriptionsStatus(), s.viewsStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows), s.reloadStatus()})
 	})
 	mux.HandleFunc("GET /history", s.serveHistory)
 	mux.HandleFunc("GET /errors", func(w http.ResponseWriter, r *http.Request) {
@@ -135,6 +138,16 @@ func (s *Service) Handler() http.Handler {
 		if subs := s.subscriptionsStatus(); subs != nil {
 			fmt.Fprintf(w, "# TYPE dif_subscriptions gauge\ndif_subscriptions{mode=\"live\"} %d\ndif_subscriptions{mode=\"replay\"} %d\n", len(subs.Live), len(subs.Replay))
 			fmt.Fprintf(w, "# TYPE dif_subscription_dropped_taps_total counter\ndif_subscription_dropped_taps_total %d\n# TYPE dif_subscription_gaps_total counter\ndif_subscription_gaps_total %d\n", subs.DroppedTaps, subs.Gaps)
+		}
+		if vs := s.viewsStatus(); len(vs) > 0 {
+			fmt.Fprintf(w, "# TYPE dif_view_keys gauge\n")
+			for _, v := range vs {
+				fmt.Fprintf(w, "dif_view_keys{view=%s} %d\n", strconv.Quote(v.Name), v.Keys)
+			}
+			fmt.Fprintf(w, "# TYPE dif_view_events_total counter\n")
+			for _, v := range vs {
+				fmt.Fprintf(w, "dif_view_events_total{view=%s} %d\n", strconv.Quote(v.Name), v.Events)
+			}
 		}
 		metrics := []struct {
 			name, kind string
