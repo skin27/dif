@@ -41,25 +41,31 @@ type ProgramInfo struct {
 	// flows they come from.
 	Links []FlowLinkInfo `json:"links,omitempty"`
 
-	sources map[string]*dilsyntax.SourceMap // by origin, to locate diagnostics added later
+	sources       map[string]*dilsyntax.SourceMap // by origin, to locate diagnostics added later
+	subscriptions []programSubscription           // the subscribe sources, for CheckHistory
 }
 
 // FlowLinkInfo is a link from one flow of a program to another: a flowlink
 // step to the flow it calls, a service call to the flow that provides the
-// service, an event source that listens to the events of one flow, or a step
-// that writes to a queue or topic to a flow that reads from it. Step is the
-// step of From that makes the link, if one does. It names flows, steps and the
-// service only, never a channel or an option value.
+// service, an event source that listens to the events of one flow, a
+// subscribe source that gets what leaves a step of one flow, or a step that
+// writes to a queue or topic to a flow that reads from it. Step is the step
+// of From that makes the link, if one does; for a subscription the step
+// subscribed to. It names flows, steps and the service only, never a channel
+// or an option value.
 //
-// Kind is flowlink, service or event, or that of a channel: queue or topic;
-// request, the queue a request step sends to, and reply, the queue the replies
-// to its requests come back on; deadletter, the queue of a deadletter step.
+// Kind is flowlink, service, event or subscribe, or that of a channel: queue
+// or topic; request, the queue a request step sends to, and reply, the queue
+// the replies to its requests come back on; deadletter, the queue of a
+// deadletter step. Status is, for a subscription, failed or any when it is
+// not to the messages that left the step.
 type FlowLinkInfo struct {
 	From    string `json:"from"`
 	Step    string `json:"step,omitempty"`
 	To      string `json:"to"`
 	Kind    string `json:"kind"`
 	Service string `json:"service,omitempty"`
+	Status  string `json:"status,omitempty"`
 }
 
 // foundLink is a link as the steps of a flow say it. For a service call, To is
@@ -101,6 +107,7 @@ type PreparedProgram struct {
 	serviceNames     map[string]string
 	serviceCalls     map[string][]serviceTarget
 	links            []FlowLinkInfo
+	subscriptions    []programSubscription // the subscribe sources of its flows
 }
 
 // PrepareProgram resolves and validates a group without constructing processors.
@@ -216,6 +223,15 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 			if id, _ := f.Source.Options["flowId"].(string); id != "" {
 				links = append(links, foundLink{FlowLinkInfo: FlowLinkInfo{From: id, To: f.ID, Kind: "event"}})
 			}
+		} else if name == "subscribe" {
+			ps, problem := subscriptionOf(f.ID, f.Source)
+			if problem != nil {
+				ds := []Diagnostic{*problem}
+				locate(ds, entry.Origin, r.SourceMaps[entry.Origin])
+				info.Diagnostics = append(info.Diagnostics, ds...)
+			} else {
+				p.subscriptions = append(p.subscriptions, ps)
+			}
 		}
 		var visit func(*flowdef.Node)
 		visit = func(n *flowdef.Node) {
@@ -277,6 +293,7 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 		locate(ds, origins[call.flow], r.SourceMaps[origins[call.flow]])
 		info.Diagnostics = append(info.Diagnostics, ds...)
 	}
+	links = append(links, p.checkSubscriptions(byFlow, origins)...)
 	p.links = programLinks(links, p.serviceProviders, consumers, byFlow)
 	return p, nil
 }
@@ -348,7 +365,7 @@ func (p *PreparedProgram) CheckFlowLinks(existing map[string]bool) error {
 
 // Info returns independent metadata without option, expression, or resource values.
 func (p *PreparedProgram) Info() *ProgramInfo {
-	info := &ProgramInfo{Documents: []ProgramDocumentInfo{}, Flows: []ProgramFlowInfo{}, Links: append([]FlowLinkInfo(nil), p.links...), sources: p.resolved.SourceMaps}
+	info := &ProgramInfo{Documents: []ProgramDocumentInfo{}, Flows: []ProgramFlowInfo{}, Links: append([]FlowLinkInfo(nil), p.links...), sources: p.resolved.SourceMaps, subscriptions: p.subscriptions}
 	for _, doc := range p.resolved.Documents {
 		doc.Imports = append([]program.Dependency{}, doc.Imports...)
 		doc.Integrations = append([]IntegrationInfo{}, doc.Integrations...)
@@ -437,6 +454,9 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 			}
 		}
 	}
+	if ds := p.subscriptionErrors(runtime); len(ds) > 0 {
+		return nil, &DiagnosticsError{Diagnostics: ds, err: errors.New(ds[0].String())}
+	}
 	if err := p.declareStores(runtime); err != nil {
 		return nil, err
 	}
@@ -465,7 +485,11 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 				return nil, fmt.Errorf("%s: %w", entry.Origin, err)
 			}
 		}
-		loaded.Flows = append(loaded.Flows, newFlow(f, callback, events, errs, runtime.recorderFor(f), runtime.checkpointerFor(f)))
+		rec := runtime.recorderFor(f)
+		if runtime != nil {
+			runtime.flows.note(f.ID, rec != nil)
+		}
+		loaded.Flows = append(loaded.Flows, newFlow(f, callback, events, errs, rec, runtime.checkpointerFor(f)))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

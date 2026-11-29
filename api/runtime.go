@@ -41,6 +41,8 @@ type Runtime struct {
 	history       *history.Writer // the message history; nil when the configuration has none
 	historyMarked bool            // only the flows that say history: true are recorded
 
+	flows flowRecords // which of the flows it loaded are recorded: what a subscription asks
+
 	started  time.Time  // when the runtime was made: what the history holds from before is of an earlier run
 	replayMu sync.Mutex // one Replay at a time
 }
@@ -59,7 +61,12 @@ func NewRuntime(config ChannelConfig) (*Runtime, error) {
 	if err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
-	return &Runtime{channels: r, events: newEventObserver(r), errors: engine.NewErrorRegistry(0), history: w, historyMarked: marked, started: started}, nil
+	rt := &Runtime{channels: r, events: newEventObserver(r), errors: engine.NewErrorRegistry(0), history: w, historyMarked: marked, started: started}
+	if w != nil {
+		// What the subscriptions with a position of their own read.
+		r.SetNodeLog(nodeLog{w: w, flows: &rt.flows})
+	}
+	return rt, nil
 }
 
 // Close closes the history, then the channels, which gives up the directory.
@@ -112,7 +119,9 @@ func (r *Runtime) LoadBytes(data []byte, onResult func(*Result, error)) (*Flow, 
 	if err := r.checkResume(f); err != nil {
 		return nil, fmt.Errorf("runtime load: %w", err)
 	}
-	return newFlow(f, onResult, r.events, r.errors, r.recorderFor(f), r.checkpointerFor(f)), nil
+	rec := r.recorderFor(f)
+	r.flows.note(f.ID, rec != nil)
+	return newFlow(f, onResult, r.events, r.errors, rec, r.checkpointerFor(f)), nil
 }
 
 // SetPolicy makes the runtime refuse to load a program (or flow) whose

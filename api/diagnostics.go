@@ -208,6 +208,14 @@ var explanations = map[string]string{
 		"Remove the step, or make the source request-reply where it has the choice. A `request` by hand from the shell still gets it.",
 	flowcheck.CodeExchangeMismatch: "a flowlink step waits for the reply (exchange request-reply, the default) of a flow whose source is one-way, so it gets its own message back at once instead of that flow's outcome.\n" +
 		"Set exchange: \"one-way\" on the flowlink step, or set the target flow's flowlink source to request-reply.",
+	CodeSubscribeInvalid: "a subscribe source does not name a step of another flow: write subscribe:<flow>/<step> (or the options flow and step, not both forms), a name of letters, digits, _, . and -, and never a step of the flow itself.\n" +
+		"Name the flow and the step to subscribe to; a flow cannot subscribe to its own steps, as every message it took would give it another.",
+	CodeSubscribeUnknownStep: "a subscribe source names a step that the flow it subscribes to does not have, so it would never get a message.\n" +
+		"Check the spelling of the step id (the hint has the closest ones); `dif describe` lists the steps of a flow. The id of the flow's source gives every message the flow receives.",
+	CodeSubscribeUnknownFlow: "a subscribe source names a flow that is not in this program. That is fine when the flow is loaded beside it, and a mistake otherwise: the subscription then gets nothing.\n" +
+		"Check the spelling of the flow id, or validate the flow that is subscribed to together with this one.",
+	CodeSubscribeNoHistory: "a subscribe source with a name or from: \"beginning\" reads the message history, and the service configuration keeps none for the flow it subscribes to: there is no channels.history, the flow says history: false, or the history records only marked flows and the flow is not marked.\n" +
+		"Add channels.history to the service configuration and record the flow, or leave out name and from for a live subscription, which needs no history.",
 	CodeNotPermitted: "a step can touch something outside the process (an address, file or variable) that the policy does not grant.\n" +
 		"Grant it with an --allow-... option or in the policy file, or remove the step; `dif describe` lists each step's capabilities.",
 }

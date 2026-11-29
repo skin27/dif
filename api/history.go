@@ -31,6 +31,7 @@ type (
 	HistoryState      = history.State
 	HistoryPosition   = history.Position
 	HistoryChange     = history.Change
+	HistorySelect     = history.Select
 )
 
 // Errors of a HistoryReader.
