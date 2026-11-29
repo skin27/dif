@@ -1,0 +1,14 @@
+{
+  "files": [
+    "testdata/reliable/views/orders.dil",
+    "testdata/reliable/views/views.dil"
+  ],
+  "monitorAddress": "127.0.0.1:9090",
+  "shutdownTimeout": "10s",
+  "channels": {
+    "directory": "data/channels/views-example",
+    "history": {
+      "retention": 604800000
+    }
+  }
+}

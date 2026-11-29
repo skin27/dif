@@ -403,6 +403,43 @@ not in the program, and, when it is given the service configuration,
 keeps no history for that flow. See the README's
 [Subscriptions](../README.md#subscriptions).
 
+### Materialized views
+
+```text
+view customer-totals {
+  from: "orders/charge"
+  durable: true
+  key: "${header.customerId}"
+  where: "${header.amount} > 0"
+  fields: {
+    orders:    { op: "count" }
+    total:     { op: "sum",  value: "${header.amount}" }
+    avgOrder:  { op: "avg",  value: "${header.amount}" }
+    maxOrder:  { op: "max",  value: "${header.amount}" }
+    lastOrder: { op: "last", value: "${header.orderId}" }
+  }
+}
+```
+
+A `view` declaration in `dil.core.views` turns any step of a flow into an
+continuously updated, queryable table without modifying the source flow. `from`
+names `<flow>/<step>` cut at the first slash (or set `flow` and `step`
+separately when the flow id contains a slash). `status` is `completed` (the
+default), `failed` or `any`; `start` is `beginning` (the default) or `latest`;
+`durable` (`false` by default) persists rows and the history cursor atomically
+in the channel journal so restarts never double-count. `key` is a required
+Simple expression, `where` is an optional Simple boolean filter, `maxKeys`
+bounds distinct keys (default `100000`), and `fields` maps field names (not
+`key`) to reducers (`count`, `sum`, `avg`, `min`, `max`, `first`, `last`, `set`,
+`latest`).
+
+Flows read a view with the `view:<name>` action (`operation`: `get`, `list`, or
+`query` with `where`, `sort`, `limit`), or directly inside Simple expressions as
+`${view:<name>:<key>}` and `${view:<name>:<key>.<field>}` (or
+`<namespace>:<name>` for an imported view). Validation reports `view-invalid`,
+`view-unknown-step`, `view-unknown-flow` (warning), and `view-no-history`. See
+the README's [Materialized views](../README.md#materialized-views).
+
 ### The exchange of an endpoint
 
 ```text
