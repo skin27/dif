@@ -286,6 +286,18 @@ func newHermeticRuntime(p *PreparedProgram) (*Runtime, error) {
 			}
 		}
 	}
+	for _, ve := range p.resolved.Views {
+		if ve.View.Validate() != nil {
+			continue
+		}
+		sp := ve.View
+		sp.Durable = false
+		sp.Start = flowimpl.ViewStartLatest
+		if _, err := rt.views.Register(sp); err != nil {
+			rt.Close()
+			return nil, fmt.Errorf("%s: %w", ve.Origin, err)
+		}
+	}
 	return rt, nil
 }
 
