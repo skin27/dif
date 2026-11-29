@@ -652,3 +652,18 @@ func setAll(cs []change, where map[string]string) bool {
 	}
 	return found == len(where)
 }
+
+// ParseSince reads a point in time as a search takes it: how long ago, as a
+// Go duration such as 15m or 24h, or a time in RFC 3339.
+func ParseSince(s string, now time.Time) (time.Time, error) {
+	if d, err := time.ParseDuration(s); err == nil {
+		if d < 0 {
+			return time.Time{}, fmt.Errorf("history: %q is in the future", s)
+		}
+		return now.Add(-d), nil
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, nil
+	}
+	return time.Time{}, fmt.Errorf("history: %q is neither a duration such as 15m nor an RFC 3339 time", s)
+}

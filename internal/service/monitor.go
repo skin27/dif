@@ -1,15 +1,25 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"dif/api"
 	"dif/engine"
+	"dif/internal/history"
 )
+
+// historyDeadline bounds a search of the message history for /history.
+const historyDeadline = 5 * time.Second
+
+// historyMax is the most transitions /history returns.
+const historyMax = 1000
 
 func (s *Service) snapshot() (ready, started, stopping bool, flows []engine.FlowStatus) {
 	s.mu.RLock()
@@ -27,8 +37,10 @@ func (s *Service) snapshot() (ready, started, stopping bool, flows []engine.Flow
 }
 
 // Handler exposes read-only operational data, never DIL, option values or
-// message bodies (/errors does show the text of recent errors, which may
-// quote the failing system). Deploy it on a private monitoring network.
+// message bodies (/errors and /history do show the text of recent errors,
+// which may quote the failing system). /history is the message history as
+// transitions: which message was where and when, never what it held. Deploy
+// it on a private monitoring network.
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, path := range []string{"/livez", "/readyz", "/startupz"} {
@@ -52,6 +64,7 @@ func (s *Service) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(struct {
 			Channels api.ChannelStatus    `json:"channels"`
+			History  *api.HistoryStatus   `json:"history,omitempty"`
 			STOMP    *api.STOMPStatus     `json:"stomp,omitempty"`
 			Ready    bool                 `json:"ready"`
 			Started  bool                 `json:"started"`
@@ -61,8 +74,9 @@ func (s *Service) Handler() http.Handler {
 			Flows    []engine.FlowStatus  `json:"flows"`
 			Groups   []engine.GroupStatus `json:"groups,omitempty"`
 			Reload   *reloadStatus        `json:"reload,omitempty"`
-		}{s.channelStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows), s.reloadStatus()})
+		}{s.channelStatus(), s.historyStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows), s.reloadStatus()})
 	})
+	mux.HandleFunc("GET /history", s.serveHistory)
 	mux.HandleFunc("GET /errors", func(w http.ResponseWriter, r *http.Request) {
 		flow, group, last := r.URL.Query().Get("flow"), r.URL.Query().Get("group"), 0
 		if v := r.URL.Query().Get("last"); v != "" {
@@ -104,6 +118,10 @@ func (s *Service) Handler() http.Handler {
 		if stomp := s.stompStatus(); stomp != nil {
 			fmt.Fprintf(w, "# TYPE dif_stomp_connections gauge\ndif_stomp_connections %d\n", stomp.Connections)
 		}
+		if h := s.historyStatus(); h != nil {
+			fmt.Fprintf(w, "# TYPE dif_history_bytes gauge\ndif_history_bytes %d\n# TYPE dif_history_segments gauge\ndif_history_segments %d\n", h.Bytes, h.Segments)
+			fmt.Fprintf(w, "# TYPE dif_history_records_total counter\ndif_history_records_total %d\n# TYPE dif_history_dropped_total counter\ndif_history_dropped_total %d\n", h.Records, h.Dropped)
+		}
 		metrics := []struct {
 			name, kind string
 			value      func(engine.FlowStatus) string
@@ -130,6 +148,78 @@ func (s *Service) Handler() http.Handler {
 		}
 	})
 	return mux
+}
+
+// serveHistory answers GET /history: the last transitions of the message
+// history that match the query (message, correlation, flow, step, status,
+// since; last is how many, 100 by default and at most 1000), oldest first.
+// It never asks for what a transition changed, so no body or header leaves.
+func (s *Service) serveHistory(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	runtime := s.runtime
+	s.mu.RUnlock()
+	var reader *api.HistoryReader
+	if runtime != nil {
+		reader = runtime.History()
+	}
+	if reader == nil {
+		http.Error(w, "the service keeps no message history (channels.history)", http.StatusNotFound)
+		return
+	}
+	q := r.URL.Query()
+	f := api.HistoryFilter{MessageID: q.Get("message"), CorrelationID: q.Get("correlation"), Flow: q.Get("flow"), Step: q.Get("step")}
+	if v := q.Get("status"); v != "" {
+		f.Status = strings.Split(v, ",")
+	}
+	if v := q.Get("since"); v != "" {
+		since, err := history.ParseSince(v, time.Now())
+		if err != nil {
+			http.Error(w, "since must be a duration such as 15m or an RFC 3339 time", http.StatusBadRequest)
+			return
+		}
+		f.Since = since
+	}
+	last := 100
+	if v := q.Get("last"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > historyMax {
+			http.Error(w, fmt.Sprintf("last must be a number between 1 and %d", historyMax), http.StatusBadRequest)
+			return
+		}
+		last = n
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), historyDeadline)
+	defer cancel()
+	list, err := reader.Last(ctx, f, last)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, context.DeadlineExceeded) {
+			status = http.StatusGatewayTimeout
+		}
+		http.Error(w, "the history could not be searched in time; narrow the search", status)
+		return
+	}
+	if list == nil {
+		list = []api.HistoryTransition{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(list)
+}
+
+// historyStatus is nil when the service keeps no message history.
+func (s *Service) historyStatus() *api.HistoryStatus {
+	s.mu.RLock()
+	r := s.runtime
+	s.mu.RUnlock()
+	if r == nil {
+		return nil
+	}
+	status, ok := r.HistoryStatus()
+	if !ok {
+		return nil
+	}
+	return &status
 }
 
 func (s *Service) channelStatus() api.ChannelStatus {

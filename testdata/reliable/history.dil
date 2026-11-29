@@ -1,0 +1,15 @@
+# Message history: with a history block in the service configuration (see
+# history-service.json) every step of every message is a durable state
+# transition, and dif history shows what happened to a message, what a step
+# changed in it and what it looked like at any step.
+#
+# Four orders arrive. The third is refused by "charge" and fails; the others
+# are archived.
+flow history-orders(name: "Orders with a history", version: 1) {
+  timer:orders(period: 50, repeatCount: 4) as in
+    -> setheader(name: "orderId", value: "order-${body}") as key
+    -> setheader(name: "status", value: "validated") as validate
+    -> setbody(language: "simple", expression: "order ${body} for customer ${header.orderId}") as enrich
+    -> simplevalidator(expression: "${header.orderId} != 'order-3'") as charge
+    -> log(showBody: true) as archive
+}

@@ -1,0 +1,8 @@
+{
+  "files": ["testdata/reliable/history.dil"],
+  "shutdownTimeout": "10s",
+  "channels": {
+    "directory": "data/channels/history-example",
+    "history": {"retention": 604800000}
+  }
+}
