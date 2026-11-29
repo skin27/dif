@@ -438,7 +438,7 @@ func (r *Reader) scan(ctx context.Context, from Position, pre func(Position, []b
 // A frame that is cut off or damaged ends the reading there without an error:
 // in the newest segment it is what is being written.
 func (r *Reader) scanSegment(ctx context.Context, segment uint64, offset int64, pre func(Position, []byte) bool, fn func(pos, next Position, m *meta, data []byte) bool) (end int64, stopped bool, err error) {
-	f, err := os.Open(segmentPath(r.dir, segment))
+	f, err := openSegmentFile(segmentPath(r.dir, segment))
 	if err != nil {
 		return offset, false, err
 	}
@@ -476,6 +476,19 @@ func (r *Reader) scanSegment(ctx context.Context, segment uint64, offset int64, 
 	}
 }
 
+// openSegmentFile opens a segment for reading. A segment the writer is
+// deleting at this moment is waited for: it is gone a moment later, and the
+// caller then finds that it does not exist.
+func openSegmentFile(path string) (*os.File, error) {
+	for attempt := 1; ; attempt++ {
+		f, err := os.Open(path)
+		if err == nil || !beingDropped(err) || attempt == 25 {
+			return f, err
+		}
+		time.Sleep(time.Duration(attempt) * time.Millisecond)
+	}
+}
+
 // segmentFiles reads records at positions, keeping the segments it opened
 // until close.
 type segmentFiles struct {
@@ -494,7 +507,7 @@ func (s *segmentFiles) readAt(pos Position) (*meta, []byte, Position, error) {
 	f := s.files[pos.Segment]
 	if f == nil {
 		var err error
-		if f, err = os.Open(segmentPath(s.dir, pos.Segment)); err != nil {
+		if f, err = openSegmentFile(segmentPath(s.dir, pos.Segment)); err != nil {
 			if os.IsNotExist(err) {
 				if segs, lerr := listSegments(s.dir); lerr == nil && len(segs) > 0 && pos.Segment < segs[0] {
 					return nil, nil, Position{}, ErrExpired

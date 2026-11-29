@@ -466,7 +466,7 @@ func (w *Writer) Stats() Stats {
 // segmentTime returns when the segment at path was started, from its first
 // frame; the zero time if that cannot be read.
 func segmentTime(path string) time.Time {
-	f, err := os.Open(path)
+	f, err := openSegmentFile(path)
 	if err != nil {
 		return time.Time{}
 	}
