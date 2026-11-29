@@ -6,9 +6,14 @@ import (
 )
 
 // beingDropped reports whether opening a segment failed because the writer
-// is deleting it at this moment: on Windows a file that is open for deletion
-// cannot be opened by a reader that does not share deletion, as Go's do not.
+// is deleting it at this moment. On Windows that shows in two ways: while the
+// writer has the file open for deletion, a reader that does not share
+// deletion, as Go's do not, gets a sharing violation; once the deletion is
+// pending, until the last handle is closed, it gets access denied.
 func beingDropped(err error) bool {
-	const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
-	return errors.Is(err, sharingViolation)
+	const (
+		accessDenied     = syscall.Errno(5)  // ERROR_ACCESS_DENIED
+		sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
+	)
+	return errors.Is(err, sharingViolation) || errors.Is(err, accessDenied)
 }
