@@ -5,11 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"dif/engine"
 	"dif/internal/history"
 	"dif/message"
 )
@@ -324,5 +326,176 @@ flow callee {
 	st, err := r.History().Message(call.ID)
 	if err != nil || st.Message[Body] != "priced" {
 		t.Errorf("the message after the call = %v, %v", st.Message, err)
+	}
+}
+
+// checkedRecorder records as the history recorder does and then asks the
+// history for the message of the new state: it must be the message the flow
+// has. That holds only if every image a change was taken against was the
+// message of the parent state, for every kind of step.
+type checkedRecorder struct {
+	historyRecorder
+	t      *testing.T
+	reader *HistoryReader
+	seen   *atomic.Int64
+}
+
+func (c checkedRecorder) Record(tr engine.Transition) string {
+	id := c.historyRecorder.Record(tr)
+	if id == "" || tr.After == nil {
+		return id
+	}
+	c.seen.Add(1)
+	st, err := c.reader.Message(id)
+	if err != nil {
+		c.t.Errorf("%s %s %s: state %s: %v", tr.Flow.ID, tr.Status, tr.Step, id, err)
+		return id
+	}
+	got, want := st.Message.Copy(), tr.After.Copy()
+	delete(got, message.State)
+	delete(want, message.State)
+	if !reflect.DeepEqual(got, want) || len(st.Incomplete) != 0 {
+		c.t.Errorf("%s %s %s: the history has another message in state %s than the flow:\nhistory %v\n   flow %v\nincomplete %v", tr.Flow.ID, tr.Status, tr.Step, id, got, want, st.Incomplete)
+	}
+	return id
+}
+
+const historyRouters = `
+message people { body: "<persons><person><name>John</name></person><person><name>Jane</name></person></persons>" }
+
+flow taps {
+  message:people as in
+    -> setheader(name: "stage", value: "start") as mark
+    -> wiretap as tap {
+      _
+        -> setheader(name: "stage", value: "main") as main
+        -> recipient as fan {
+          _
+            -> setbody(language: "simple", expression: "upper") as upper
+          _
+            -> setbody(language: "simple", expression: "lower") as lower
+        }
+      wiretap
+        -> setheader(name: "stage", value: "tapped") as tapped
+    }
+}
+
+flow parts {
+  message:people as in
+    -> split(language: "xpath", expression: "/persons/person") as each {
+      _
+        -> setheader(name: "after", value: "split") as rest
+      split xpath "/persons/person"
+        -> setheader(name: "part", value: "yes") as part
+        -> aggregate(aggregateType: "xml") as collect
+        -> setheader(name: "aggregated", value: "yes") as done
+    }
+}
+
+flow merged {
+  message:people as in
+    -> setvar(name: "who", value: "me") as remember
+    -> splitandaggregate(language: "xpath", aggregateType: "xml") as both {
+      _
+        -> setheader(name: "after", value: "merge") as rest
+      split "/persons/person"
+        -> setheader(name: "part", value: "yes") as part
+    }
+}
+
+flow enriched {
+  message:people as in
+    -> enrich(enrichType: "override") as more {
+      _
+        -> setheader(name: "after", value: "enrich") as rest
+      enrich
+        -> setbody(language: "simple", expression: "extra") as extra
+    }
+}
+
+flow looped {
+  message:people as in
+    -> loop as rounds {
+      loop simple "3"
+        -> setheader(name: "round", value: "${header.loop.index}") as round
+      _
+        -> setheader(name: "after", value: "loop") as rest
+    }
+}
+
+flow choice {
+  message:people as in
+    -> filter(expression: "/persons/person/name = 'John'", language: "xpath") as keep
+    -> content as by {
+      when simple "${header.x} == 'never'"
+        -> setheader(name: "branch", value: "when") as first
+      otherwise
+        -> simplevalidator(expression: "${header.x} == 'never'") as refuse
+    }
+
+  on error as handler {
+    setheader(name: "handled", value: "yes") as recover
+  }
+}
+`
+
+// TestHistoryHasTheMessageOfEveryStateOfEveryRouter runs messages through
+// the routers that copy, split, gather, loop and aggregate, and checks at
+// every transition that the history can put the message together again.
+func TestHistoryHasTheMessageOfEveryStateOfEveryRouter(t *testing.T) {
+	c := historyConfig(t.TempDir())
+	c.History.SnapshotEvery = 3 // snapshots in the middle of branches too
+	r := runtimeNew(t, c)
+	flows, results := historyProgram(t, r, historyRouters)
+	var seen atomic.Int64
+	for _, f := range flows {
+		f.SetRecorder(checkedRecorder{historyRecorder{r.history}, t, r.History(), &seen})
+	}
+	want := map[string][]string{
+		"taps":     {"completed tap", "routed tap", "completed tapped", "routed fan", "completed upper", "completed lower", "exchange.completed"},
+		"parts":    {"routed each", "completed part", "completed collect", "completed done", "completed rest", "exchange.completed"},
+		"merged":   {"completed remember", "routed both", "completed part", "gathered both", "completed rest", "exchange.completed"},
+		"enriched": {"routed more", "completed extra", "gathered more", "completed rest", "exchange.completed"},
+		"looped":   {"routed rounds", "completed round", "completed rounds", "completed rest", "exchange.completed"},
+		"choice":   {"completed keep", "routed by", "failed refuse", "caught handler", "completed recover", "exchange.handled refuse"},
+	}
+	for id := range want {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, err := flows[id].Request(ctx, flows[id].NewMessage())
+		cancel()
+		if err != nil {
+			t.Fatalf("flow %s: %v", id, err)
+		}
+		select {
+		case <-results:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("flow %s: no result", id)
+		}
+	}
+	got := map[string]map[string]int{}
+	if _, err := r.History().Scan(context.Background(), HistoryPosition{}, HistoryFilter{}, func(tr HistoryTransition) bool {
+		if got[tr.Flow] == nil {
+			got[tr.Flow] = map[string]int{}
+		}
+		got[tr.Flow][strings.TrimSpace(tr.Status+" "+tr.Step)]++
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for id, lines := range want {
+		for _, line := range lines {
+			if got[id][line] == 0 {
+				t.Errorf("flow %s has no transition %q: %v", id, line, got[id])
+			}
+		}
+	}
+	if n := got["looped"]["completed round"]; n != 3 {
+		t.Errorf("the loop ran %d rounds in the history, want 3", n)
+	}
+	if n := got["parts"]["routed each"]; n < 3 {
+		t.Errorf("the split routed %d messages, want its two parts and what follows", n)
+	}
+	if seen.Load() < 40 {
+		t.Errorf("only %d states were checked", seen.Load())
 	}
 }
