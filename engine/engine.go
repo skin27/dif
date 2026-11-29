@@ -97,16 +97,30 @@ func executeWith(ctx context.Context, f *flowdef.Flow, msg message.Message, repl
 		ctx = stepdef.WithReturn(ctx, replies.returnReply)
 		replies.ctx = ctx
 	}
+	r := newRun(ctx, f, f.Source.Kind+":"+f.Source.ID, replies, stepObs, hist) // the source produced msg
+	res, err := r.flow(ctx, f, msg)
+	hist.settle(res, err) // before the sender gets the message
+	if replies != nil {
+		err = replies.deliverFinal(res, err)
+	} else {
+		err = checkOutput(ctx, f, res, err)
+	}
+	return res, err
+}
+
+// newRun returns the state of an execution of f whose trail starts with
+// first. replies, stepObs and hist may be nil.
+func newRun(ctx context.Context, f *flowdef.Flow, first string, replies *replyState, stepObs *stepObserver, hist *recording) *run {
 	dbg := DebuggerFrom(ctx)
 	var debugMu *sync.Mutex
 	if dbg != nil {
 		debugMu = &sync.Mutex{}
 	}
-	r := &run{
+	return &run{
 		ctx:      ctx,
 		flowID:   f.ID,
 		contract: f.Contract,
-		trail:    []string{f.Source.Kind + ":" + f.Source.ID},
+		trail:    []string{first},
 		errh:     f.Error,
 		matched:  f.Handlers,
 		replies:  replies,
@@ -115,17 +129,19 @@ func executeWith(ctx context.Context, f *flowdef.Flow, msg message.Message, repl
 		trace:    TraceFrom(ctx),
 		debugger: dbg,
 		debugMu:  debugMu,
-	} // the source produced msg
-	res, err := r.flow(ctx, f, msg)
-	hist.settle(res, err) // before the sender gets the message
-	if replies != nil {
-		err = replies.deliverFinal(res, err)
-	} else if err == nil && res != nil && f.Contract != nil && f.Contract.ExchangePattern == message.InOut && f.Contract.ValidateOutput != nil {
+	}
+}
+
+// checkOutput holds the outcome of an execution nobody waits for to the
+// output contract of a request-reply flow: it returns err, or the breach of
+// the contract.
+func checkOutput(ctx context.Context, f *flowdef.Flow, res *Result, err error) error {
+	if err == nil && res != nil && f.Contract != nil && f.Contract.ExchangePattern == message.InOut && f.Contract.ValidateOutput != nil {
 		if verr := f.Contract.ValidateOutput(ctx, res.Message); verr != nil {
-			err = &flowdef.ContractError{Service: f.Contract.Name, Kind: "output", Reason: verr.Error()}
+			return &flowdef.ContractError{Service: f.Contract.Name, Kind: "output", Reason: verr.Error()}
 		}
 	}
-	return res, err
+	return err
 }
 
 // flow passes msg from the source of f to the end of its flow.
@@ -134,6 +150,7 @@ func (r *run) flow(ctx context.Context, f *flowdef.Flow, msg message.Message) (*
 	wire := msg[message.WireHeaders] == true
 	delete(msg, message.WireHeaders)
 	delete(msg, message.ExchangePattern) // the pattern of an exchange in another flow
+	delete(msg, message.Redelivery)      // of the delivery, not of the message
 	msg.ClearVars()                      // flow-scoped variables never cross flow boundaries
 	msg[message.OriginalBody] = msg[message.Body]
 	if hasOriginalMessageHandler(f) {
@@ -145,7 +162,11 @@ func (r *run) flow(ctx context.Context, f *flowdef.Flow, msg message.Message) (*
 		addTrail(msg, "flow:"+f.ID)
 	}
 	enter(msg, f.Source.Kind, f.Source.ID)
-	r.hist.begin(f.Source, StatusReceived, msg)
+	if r.first != nil { // a replay that enters at the source
+		r.hist.beginAt(f.Source, r.first.status, -1, r.first.note, msg)
+	} else {
+		r.hist.begin(f.Source, StatusReceived, msg)
+	}
 
 	n, err := nextStep(f.Source)
 	if err != nil {
@@ -228,22 +249,7 @@ func release(ctx context.Context, f *flowdef.Flow, at *flowdef.Node, msg message
 func releaseWith(ctx context.Context, f *flowdef.Flow, at *flowdef.Node, msg message.Message, stepObs *stepObserver, hist *recording) (*Result, error) {
 	msg.EnsureIdentity()
 	delete(msg, message.ExchangePattern) // the sender of the messages it comes from is not waiting for it
-	dbg := DebuggerFrom(ctx)
-	var debugMu *sync.Mutex
-	if dbg != nil {
-		debugMu = &sync.Mutex{}
-	}
-	r := &run{
-		flowID:   f.ID,
-		trail:    []string{at.Kind + ":" + at.ID},
-		errh:     f.Error,
-		matched:  f.Handlers,
-		stepObs:  stepObs,
-		hist:     hist,
-		trace:    TraceFrom(ctx),
-		debugger: dbg,
-		debugMu:  debugMu,
-	}
+	r := newRun(ctx, f, at.Kind+":"+at.ID, nil, stepObs, hist)
 	if hasOriginalMessageHandler(f) {
 		r.origBody = snapshotValue(msg[message.Body])
 		r.origHeaders = snapshotUserHeaders(msg)
@@ -261,29 +267,52 @@ func (r *run) released(ctx context.Context, at *flowdef.Node, msg message.Messag
 	if err != nil {
 		return nil, err
 	}
+	return r.along(ctx, at, 0, n, msg, false)
+}
+
+// along passes msg, which left step via along its outbound link, through
+// step n and the steps after it. n is nil when the path ends at via, and via
+// is nil when no link leads to n: it starts an error route or an observer
+// chain. The link is checked first; its failure is that of via. bare runs
+// the path as one in an error route or an observer chain is run: a failure is
+// the outcome, and no error handler takes it.
+func (r *run) along(ctx context.Context, via *flowdef.Node, link int, n *flowdef.Node, msg message.Message, bare bool) (*Result, error) {
 	start := time.Now()
-	if n != nil {
-		if lerr := validateLink(ctx, at, 0, msg); lerr != nil {
-			releaseErr := &StepError{
-				Step:     at.ID,
+	if n != nil && via != nil {
+		if lerr := validateLink(ctx, via, link, msg); lerr != nil {
+			linkErr := &StepError{
+				Step:     via.ID,
 				Message:  msg,
 				Err:      lerr,
-				URI:      at.URI,
+				URI:      via.URI,
 				Attempts: 1,
 			}
-			r.hist.step(at, StatusFailed, nil, msg, false, false, 0, lerr, 1)
-			handled, unhandled, herr := r.handle(ctx, releaseErr)
+			r.hist.step(via, StatusFailed, nil, msg, false, r.detached, 0, lerr, 1)
+			if bare {
+				return nil, linkErr
+			}
+			handled, unhandled, herr := r.handle(ctx, linkErr)
 			if herr != nil {
 				return nil, herr
 			}
-			res := &Result{Message: handled, Trail: r.trail, Duration: time.Since(start), Err: releaseErr}
+			res := &Result{Message: handled, Trail: r.trail, Duration: time.Since(start), Err: linkErr}
 			if unhandled {
-				return res, releaseErr
+				return res, linkErr
 			}
 			return res, nil
 		}
 	}
-	return r.finish(ctx, start, n, msg)
+	if !bare {
+		return r.finish(ctx, start, n, msg)
+	}
+	if n != nil {
+		out, err := r.path(ctx, n, msg)
+		if err != nil {
+			return nil, err
+		}
+		msg = out
+	}
+	return &Result{Message: msg, Trail: r.trail, Duration: time.Since(start)}, nil
 }
 
 // releasers returns the steps of f whose processors are stepdef.Releasers.
@@ -336,6 +365,7 @@ type run struct {
 	origBody    any                     // entry body snapshot when a handler uses UseOriginalMessage
 	origHeaders map[string]any          // entry user headers snapshot when a handler uses UseOriginalMessage
 	hasOrig     bool
+	first       *firstState // set: the execution starts with a replay or a resume, not with a received message
 }
 
 func hasOriginalMessageHandler(f *flowdef.Flow) bool {

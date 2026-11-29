@@ -116,7 +116,7 @@ func (h historyRecorder) Record(t engine.Transition) string {
 		Exec: t.Exec, Parent: t.Parent, Joins: t.Joins,
 		Step: t.Step, Kind: t.Kind, Scheme: scheme, Link: t.Link, Status: t.Status,
 		Time: t.Time, Duration: t.Duration,
-		Error: t.Error, ErrorClass: t.ErrorClass, Handler: t.Handler, Attempts: t.Attempts, Detached: t.Detached,
+		Error: t.Error, ErrorClass: t.ErrorClass, Handler: t.Handler, Attempts: t.Attempts, Detached: t.Detached, Note: t.Note,
 		Before: t.Before, After: t.After, Full: t.Full,
 		MessageID: t.MessageID, CorrelationID: t.CorrelationID, TraceID: t.TraceID,
 	}

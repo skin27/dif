@@ -278,7 +278,22 @@ func (v historyView) timeline(messageID string, list []api.HistoryTransition, st
 // detail says what a transition did, on one line.
 func (v historyView) detail(tr api.HistoryTransition, bodies map[string]int64) string {
 	var parts []string
-	if tr.Link >= 0 {
+	switch {
+	case tr.Status == history.StatusReplayed || tr.Status == history.StatusResumed:
+		// The first transition of an execution that continues another one:
+		// at the step, or (link 0) after it, from the state that is its parent.
+		from := "from state " + tr.Parent
+		if tr.Parent == "" {
+			from = "from a message without a state"
+		}
+		if tr.Link >= 0 {
+			from = "after the step, " + from
+		}
+		parts = append(parts, from)
+		if tr.Note != "" {
+			parts = append(parts, tr.Note)
+		}
+	case tr.Link >= 0:
 		parts = append(parts, fmt.Sprintf("link %d", tr.Link))
 	}
 	if tr.Status == history.StatusCaught && tr.Handler != "" {
@@ -505,5 +520,6 @@ func readableMessage(m api.Message, all bool) map[string]any {
 // historyStatuses are the statuses of a transition, for completion.
 var historyStatuses = []string{
 	history.StatusReceived, history.StatusReleased, history.StatusCompleted, history.StatusRouted, history.StatusGathered,
-	history.StatusFailed, history.StatusCaught, history.StatusExchangeCompleted, history.StatusExchangeHandled, history.StatusExchangeFailed,
+	history.StatusFailed, history.StatusCaught, history.StatusReplayed, history.StatusResumed,
+	history.StatusExchangeCompleted, history.StatusExchangeHandled, history.StatusExchangeFailed,
 }

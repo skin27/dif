@@ -400,10 +400,79 @@ func TestOutputStatuses(t *testing.T) {
 		{StatusReceived, "source", true}, {StatusReleased, "router", true}, {StatusRouted, "router", true},
 		{StatusCompleted, "action", true}, {StatusCompleted, "sink", true}, {StatusCompleted, "router", false},
 		{StatusGathered, "router", false}, {StatusFailed, "action", false}, {StatusCaught, "error", false}, {StatusExchangeCompleted, "", false},
+		{StatusReplayed, "action", false}, {StatusResumed, "action", false},
 	} {
 		if got := (Transition{Status: tt.status, Kind: tt.kind}).Output(); got != tt.want {
 			t.Errorf("Output of %s at a %s = %v, want %v", tt.status, tt.kind, got, tt.want)
 		}
+	}
+}
+
+// TestReplayIsABranch: an execution that a replay starts has its own id, a
+// first transition whose parent is a state of the execution it continues,
+// and a note; the timeline of the message has both executions, and the
+// message at the replayed state is what was recorded there.
+func TestReplayIsABranch(t *testing.T) {
+	w := openWriter(t, t.TempDir(), Options{})
+	m := message.New("order")
+	m["approved"] = "no"
+	s := newSim(t, w, "orders", m)
+	charged := s.step("charge", func(m message.Message) { m["charged"] = "yes" })
+	before := s.msg.Copy()
+	failed := w.Append(Entry{Exec: s.exec, Parent: charged, Flow: "orders", Step: "approve", Kind: "action", Link: -1, Status: StatusFailed,
+		Time: time.Now(), Error: "not approved", Attempts: 1, Before: before, After: s.msg})
+	s.stamp(failed)
+	s.end(StatusExchangeFailed)
+
+	// The replay: the message as it was after charge, with a header changed.
+	r := w.Reader()
+	st, err := r.Message(charged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay := st.Message
+	replay["approved"] = "yes"
+	first := w.Append(Entry{Parent: charged, Flow: "orders", Step: "approve", Kind: "action", Link: -1, Status: StatusReplayed,
+		Note: "replay of a failure at approve; set approved", Time: time.Now(), After: replay, Full: true})
+	replay[message.State] = first
+	done := replay.Copy()
+	done["archived"] = "yes"
+	last := w.Append(Entry{Exec: first, Parent: first, Flow: "orders", Step: "approve", Kind: "action", Link: -1, Status: StatusCompleted,
+		Time: time.Now(), Attempts: 1, Before: replay, After: done})
+	w.Append(Entry{Exec: first, Parent: last, Flow: "orders", Link: -1, Status: StatusExchangeCompleted, Time: time.Now(),
+		MessageID: text(m, message.MessageID), Commit: true})
+
+	timeline, err := r.Timeline(context.Background(), Filter{MessageID: text(m, message.MessageID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, tr := range timeline {
+		got = append(got, tr.Status+"@"+tr.Exec)
+	}
+	want := []string{"received@" + s.exec, "completed@" + s.exec, "failed@" + s.exec, "exchange.failed@" + s.exec,
+		"replayed@" + first, "completed@" + first, "exchange.completed@" + first}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("timeline = %v\nwant %v", got, want)
+	}
+	tr := timeline[4]
+	if tr.ID != first || tr.Parent != charged || tr.Note != "replay of a failure at approve; set approved" || !tr.Snapshot || tr.Output() || tr.End() {
+		t.Errorf("the replayed transition = %+v", tr)
+	}
+	if st, err := r.Message(last); err != nil || st.Message["approved"] != "yes" || st.Message["charged"] != "yes" || st.Message["archived"] != "yes" {
+		t.Errorf("the message after the replay = %v, %v", st.Message, err)
+	}
+	// Nothing of the first execution changed.
+	if st, err := r.Message(failed); err != nil || st.Message["approved"] != "no" {
+		t.Errorf("the failed state = %v, %v", st.Message, err)
+	}
+	// The outputs of step approve: the replayed transition is not one of them.
+	var outputs []string
+	if _, err := r.Outputs(context.Background(), "orders", "approve", Position{}, func(tr Transition, _ State) bool {
+		outputs = append(outputs, tr.Status)
+		return true
+	}); err != nil || !reflect.DeepEqual(outputs, []string{"completed"}) {
+		t.Errorf("outputs of approve = %v, %v; want the one completed transition", outputs, err)
 	}
 }
 

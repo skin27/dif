@@ -58,6 +58,9 @@ type Transition struct {
 	Handler    string `json:"handler,omitempty"`
 	Attempts   int    `json:"attempts,omitempty"`
 	Detached   bool   `json:"detached,omitempty"`
+	// Note, of a replayed or resumed transition: why the message continues
+	// here and the keys a replay changed, never a value.
+	Note string `json:"note,omitempty"`
 	// Snapshot: the record holds the whole message, not what changed.
 	Snapshot bool `json:"snapshot,omitempty"`
 
@@ -74,7 +77,9 @@ type Transition struct {
 
 // Output reports whether the transition is a message leaving its step: a
 // message received at the source or released by a step, a step that is not a
-// router completing, or a router sending a message along a link.
+// router completing, or a router sending a message along a link. A replayed
+// or resumed transition is not: the message is put back where it was, and
+// what left the step then is already an output of the execution it was in.
 func (t Transition) Output() bool {
 	switch t.Status {
 	case StatusReceived, StatusReleased, StatusRouted:
@@ -543,7 +548,7 @@ func transitionOf(pos, next Position, m *meta, data []byte, withChanges bool) (T
 		MessageID: m.Message, CorrelationID: m.Corr, CausationID: m.Cause, TraceID: m.Trace,
 		Flow: m.Flow, Version: m.Version, Step: m.Step, Kind: m.Kind, Scheme: m.Scheme, Link: -1, Status: m.Status,
 		Time: time.Unix(0, m.Time), Duration: time.Duration(m.Duration),
-		Error: m.Error, ErrorClass: m.Class, Handler: m.Handler, Attempts: m.Attempts, Detached: m.Detached,
+		Error: m.Error, ErrorClass: m.Class, Handler: m.Handler, Attempts: m.Attempts, Detached: m.Detached, Note: m.Note,
 		Snapshot: m.Full, Position: pos, Next: next,
 	}
 	if t.Exec == "" {

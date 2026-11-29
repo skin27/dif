@@ -78,7 +78,9 @@ type envelope struct {
 	reply    func(message.Message, error)
 	release  func()
 	complete func(error) error
-	from     *flowdef.Node // set: msg enters the flow after this step, which released it; else at the source
+	from     *flowdef.Node        // set: msg enters the flow after this step, which released it; else at the source
+	entry    *entry               // set: msg enters the flow there, as a replay; see Replay
+	done     func(*Result, error) // gets the outcome when the message is done; nil if nobody asked
 }
 
 // ID returns the flow's id.
@@ -394,11 +396,14 @@ func (r *Runner) Request(ctx context.Context, m message.Message) (message.Messag
 }
 
 // send hands e to the running flow, waiting until the flow takes it or ctx is done.
-func (r *Runner) send(ctx context.Context, e envelope) error {
+func (r *Runner) send(ctx context.Context, e envelope) error { return r.sendAs(ctx, e, "send") }
+
+// sendAs is send for what its errors call action, such as "replay".
+func (r *Runner) sendAs(ctx context.Context, e envelope, action string) error {
 	r.mu.Lock()
 	if r.state != Started || !r.accepting {
 		defer r.mu.Unlock()
-		return r.invalid("send")
+		return r.invalid(action)
 	}
 	runCtx := r.ctx
 	r.mu.Unlock()
@@ -409,10 +414,10 @@ func (r *Runner) send(ctx context.Context, e envelope) error {
 		return nil
 	case <-runCtx.Done():
 		e.release()
-		return fmt.Errorf("cannot send: flow is stopping")
+		return fmt.Errorf("cannot %s: flow is stopping", action)
 	case <-ctx.Done():
 		e.release()
-		return fmt.Errorf("cannot send: %w", ctx.Err())
+		return fmt.Errorf("cannot %s: %w", action, ctx.Err())
 	}
 }
 
@@ -650,9 +655,12 @@ func (r *Runner) processEnvelope(sourceCtx, msgCtx context.Context, e envelope) 
 		}
 	}
 	hist := newRecording(r.recorder.Load(), r.flow) // nil without a recorder
-	if e.from != nil {
+	switch {
+	case e.entry != nil:
+		res, err = runFrom(msgCtx, r.flow, e.entry, e.msg, stepObs, hist)
+	case e.from != nil:
 		res, err = releaseWith(msgCtx, r.flow, e.from, e.msg, stepObs, hist)
-	} else {
+	default:
 		res, err = executeWith(msgCtx, r.flow, e.msg, e.reply, stepObs, hist) // replies to the sender
 	}
 	if err != nil && msgCtx.Err() != nil {
@@ -699,6 +707,9 @@ func (r *Runner) finishEnvelope(sourceCtx context.Context, e envelope, started t
 	r.inFlight.Add(-1)
 	if e.release != nil {
 		e.release()
+	}
+	if e.done != nil {
+		e.done(res, err) // last: who waits finds the flow as it is after the message
 	}
 }
 

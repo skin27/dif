@@ -36,6 +36,8 @@ const (
 	StatusGathered  = "gathered"
 	StatusFailed    = "failed"
 	StatusCaught    = "caught"
+	StatusReplayed  = "replayed" // the first state of an execution that a replay started
+	StatusResumed   = "resumed"  // the first state of an execution that continues one before it
 
 	StatusExchangeCompleted = "exchange.completed"
 	StatusExchangeHandled   = "exchange.handled"
@@ -78,6 +80,7 @@ type meta struct {
 	Handler  string   `json:"h,omitempty"`
 	Attempts int      `json:"a,omitempty"`
 	Detached bool     `json:"dt,omitempty"`
+	Note     string   `json:"nt,omitempty"` // of a replayed or resumed transition: why, and which keys were changed
 	Full     bool     `json:"full,omitempty"`
 	Depth    int      `json:"dp,omitempty"` // changes since the last snapshot; the third part of the state id
 
