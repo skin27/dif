@@ -25,8 +25,10 @@ type flowProperties struct {
 	functions                              *mapping.Functions
 
 	// stores are the stores ${store:...} may read, by the names the flow uses;
+	// views are the views ${view:...} may read, by the names the flow uses;
 	// nil when the flow was made without a loader. channels is the runtime they are in.
 	stores   map[string]stepdef.Store
+	views    map[string]stepdef.View
 	channels *Channels
 }
 
@@ -35,13 +37,42 @@ func flowOf(p stepdef.Params) *flowProperties {
 	f, _ := p[FlowRuntimeKey].(*flowdef.Flow)
 	functions, _ := p[mapping.FunctionsBindingKey].(*mapping.Functions)
 	stores, _ := declaredStores(p)
+	views, _ := declaredViews(p)
 	if f == nil {
-		if functions == nil && stores == nil {
+		if functions == nil && stores == nil && views == nil {
 			return nil
 		}
-		return &flowProperties{functions: functions, stores: stores, channels: channelRuntime(p)}
+		return &flowProperties{functions: functions, stores: stores, views: views, channels: channelRuntime(p)}
 	}
-	return &flowProperties{id: f.ID, name: f.Name, version: f.Version, tenant: f.Tenant, environment: f.Environment, functions: functions, stores: stores, channels: channelRuntime(p)}
+	return &flowProperties{id: f.ID, name: f.Name, version: f.Version, tenant: f.Tenant, environment: f.Environment, functions: functions, stores: stores, views: views, channels: channelRuntime(p)}
+}
+
+// CompileSimpleValue compiles a Simple value expression into a concurrent-safe
+// evaluator returning plain Go values.
+func CompileSimpleValue(expr string) (func(context.Context, message.Message) (any, error), error) {
+	x, err := compileExpressionIn(nil, "simple", expr)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, m message.Message) (any, error) {
+		v, err := x.value(m, ctx)
+		if err != nil {
+			return nil, err
+		}
+		return plainValue(v), nil
+	}, nil
+}
+
+// CompileSimpleBool compiles a Simple boolean predicate expression into a
+// concurrent-safe evaluator.
+func CompileSimpleBool(expr string) (func(context.Context, message.Message) (bool, error), error) {
+	p, err := compilePredicate("simple", expr)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, m message.Message) (bool, error) {
+		return p(m, ctx)
+	}, nil
 }
 
 // CompilePartitionKey compiles a flow's partitionBy Simple expression into a

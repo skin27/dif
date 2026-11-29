@@ -93,6 +93,7 @@ var stepCapabilities = map[string]func(stepdef.Params) []stepdef.Capability{
 	"gettenantvariable/action":    none,
 	"removetenantvariable/action": none,
 	"store/action":                none,
+	"view/action":                 none,
 	"setcookie/action":            none,
 	"removecookie/action":         none,
 	"setoneway/action":            none,

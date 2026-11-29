@@ -52,6 +52,9 @@ func (c *compiler) reference(b *block, ref string) (evalFn, error) {
 	if rest, ok := strings.CutPrefix(ref, "store:"); ok {
 		return c.storeReference(b, rest)
 	}
+	if rest, ok := strings.CutPrefix(ref, "view:"); ok {
+		return c.viewReference(b, rest)
+	}
 
 	// ${variable:group:<id>:MetaData.FlowVersion}: what the platform knows of the flow.
 	if rest, ok := strings.CutPrefix(ref, "variable:group:"); ok {

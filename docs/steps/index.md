@@ -140,6 +140,7 @@ Every other step: more protocols, formats and patterns.
 | - | [sql](sql.md) | action | Runs an SQL statement on a database |
 | - | [sql2](sql2.md) | action | Runs an SQL statement with parameters on a database that dil.core.connections defines |
 | - | [store](store.md) | action | Gets, puts or removes an entry of a store that dil.core.stores declares (store:&lt;name&gt;) |
+| - | [view](view.md) | action | Reads rows from a declarative materialized view declared in dil.core.views (view:&lt;name&gt;) |
 | - | [wastebin](wastebin.md) | router | Drops the message; as an action, the steps after it never get it |
 | - | [wastebin](wastebin.md) | sink | Drops the message; as an action, the steps after it never get it |
 | - | [xmlvalidator](xmlvalidator.md) | action | Validates an XML body against an XML Schema (XSD 1.0 and 1.1), a DIL resource (xmlvalidator:ref:&lt;name&gt;) or a file |

@@ -3,6 +3,7 @@ package impl
 import (
 	"context"
 	"log"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -27,17 +28,28 @@ var liveCapacity = channels.DefaultCapacity
 // full the message is dropped for that subscription, and counted. The flow
 // that is listened to never waits and never fails because of a subscriber.
 type Taps struct {
-	index atomic.Pointer[tapIndex] // nil: no live subscription at all
+	index atomic.Pointer[tapIndex] // nil: no live subscription or listener at all
 
-	mu      sync.Mutex
-	subs    []*liveSubscription
-	dropped atomic.Int64
-	logged  sync.Once
+	mu        sync.Mutex
+	subs      []*liveSubscription
+	listeners []*liveListener
+	dropped   atomic.Int64
+	logged    sync.Once
 }
 
-// tapIndex holds the live subscriptions by flow and step. It is never
-// changed: subscribing and unsubscribing make a new one.
-type tapIndex map[string]map[string][]*liveSubscription
+type tapBucket struct {
+	subs      []*liveSubscription
+	listeners []*liveListener
+}
+
+// tapIndex holds the live subscriptions and listeners by flow and step. It is
+// never changed: subscribing and unsubscribing make a new one.
+type tapIndex map[string]map[string]*tapBucket
+
+type liveListener struct {
+	flow, step, status string
+	fn                 func(stepdef.NodeRecord)
+}
 
 // liveSubscription is a live subscription that runs: a buffer the tap fills
 // and the source empties.
@@ -56,19 +68,27 @@ type liveItem struct {
 	release func()
 }
 
-// Wants reports whether a live subscription listens to step of flow.
+// Wants reports whether a live subscription or listener listens to step of flow.
 func (t *Taps) Wants(flow, step string) bool {
 	ix := t.index.Load()
-	return ix != nil && len((*ix)[flow][step]) > 0
+	if ix == nil {
+		return false
+	}
+	b := (*ix)[flow][step]
+	return b != nil && (len(b.subs) > 0 || len(b.listeners) > 0)
 }
 
 // Emit offers m, as it left step n of f with status (or failed there with
-// err), to the live subscriptions of that step: each gets a message of its
-// own. status is that of the engine's transition; failed is a failure, and
-// every other one a message that left the step.
+// err), to the live subscriptions and listeners of that step: each gets a
+// message of its own. status is that of the engine's transition; failed is a
+// failure, and every other one a message that left the step.
 func (t *Taps) Emit(f *flowdef.Flow, n *flowdef.Node, status string, link int, m message.Message, err error, at time.Time) {
 	ix := t.index.Load()
 	if ix == nil {
+		return
+	}
+	b := (*ix)[f.ID][n.ID]
+	if b == nil {
 		return
 	}
 	rec := stepdef.NodeRecord{Flow: f.ID, Step: n.ID, Status: stepdef.NodeCompleted, Link: link, Time: at, Message: m}
@@ -78,7 +98,7 @@ func (t *Taps) Emit(f *flowdef.Flow, n *flowdef.Node, status string, link int, m
 			rec.Error, rec.ErrorClass = shortError(err), errorClassOf(err)
 		}
 	}
-	for _, s := range (*ix)[f.ID][n.ID] {
+	for _, s := range b.subs {
 		if s.sub.Status != stepdef.NodeAny && s.sub.Status != rec.Status {
 			continue
 		}
@@ -88,6 +108,38 @@ func (t *Taps) Emit(f *flowdef.Flow, n *flowdef.Node, status string, link int, m
 				log.Printf("subscriptions: a live subscription of flow %s to %s is full (%d messages): messages are dropped for it; the count is droppedTaps in /status", s.flow, s.sub.Node(), cap(s.items))
 			})
 		}
+	}
+	for _, l := range b.listeners {
+		if l.status != stepdef.NodeAny && l.status != rec.Status {
+			continue
+		}
+		cp := rec
+		if m != nil {
+			cp.Message = maps.Clone(m)
+		}
+		l.fn(cp)
+	}
+}
+
+// Listen registers an in-process callback (such as a live materialized view)
+// for messages matching flow, step and status, returning an unsubscribe func.
+func (t *Taps) Listen(flow, step, status string, fn func(stepdef.NodeRecord)) func() {
+	if status == "" {
+		status = stepdef.NodeCompleted
+	}
+	l := &liveListener{flow: flow, step: step, status: status, fn: fn}
+	t.mu.Lock()
+	t.listeners = append(t.listeners, l)
+	t.reindex()
+	t.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			t.mu.Lock()
+			t.listeners = slices.DeleteFunc(t.listeners, func(x *liveListener) bool { return x == l })
+			t.reindex()
+			t.mu.Unlock()
+		})
 	}
 }
 
@@ -141,20 +193,33 @@ func (t *Taps) unsubscribe(s *liveSubscription) {
 	}
 }
 
-// reindex publishes the index of t.subs; t.mu must be held.
+// reindex publishes the index of t.subs and t.listeners; t.mu must be held.
 func (t *Taps) reindex() {
-	if len(t.subs) == 0 {
+	if len(t.subs) == 0 && len(t.listeners) == 0 {
 		t.index.Store(nil)
 		return
 	}
 	ix := tapIndex{}
-	for _, s := range t.subs {
-		steps := ix[s.sub.Flow]
+	bucket := func(flow, step string) *tapBucket {
+		steps := ix[flow]
 		if steps == nil {
-			steps = map[string][]*liveSubscription{}
-			ix[s.sub.Flow] = steps
+			steps = map[string]*tapBucket{}
+			ix[flow] = steps
 		}
-		steps[s.sub.Step] = append(steps[s.sub.Step], s)
+		b := steps[step]
+		if b == nil {
+			b = &tapBucket{}
+			steps[step] = b
+		}
+		return b
+	}
+	for _, s := range t.subs {
+		b := bucket(s.sub.Flow, s.sub.Step)
+		b.subs = append(b.subs, s)
+	}
+	for _, l := range t.listeners {
+		b := bucket(l.flow, l.step)
+		b.listeners = append(b.listeners, l)
 	}
 	t.index.Store(&ix)
 }
