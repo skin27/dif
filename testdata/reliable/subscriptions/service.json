@@ -1,0 +1,16 @@
+{
+  "files": [
+    "testdata/reliable/subscriptions/orders.dil",
+    "testdata/reliable/subscriptions/audit.dil",
+    "testdata/reliable/subscriptions/charge-alerts.dil"
+  ],
+  "monitorAddress": "127.0.0.1:9090",
+  "shutdownTimeout": "10s",
+  "channels": {
+    "directory": "data/channels/subscriptions-example",
+    "idempotency": {
+      "audit": {"durable": true, "retention": 604800000}
+    },
+    "history": {"retention": 604800000}
+  }
+}

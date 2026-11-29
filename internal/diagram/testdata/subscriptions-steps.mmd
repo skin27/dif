@@ -1,0 +1,62 @@
+flowchart TB
+  subgraph f_orders["orders"]
+    direction LR
+    f1_s_in(["in<br/>timer"])
+    f1_s_last["last<br/>store"]
+    f1_s_next["next<br/>setheader"]
+    f1_s_count["count<br/>store"]
+    f1_s_key["key<br/>setheader"]
+    f1_s_customer["customer<br/>setheader"]
+    f1_s_amount["amount<br/>setheader"]
+    f1_s_enrich["enrich<br/>setbody"]
+    f1_s_charge["charge<br/>simplevalidator"]
+    f1_s_archive[["archive<br/>log"]]
+    f1_s_in --> f1_s_last
+    f1_s_last --> f1_s_next
+    f1_s_next --> f1_s_count
+    f1_s_count --> f1_s_key
+    f1_s_key --> f1_s_customer
+    f1_s_customer --> f1_s_amount
+    f1_s_amount --> f1_s_enrich
+    f1_s_enrich --> f1_s_charge
+    f1_s_charge --> f1_s_archive
+  end
+  subgraph f_audit["audit"]
+    direction LR
+    f2_s_in(["in<br/>subscribe"])
+    f2_s_once["once<br/>idempotent"]
+    f2_s_line["line<br/>setbody"]
+    f2_s_write[["write<br/>file"]]
+    f2_s_in --> f2_s_once
+    f2_s_once --> f2_s_line
+    f2_s_line --> f2_s_write
+  end
+  subgraph f_charge_alerts["charge-alerts"]
+    direction LR
+    f3_s_in(["in<br/>subscribe"])
+    f3_s_text["text<br/>setbody"]
+    f3_s_alert[["alert<br/>log"]]
+    f3_s_in --> f3_s_text
+    f3_s_text --> f3_s_alert
+  end
+  subgraph f_customer_totals["customer-totals"]
+    direction LR
+    f4_s_in(["in<br/>subscribe"])
+    f4_s_current["current<br/>store"]
+    f4_s_add["add<br/>setheader"]
+    f4_s_save["save<br/>store"]
+    f4_s_name["name<br/>setheader"]
+    f4_s_line["line<br/>setbody"]
+    f4_s_updated["updated<br/>log"]
+    f4_s_write[["write<br/>file"]]
+    f4_s_in --> f4_s_current
+    f4_s_current --> f4_s_add
+    f4_s_add --> f4_s_save
+    f4_s_save --> f4_s_name
+    f4_s_name --> f4_s_line
+    f4_s_line --> f4_s_updated
+    f4_s_updated --> f4_s_write
+  end
+  f1_s_enrich -.->|"subscribe"| f2_s_in
+  f1_s_charge -.->|"subscribe (failed)"| f3_s_in
+  f1_s_charge -.->|"subscribe"| f4_s_in

@@ -33,6 +33,7 @@ var stepCapabilities = map[string]func(stepdef.Params) []stepdef.Capability{
 	"reply/source":       none,
 	"topic/source":       none,
 	"event/source":       none,
+	"subscribe/source":   none, // the message history it may read is the service's, as a durable queue's journal
 	"flowlink/source":    none,
 	"service/source":     none,
 	"file/source":        fileDir(stepdef.FSRead, stepdef.FSWrite), // consumed files are moved or deleted

@@ -133,7 +133,7 @@ func recorded(f *flowdef.Flow, msg message.Message) (*memRecorder, *Result, erro
 	mem := &memRecorder{}
 	hist := &recording{rec: mem, flow: f}
 	started := time.Now()
-	res, err := executeWith(context.Background(), f, msg, nil, nil, hist)
+	res, err := executeWith(context.Background(), f, msg, nil, nil, hist, nil)
 	hist.end(res, err, started)
 	return mem, res, err
 }
@@ -645,7 +645,7 @@ func TestRecorderThatStoresNothing(t *testing.T) {
 	f := linear(&ran, nil)
 	mem := &memRecorder{off: true}
 	hist := &recording{rec: mem, flow: f}
-	res, err := executeWith(context.Background(), f, message.New("x"), nil, nil, hist)
+	res, err := executeWith(context.Background(), f, message.New("x"), nil, nil, hist, nil)
 	hist.end(res, err, time.Now())
 	if err != nil || len(ran) != 2 {
 		t.Fatalf("the flow did not run: %v, %v", ran, err)
@@ -746,7 +746,7 @@ func BenchmarkPathHistoryOn(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		started := time.Now()
 		hist := newRecording(ref, f)
-		res, err := executeWith(ctx, f, benchMessage(), nil, nil, hist)
+		res, err := executeWith(ctx, f, benchMessage(), nil, nil, hist, nil)
 		if err != nil {
 			b.Fatal(err)
 		}

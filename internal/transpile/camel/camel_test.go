@@ -432,6 +432,35 @@ flow unsupported-demo(headers: "scoped", partitionBy: "${header.tenant}") {
 	}
 }
 
+// TestSubscribeSourceIsNotExported: Camel has nothing like a subscription to
+// a step of another route; strict export says so.
+func TestSubscribeSourceIsNotExported(t *testing.T) {
+	src := `
+flow orders {
+  queue:in as in
+    -> setheader(name: "status", language: "constant", value: "new") as enrich
+    -> queue:out as out
+}
+
+flow watch {
+  subscribe:orders/enrich(name: "watch") as in
+    -> log as seen
+}
+`
+	res, err := prepareAndExport(t, "subscribe.dil", src, camel.Options{Format: camel.FormatYAML})
+	if err != nil {
+		t.Fatalf("non-strict export failed: %v", err)
+	}
+	assertValidYAML(t, res.Text)
+	if !hasWarning(res.Warnings, camel.CodeUnsupportedStep) || !strings.Contains(res.Text, `UNSUPPORTED DIF source "in" (subscribe)`) {
+		t.Errorf("want an unsupported-step warning and a comment for the subscribe source:\n%+v\n%s", res.Warnings, res.Text)
+	}
+	_, err = prepareAndExport(t, "subscribe.dil", src, camel.Options{Format: camel.FormatYAML, Strict: true})
+	if err == nil || !strings.Contains(err.Error(), "strict export failed") || !strings.Contains(err.Error(), "subscribe source") || !strings.Contains(err.Error(), "wireTap") {
+		t.Fatalf("expected strict mode to refuse the subscribe source, got %v", err)
+	}
+}
+
 func TestStaticValidationBlocksExport(t *testing.T) {
 	// xmltojson produces JSON; declaring -[xml]-> triggers a flowcheck link-format-mismatch error.
 	badFlow := `

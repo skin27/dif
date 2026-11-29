@@ -63,6 +63,7 @@ type Runner struct {
 
 	observer atomic.Pointer[observerRef] // receives the flow's events; nil: none
 	recorder atomic.Pointer[recorderRef] // records the transitions of its messages; nil: no history
+	tap      atomic.Pointer[tapRef]      // receives what leaves its steps; nil: nobody can subscribe
 
 	checkpointer atomic.Pointer[checkpointerRef] // knows how far a redelivered message got; nil: it starts again
 }
@@ -657,15 +658,16 @@ func (r *Runner) processEnvelope(sourceCtx, msgCtx context.Context, e envelope) 
 		}
 	}
 	hist := newRecording(r.recorder.Load(), r.flow) // nil without a recorder
+	tap := r.tap.Load()                             // nil without a tap
 	switch {
 	case e.entry != nil:
-		res, err = runFrom(msgCtx, r.flow, e.entry, e.msg, stepObs, hist)
+		res, err = runFrom(msgCtx, r.flow, e.entry, e.msg, stepObs, hist, tap)
 	case e.from != nil:
-		res, err = releaseWith(msgCtx, r.flow, e.from, e.msg, stepObs, hist)
+		res, err = releaseWith(msgCtx, r.flow, e.from, e.msg, stepObs, hist, tap)
 	default:
 		var resumed bool
-		if res, err, resumed = r.resumeDelivery(msgCtx, e, stepObs, hist); !resumed {
-			res, err = executeWith(msgCtx, r.flow, e.msg, e.reply, stepObs, hist) // replies to the sender
+		if res, err, resumed = r.resumeDelivery(msgCtx, e, stepObs, hist, tap); !resumed {
+			res, err = executeWith(msgCtx, r.flow, e.msg, e.reply, stepObs, hist, tap) // replies to the sender
 		}
 	}
 	if err != nil && msgCtx.Err() != nil {

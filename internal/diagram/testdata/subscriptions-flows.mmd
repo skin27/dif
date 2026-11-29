@@ -1,0 +1,8 @@
+flowchart LR
+  f_orders(["orders<br/>Orders<br/>inbound"])
+  f_audit[["audit<br/>Every order, once<br/>outbound"]]
+  f_charge_alerts[["charge-alerts<br/>Orders that were not charged<br/>outbound"]]
+  f_customer_totals[["customer-totals<br/>Charged per customer<br/>outbound"]]
+  f_orders -.->|"subscribe enrich"| f_audit
+  f_orders -.->|"subscribe charge (failed)"| f_charge_alerts
+  f_orders -.->|"subscribe charge"| f_customer_totals

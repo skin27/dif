@@ -77,6 +77,11 @@ type Options struct {
 	// present (even empty), or with Sandbox, everything else is denied.
 	Permissions map[string][]string `json:"permissions,omitempty"`
 	Sandbox     bool                `json:"-"`
+
+	// Configured: the options come from a service configuration (--config or
+	// DIF_CONFIG), so what it does not say, such as a message history, the
+	// service does not have. Without one, validation cannot tell.
+	Configured bool `json:"-"`
 }
 
 // grantFlag adds the grants of an --allow-* flag to the permissions.
@@ -188,6 +193,7 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		if err := decode(data, &o); err != nil {
 			return o, fmt.Errorf("service configuration: %w", err)
 		}
+		o.Configured = true
 	}
 	for name, dst := range map[string]*[]string{"DIF_FILES": &o.Files, "DIF_DIRS": &o.Dirs, "DIF_URLS": &o.URLs} {
 		if value := getenv(name); value != "" {

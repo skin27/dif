@@ -1,0 +1,20 @@
+# The audit trail: every order as it left "enrich", once, in a file.
+#
+# The subscription has a name, so it has a position of its own in the
+# message history: stopped, it misses nothing, and started again it
+# continues where it was. from: "beginning" makes its first start read the
+# oldest order the history retains.
+#
+# A subscription with a position delivers at least once: after a crash, the
+# orders since its last saved position come again. They come with the same
+# Message-Id as before, so the idempotent step, whose key is the Message-Id,
+# lets each order through once (see "idempotency" in service.json).
+#
+# The file gets a line per order: concat adds the line break, as the text of
+# a simple expression is trimmed.
+flow audit(name: "Every order, once") {
+  subscribe:orders/enrich(name: "audit", from: "beginning") as in
+    -> idempotent(namespace: "audit") as once
+    -> setbody(language: "simple", expression: "${concat(${header.orderId} ${header.customerId} ${header.amount},'\n')}") as line
+    -> file:data/channels/subscriptions-example-out(fileName: "audit.log", fileExist: "Append") as write
+}

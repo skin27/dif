@@ -239,6 +239,20 @@ not take it out of a queue. State lives in `data/channels/replay-example`;
 every run of the service adds three orders, so delete that directory for a
 fresh demonstration.
 
+## Subscriptions
+
+[subscriptions/](subscriptions/README.md) has a flow of orders and three
+flows that subscribe to its steps, without the orders flow knowing: an audit
+trail with a position of its own in the message history, live alerts for the
+orders that fail, and a view of the totals per customer that is deployed in a
+second run and still covers the orders of the first; see
+[Subscriptions](../../README.md#subscriptions).
+
+```text
+go run ./cmd/dif run --config testdata/reliable/subscriptions/service.json
+go run ./cmd/dif run --config testdata/reliable/subscriptions/service-with-view.json
+```
+
 ## Permissions
 
 `permissions.json` runs the example flow `testdata/examples/permissions.json`

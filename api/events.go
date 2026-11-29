@@ -60,9 +60,12 @@ func (r *Runtime) DroppedEvents() int64 { return r.events.dropped.Load() }
 
 // newFlow wraps the runner of f, which reports its events to o, its failures
 // to errs and, if rec is not nil, the transitions of its messages to rec.
+// The live subscriptions of the channels of o are its tap: every flow can be
+// subscribed to, by flows loaded before it or after.
 func newFlow(f *flowdef.Flow, onResult func(*Result, error), o *eventObserver, errs *engine.ErrorRegistry, rec engine.Recorder, cp engine.Checkpointer) *Flow {
 	runner := engine.NewRunner(f, onResult)
 	runner.SetObserver(engine.Observers(o, errs))
+	runner.SetTap(o.channels.Taps())
 	if rec != nil {
 		runner.SetRecorder(rec)
 	}

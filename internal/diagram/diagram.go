@@ -56,7 +56,8 @@ func Render(info *api.ProgramInfo, format string, o Options) (Result, error) {
 }
 
 // Mermaid draws info as one Mermaid flowchart. At the step level a program of
-// several flows is one chart with a subgraph per flow.
+// several flows is one chart with a subgraph per flow, and a dashed link from
+// a step to the source of every flow that subscribes to it.
 func Mermaid(info *api.ProgramInfo, o Options) (Result, error) {
 	level, flows, err := selection(info, o)
 	if err != nil {
@@ -70,11 +71,28 @@ func Mermaid(info *api.ProgramInfo, o Options) (Result, error) {
 		c = stepChart(flows[0])
 	default:
 		c = newChart("flowchart TB")
+		nodes := map[string]map[string]string{} // the node of a step, by flow and step
 		for i, f := range flows {
 			c.line(1, "subgraph "+c.id("f_", f.ID)+"["+quote(f.ID)+"]")
 			c.line(2, "direction LR")
-			c.steps(f, 2, fmt.Sprintf("f%d_", i+1))
+			nodes[f.ID] = c.steps(f, 2, fmt.Sprintf("f%d_", i+1))
 			c.line(1, "end")
+		}
+		// A subscription: from the step it listens to, to the source that listens.
+		for _, l := range info.Links {
+			if l.Kind != kindSubscribe {
+				continue
+			}
+			from, to := nodes[l.From][l.Step], ""
+			for _, f := range flows {
+				if f.ID == l.To {
+					to = nodes[l.To][f.Source]
+				}
+			}
+			if from != "" && to != "" {
+				c.line(1, from+" -.->|"+quote(subscribeLabel(l, false))+"| "+to)
+				c.edges++
+			}
 		}
 		c.classes()
 	}
@@ -208,8 +226,9 @@ func stepChart(f *api.FlowInfo) *chart {
 }
 
 // steps writes the steps of f, its error handlers, and then its links. prefix
-// keeps the node ids of the flows of one chart apart.
-func (c *chart) steps(f *api.FlowInfo, indent int, prefix string) {
+// keeps the node ids of the flows of one chart apart. It returns the node of
+// every step, by its id.
+func (c *chart) steps(f *api.FlowInfo, indent int, prefix string) map[string]string {
 	nodes := map[string]string{}  // the node of a step, by its id
 	blocks := map[string]string{} // the subgraph of a block, by its id
 	for i, s := range f.Steps {
@@ -279,6 +298,24 @@ func (c *chart) steps(f *api.FlowInfo, indent int, prefix string) {
 		c.line(indent, d)
 		c.edges++
 	}
+	return nodes
+}
+
+// kindSubscribe is the kind of the link of a subscription.
+const kindSubscribe = "subscribe"
+
+// subscribeLabel is the label of the link of a subscription: with the step
+// subscribed to where the link starts at its flow, and with what it is
+// subscribed to when that is not the messages that left the step.
+func subscribeLabel(l api.FlowLinkInfo, step bool) string {
+	label := kindSubscribe
+	if step && l.Step != "" {
+		label += " " + l.Step
+	}
+	if l.Status != "" {
+		label += " (" + l.Status + ")"
+	}
+	return label
 }
 
 // step writes the node of a step and returns its id. The shape tells the kind
@@ -349,7 +386,8 @@ func catchLabel(h api.ErrorInfo) string {
 }
 
 // flowChart draws the flows of a program: a subgraph per integration, a node
-// per flow and a link per kind of link between two flows.
+// per flow and a link per kind of link between two flows. The link of a
+// subscription is dashed: the flow it comes from does not know of it.
 func flowChart(info *api.ProgramInfo) *chart {
 	c := newChart("flowchart LR")
 	type key struct{ from, to, kind, service string }
@@ -358,6 +396,9 @@ func flowChart(info *api.ProgramInfo) *chart {
 	var links []api.FlowLinkInfo
 	for _, l := range info.Links {
 		k := key{l.From, l.To, l.Kind, l.Service}
+		if l.Kind == kindSubscribe {
+			k.service = l.Step + " " + l.Status // one link per step subscribed to
+		}
 		if seen[k] {
 			continue
 		}
@@ -412,11 +453,14 @@ func flowChart(info *api.ProgramInfo) *chart {
 		if from == "" || to == "" {
 			continue
 		}
-		label := l.Kind
-		if l.Kind == "service" && l.Service != "" {
+		label, arrow := l.Kind, " -->|"
+		switch {
+		case l.Kind == "service" && l.Service != "":
 			label += " " + l.Service
+		case l.Kind == kindSubscribe:
+			label, arrow = subscribeLabel(l, true), " -.->|"
 		}
-		c.line(1, from+" -->|"+quote(label)+"| "+to)
+		c.line(1, from+arrow+quote(label)+"| "+to)
 		c.edges++
 	}
 	return c

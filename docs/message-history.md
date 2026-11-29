@@ -70,6 +70,11 @@ More about parents:
   as its parent, the state in which it entered the step that sent it. A durable
   queue that delivers a message again starts a second execution with the same
   parent.
+- A message that a `subscribe` source delivers is `received` in the
+  subscriber with, as its parent, the state in which it left the step that is
+  subscribed to (for a failure: the `failed` state). It is a new message (its
+  own `Message-Id`, the other one as its `Causation-Id`), so it is found by
+  its correlation, not by the id of the message it was made from.
 - A message that came over a wire (HTTPS, STOMP) has no parent: metadata does
   not travel there.
 
@@ -218,7 +223,9 @@ func (r *Reader) Get(id string) (Transition, error)
 func (r *Reader) Message(id string) (State, error)
 func (r *Reader) Timeline(ctx, f Filter) ([]Transition, error)
 func (r *Reader) Outputs(ctx, flow, step string, from Position, fn func(Transition, State) bool) (next Position, err error)
+func (r *Reader) Outcomes(ctx, flow, step string, s Select, from Position, fn func(Transition, State, ok bool) bool) (next Position, err error)
 func (r *Reader) Oldest() (Position, error)
+func (r *Reader) End() (Position, error)
 ```
 
 What a caller can rely on:
@@ -233,6 +240,9 @@ What a caller can rely on:
   is the same cursor per transition.
 - **Expiry.** A `from` older than the oldest segment is `ErrExpired`; continue
   at `Oldest()`. So is the state of a dropped segment for `Get` and `Message`.
+- **The end.** `End()` is the position after the last whole record: a scan
+  from there sees only what is written afterwards. It reads the newest
+  segment to find it.
 - **Damage.** A frame that is cut off or does not match its checksums ends its
   segment when a later segment exists: the reader goes on there. In the newest
   segment it means that there is nothing more yet.
@@ -242,6 +252,13 @@ What a caller can rely on:
   exactly those, each with the message as it left. An output whose message
   cannot be put together again (its snapshot was already dropped, or a record
   is damaged) is passed over.
+- **Failed at a step.** `Outcomes(flow, step, Select{Outputs, Failures}, ...)`
+  is `Outputs` for the outputs of a step, its `failed` transitions (each with
+  the message as it was when the step failed), or both, in log order. It does
+  not pass over a transition whose message cannot be put together again: `fn`
+  gets it with `ok` false and a `State` that holds the transition only, so
+  that a reader with a position of its own knows that it missed one. It is
+  what a [subscription](../README.md#subscriptions) with a position reads.
 - **A message at a state.** `Message(id)` reads the record, follows `Parent`
   back to the nearest snapshot (in the same execution), makes the changes
   forward, and sets `metadata.state` to `id`: what is done with that message

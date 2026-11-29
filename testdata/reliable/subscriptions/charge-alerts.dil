@@ -1,0 +1,11 @@
+# An alert for every order that "charge" refused: the order as it was when
+# the step failed, with the error.* headers of an error route.
+#
+# The subscription has no name and no from: it is live. It gets what fails
+# while it runs, needs no message history, and what fails while it is
+# stopped it never sees.
+flow charge-alerts(name: "Orders that were not charged") {
+  subscribe:orders/charge(status: "failed") as in
+    -> setbody(language: "simple", expression: "ALERT ${header.orderId} of ${header.customerId} was not charged: ${header.error.message}") as text
+    -> log(showBody: true) as alert
+}

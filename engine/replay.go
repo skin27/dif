@@ -228,12 +228,13 @@ func RunFrom(ctx context.Context, f *flowdef.Flow, at EntryPoint, msg message.Me
 		return nil, err
 	}
 	e.opts = o
-	return runFrom(ctx, f, e, msg, nil, nil)
+	return runFrom(ctx, f, e, msg, nil, nil, nil)
 }
 
-// runFrom is RunFrom with the step observer and the history recording of the
-// execution; both may be nil.
-func runFrom(ctx context.Context, f *flowdef.Flow, e *entry, msg message.Message, stepObs *stepObserver, hist *recording) (*Result, error) {
+// runFrom is RunFrom with the step observer, the history recording and the
+// tap of the execution; each may be nil. The tap hears nothing of the message
+// being put back (replayed, resumed), only of the steps that then run.
+func runFrom(ctx context.Context, f *flowdef.Flow, e *entry, msg message.Message, stepObs *stepObserver, hist *recording, tap *tapRef) (*Result, error) {
 	if msg == nil {
 		msg = message.Message{}
 	}
@@ -252,7 +253,7 @@ func runFrom(ctx context.Context, f *flowdef.Flow, e *entry, msg message.Message
 		}
 		first.note += e.opts.Note
 	}
-	r := newRun(ctx, f, word+":"+e.at.Step, nil, stepObs, hist)
+	r := newRun(ctx, f, word+":"+e.at.Step, nil, stepObs, hist, tap)
 	addTrail(msg, word+":"+e.at.Step)
 
 	var res *Result

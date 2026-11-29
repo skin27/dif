@@ -108,7 +108,7 @@ func sameUserContent(a, b message.Message) bool {
 // resumeDelivery continues the redelivered message of e where an earlier
 // delivery of it got to, if the flow resumes and has a checkpoint of it; ok is
 // false when the message is to run from the start, as any other.
-func (r *Runner) resumeDelivery(ctx context.Context, e envelope, stepObs *stepObserver, hist *recording) (res *Result, err error, ok bool) {
+func (r *Runner) resumeDelivery(ctx context.Context, e envelope, stepObs *stepObserver, hist *recording, tap *tapRef) (res *Result, err error, ok bool) {
 	if !r.flow.Resume || e.msg == nil || e.reply != nil { // a sender that waits gets its reply from the start of the flow
 		return nil, nil, false
 	}
@@ -159,6 +159,6 @@ func (r *Runner) resumeDelivery(ctx context.Context, e envelope, stepObs *stepOb
 	}
 	entry.opts = ReplayOptions{Original: cp.Entry, Cause: cause, Resumed: true}
 	stepdef.Logger(ctx).Printf("message %s: %s resumes after step %s", id, cause, path[cp.Next-1])
-	res, err = runFrom(ctx, r.flow, entry, cp.Message, stepObs, hist)
+	res, err = runFrom(ctx, r.flow, entry, cp.Message, stepObs, hist, tap)
 	return res, err, true
 }

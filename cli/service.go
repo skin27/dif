@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"dif/api"
 	"dif/internal/service"
 )
 
@@ -65,6 +66,13 @@ func runServiceCommand(args []string, stdout, stderr io.Writer, validation bool)
 		info := docs[0].Program.Info()
 		if policy, _ := o.Policy(); policy != nil { // its grants were checked with the options
 			info.CheckPolicy(policy)
+		}
+		if o.Configured { // the configuration says whether the service keeps a message history
+			var history *api.HistoryConfig
+			if o.Channels != nil {
+				history = o.Channels.History
+			}
+			info.CheckHistory(history)
 		}
 		diagnostics := diagnosticsOf(info, names)
 		results := make([]validationInfo, 0, len(docs))
