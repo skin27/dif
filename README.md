@@ -171,7 +171,9 @@ The optional monitoring listener provides `/livez`, `/readyz`, `/startupz`,
 `/status`, `/metrics`, `/errors` (the last failures as JSON, oldest first;
 `?flow=<id>` and `?last=<n>` narrow it, see [Error registry](#error-registry))
 and, with a message history, `/history` (the transitions of messages, without
-what they held; see [Message history](#message-history)).
+what they held) and `/analytics` (operational counts, latency percentiles,
+error classes, hourly volume, and modified field names, never values; see
+[Message history](#message-history)).
 It is read-only and unauthenticated; restrict network
 access. Only a service started with `DIF_REPLAY_TOKEN` set also has
 `POST /replay` there, behind that token: the one route that changes anything
@@ -224,7 +226,8 @@ mistyped flow id. On a terminal that supports it, flow states are colored
 | `stats <flow>`           | State, message counts, startup time and uptime of one flow              |
 | `status`                 | Show the number of flows and the message counts on one line             |
 | `errors [flow] [--last n] [--output text\|json]` | Table of the last failures, oldest first: time, flow, step, error class, the error handler that took it, how often the step was tried, the outcome (`handled` or `failed`) and the message id; `--output json` adds the error text and the full ids (see [Error registry](#error-registry)) |
-| `history [message-id] [--dir path \| --config file] [--at step \| --state id] [filters] [--output text\|json]` | Read the message history a service recorded: what happened to a message step by step and what each step changed, the message as it left a step or was in a state, or the transitions that match `--flow`, `--step`, `--status`, `--correlation`, `--since` and `--where key=value` (also top-level `dif history`, see [Message history](#message-history)); flows loaded in the shell are not recorded |
+| `history [message-id] [--dir path \| --config file] [--at step \| --state id \| --blame path \| --lineage id] [filters] [--output text\|json]` | Read the message history a service recorded: what happened to a message step by step and what each step changed, the message as it left a step or was in a state, field-level blame provenance (`--blame`), cross-flow execution lineage (`--lineage`), or transitions matching `--flow`, `--step`, `--status`, `--correlation`, `--since` and `--where key=value` (also top-level `dif history`, see [Message history](#message-history)); flows loaded in the shell are not recorded |
+| `analytics [--dir path \| --config file \| --address host:port] [--flow id] [--since t] [--until t] [--by flow\|step\|hour\|field] [--output text\|json]` | Summarize flow outcomes, step latency percentiles, error rates, hourly volume, and field mutation counts from message history — offline from a channels directory or live via `GET /analytics` — never exposing message bodies or header values (also top-level `dif analytics`) |
 | `replay` | Says how to replay messages: `dif replay` is a top-level command that asks a running service (`dif run`) to continue failed messages from its message history, see [Replay and resume](#replay-and-resume); the shell keeps no history |
 | `rollback` | Says how to roll back messages: `dif rollback` is a top-level command that asks a running service (`dif run`) to walk a message's durable history backward and run `compensate` routes in reverse order (`POST /rollback`, authenticated with `DIF_REPLAY_TOKEN`), see [Compensating rollback](#compensating-rollback) |
 | `catalog [--tier core\|extended]` | List the steps flows can use: name, type (source, action, router, sink), tier, the Enterprise Integration Pattern it implements and description; `--tier core` lists the steps to learn first (see [Step catalog](#step-catalog)) |
@@ -1632,6 +1635,7 @@ lock of that directory makes the service its only writer.
 | `snapshotEvery` | 32 | A whole copy of a message is stored at least every this many transitions (1 to 1024) |
 | `maxValueBytes` | 1 MiB | A larger body or header is recorded as omitted, with its size (at most 64 MiB) |
 | `sync` | `"interval"` | When the history is fsynced: about once a second, or with `"exchange"` when an exchange ends |
+| `indexKeys` | `[]` | Up to 64 message keys (or dotted paths such as `"body.orderId"`) indexed in companion `.dhi` segment indexes for fast `--where` lookups |
 
 A flow says for itself whether it is recorded, with the flow option `history`:
 
@@ -1700,9 +1704,12 @@ order 3 for customer order-3
 | `dif history` | The last 20 exchanges (`--last n` for more or fewer) |
 | `dif history <message-id>` | What happened to the message: per execution (a message a queue delivered twice has two) its transitions and what each changed; `--all` shows the changes to `metadata.*` too |
 | `dif history <message-id> --at <step>` | The message as it last left that step |
+| `dif history <message-id> --blame <field-path>` | Trace which steps created, modified, or deleted a top-level header or nested JSON/map field (e.g. `status` or `body.customer.segment`) |
+| `dif history --lineage <id> [--format tree\|mermaid\|json]` | Reconstruct the cross-flow execution DAG (queues, topics, splits, replays, resumes, compensations, subscriptions) for a message or correlation id |
 | `dif history --state <id>` | The message as it was in a state; `--output json` shows the ids of the states of a timeline |
 | `dif history --flow orders --status failed --since 24h` | The last transitions that match. Filters: `--flow`, `--step`, `--status` (a status as above, repeatable), `--correlation`, `--since` (`15m`, `24h` or an RFC 3339 time) |
-| `dif history --where customerId=123` | The transitions that set a header to a value: the step that set it, and for a header a message came in with, the first transition of its execution |
+| `dif history --where customerId=123` | The transitions that set a header or patched field to a value (accelerated by `.dhi` companion indexes when listed in `indexKeys`) |
+| `dif analytics [--dir path \| --config file \| --address host:port]` | Operational analytics from message history: per-flow outcomes, per-step latency percentiles, hourly volume, and field mutation counts (`--flow`, `--since`, `--until`, `--by flow\|step\|hour\|field`, `--output text\|json`) |
 
 `--output json` prints the transitions (with their changes, for a timeline) or
 the message. In text, credential headers such as `Authorization` are shown as
@@ -1712,20 +1719,26 @@ not recorded: a history is recorded by `dif run` with a configuration, or by a
 program that makes an `api.NewRuntime` with `History`. `dif trace`, `dif test`
 and `dif debug` never record.
 
-The monitoring listener has `/history`: the last transitions as JSON, oldest
+The monitoring listener has `/history` (the last transitions as JSON, oldest
 first, narrowed with `?message=`, `?correlation=`, `?flow=`, `?step=`,
-`?status=` (comma-separated), `?since=` and `?last=` (100 by default, at most
-1000). It shows which message was where and when, and the text of errors, but
-never what a message held: for that there is `dif history`, which needs the
-files. `/status` has a `history` object (`segments`, `bytes`, `records`,
-`dropped`, `failed`, `oldest`) and `/metrics` has `dif_history_bytes`,
-`dif_history_segments`, `dif_history_records_total` and
-`dif_history_dropped_total`.
+`?status=` (comma-separated), `?since=` and `?last=`, 100 by default and at
+most 1000) and `/analytics` (operational summaries per flow, per step with
+latency percentiles, hourly volume, and field mutation counts, narrowed with
+`?flow=`, `?since=`, `?until=`, and `?by=flow|step|hour|field`). Neither
+endpoint ever returns message bodies or header values: for that there is
+`dif history`, which needs the files. `/status` has a `history` object
+(`segments`, `bytes`, `records`, `dropped`, `failed`, `oldest`) and `/metrics`
+has `dif_history_bytes`, `dif_history_segments`, `dif_history_records_total`
+and `dif_history_dropped_total`.
 
 In Go, `runtime.History()` returns a reader of the history of an
 `api.Runtime`, and `api.OpenHistory(directory)` one of a directory:
-`Timeline`, `Message(stateID)`, `Scan` with a cursor, `Last`, and `Outputs`,
-which delivers every message that left a step, in order.
+`Timeline`, `Message(stateID)`, `Blame`, `Lineage`, `Scan` with a cursor,
+`Last`, and `Outputs`, which delivers every message that left a step, in order.
+`runtime.Analytics(ctx, f)` and `api.ComputeAnalytics(ctx, reader, f)` project
+operational analytics from the history. Structural JSON and map changes are
+stored as field-level `patch` diffs, and companion `.dhi` segment indexes
+accelerate queries automatically.
 
 **How durable it is.** History is written through a buffer, so that a step
 does not wait for the disk:

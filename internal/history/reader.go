@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	"dif/message"
@@ -109,6 +111,9 @@ type Filter struct {
 	// (compared as text): a header as a step set it, or, on the first state
 	// of an execution and on every other snapshot, as the message had it.
 	Where map[string]string
+	// Field selects transitions that modified this field path (a top-level key
+	// or a dotted path inside an OpPatch such as "body.customer.segment").
+	Field string
 	// Changes fills Transition.Changes.
 	Changes bool
 }
@@ -127,8 +132,13 @@ type State struct {
 // process, and on a history nobody writes any more. A Reader is safe for
 // concurrent use.
 type Reader struct {
-	dir   string
-	flush func() error // of the Writer it belongs to; nil for a directory
+	dir        string
+	flush      func() error // of the Writer it belongs to; nil for a directory
+	activePlan func(segment uint64, f Filter, execs map[string]bool) (segmentPlan, bool)
+	disableIdx bool // for testing/benchmarking unindexed parity
+
+	idxMu    sync.Mutex
+	idxCache map[uint64]cachedIndex
 }
 
 // OpenReader returns a Reader of the history in dir, the history directory
@@ -171,7 +181,7 @@ func (r *Reader) Scan(ctx context.Context, from Position, f Filter, fn func(Tran
 	r.sync()
 	mt := newMatcher(f)
 	var failed error
-	next, err := r.scan(ctx, from, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
+	next, err := r.scanFiltered(ctx, from, f, nil, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
 		t, ok, err := mt.transition(pos, next, m, data)
 		if err != nil {
 			failed = err
@@ -199,7 +209,7 @@ func (r *Reader) Last(ctx context.Context, f Filter, n int) ([]Transition, error
 	for i := len(segs) - 1; i >= 0 && (n <= 0 || len(out) < n); i-- {
 		var part []Transition
 		var failed error
-		_, _, err := r.scanSegment(ctx, segs[i], 0, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
+		_, _, err := r.scanSegmentFiltered(ctx, segs[i], 0, f, nil, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
 			t, ok, err := mt.transition(pos, next, m, data)
 			if err != nil {
 				failed = err
@@ -320,7 +330,7 @@ func (r *Reader) Timeline(ctx context.Context, f Filter) ([]Transition, error) {
 	execs := map[string]bool{}
 	var start Position
 	var failed error
-	if _, err := r.scan(ctx, Position{}, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
+	if _, err := r.scanFiltered(ctx, Position{}, probe, nil, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
 		t, ok, err := mt.transition(pos, next, m, data)
 		if err != nil {
 			failed = err
@@ -344,7 +354,7 @@ func (r *Reader) Timeline(ctx context.Context, f Filter) ([]Transition, error) {
 	}
 	open := len(execs)
 	var out []Transition
-	_, err := r.scan(ctx, start, nil, func(pos, next Position, m *meta, data []byte) bool {
+	_, err := r.scanFiltered(ctx, start, Filter{}, execs, nil, func(pos, next Position, m *meta, data []byte) bool {
 		exec := m.Exec
 		if exec == "" {
 			exec = stateID(pos.Segment, pos.Offset, m.Depth)
@@ -395,8 +405,15 @@ type Select struct {
 // a position of its own knows that it missed one.
 func (r *Reader) Outcomes(ctx context.Context, flow, step string, s Select, from Position, fn func(t Transition, st State, ok bool) bool) (Position, error) {
 	r.sync()
-	mt := newMatcher(Filter{Flow: flow, Step: step})
-	return r.scan(ctx, from, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
+	of := Filter{Flow: flow, Step: step}
+	if s.Outputs {
+		of.Status = append(of.Status, StatusReceived, StatusReleased, StatusRouted, StatusCompleted)
+	}
+	if s.Failures {
+		of.Status = append(of.Status, StatusFailed)
+	}
+	mt := newMatcher(of)
+	return r.scanFiltered(ctx, from, of, nil, mt.pre, func(pos, next Position, m *meta, data []byte) bool {
 		t, ok, err := mt.transition(pos, next, m, data)
 		if err != nil || !ok || !(s.Outputs && t.Output() || s.Failures && t.Status == StatusFailed) {
 			return true
@@ -427,6 +444,10 @@ func (r *Reader) End() (Position, error) {
 // over a record by returning false. It returns the position after the last
 // record it read.
 func (r *Reader) scan(ctx context.Context, from Position, pre func(Position, []byte) bool, fn func(pos, next Position, m *meta, data []byte) bool) (Position, error) {
+	return r.scanFiltered(ctx, from, Filter{}, nil, pre, fn)
+}
+
+func (r *Reader) scanFiltered(ctx context.Context, from Position, f Filter, execs map[string]bool, pre func(Position, []byte) bool, fn func(pos, next Position, m *meta, data []byte) bool) (Position, error) {
 	segs, err := listSegments(r.dir)
 	if err != nil {
 		return from, fmt.Errorf("history: %w", err)
@@ -448,7 +469,7 @@ func (r *Reader) scan(ctx context.Context, from Position, pre func(Position, []b
 		pos = Position{Segment: segs[i]}
 	}
 	for ; i < len(segs); i++ {
-		end, stopped, err := r.scanSegment(ctx, segs[i], pos.Offset, pre, fn)
+		end, stopped, err := r.scanSegmentFiltered(ctx, segs[i], pos.Offset, f, execs, pre, fn)
 		if os.IsNotExist(err) { // dropped since the listing
 			if !from.IsZero() && segs[i] == from.Segment {
 				return from, ErrExpired
@@ -467,6 +488,129 @@ func (r *Reader) scan(ctx context.Context, from Position, pre func(Position, []b
 		}
 	}
 	return pos, nil
+}
+
+func (r *Reader) invalidateCachedIndex(seg uint64) {
+	r.idxMu.Lock()
+	delete(r.idxCache, seg)
+	r.idxMu.Unlock()
+}
+
+func (r *Reader) segmentPlanFor(segment uint64, f Filter, execs map[string]bool) (segmentPlan, bool) {
+	if r.disableIdx {
+		return segmentPlan{}, false
+	}
+	if r.activePlan != nil {
+		if p, ok := r.activePlan(segment, f, execs); ok {
+			return p, true
+		}
+	}
+	path := indexPath(r.dir, segment)
+	fi, err := os.Stat(path)
+	if err != nil {
+		r.invalidateCachedIndex(segment)
+		return segmentPlan{}, false
+	}
+	r.idxMu.Lock()
+	if c, ok := r.idxCache[segment]; ok && c.size == fi.Size() && c.modTime.Equal(fi.ModTime()) {
+		idx := c.idx
+		r.idxMu.Unlock()
+		return idx.plan(f, execs), true
+	}
+	r.idxMu.Unlock()
+
+	idx, ok := readIndexFile(path, segment)
+	if !ok {
+		r.invalidateCachedIndex(segment)
+		return segmentPlan{}, false
+	}
+	if dhlInfo, err := os.Stat(segmentPath(r.dir, segment)); err != nil || dhlInfo.Size() > idx.EndOffset {
+		r.invalidateCachedIndex(segment)
+		return segmentPlan{}, false
+	}
+	r.idxMu.Lock()
+	if r.idxCache == nil {
+		r.idxCache = map[uint64]cachedIndex{}
+	}
+	if len(r.idxCache) >= 256 {
+		clear(r.idxCache)
+	}
+	r.idxCache[segment] = cachedIndex{size: fi.Size(), modTime: fi.ModTime(), idx: idx}
+	r.idxMu.Unlock()
+	return idx.plan(f, execs), true
+}
+
+func (r *Reader) scanSegmentFiltered(ctx context.Context, segment uint64, offset int64, f Filter, execs map[string]bool, pre func(Position, []byte) bool, fn func(pos, next Position, m *meta, data []byte) bool) (end int64, stopped bool, err error) {
+	plan, hasIdx := r.segmentPlanFor(segment, f, execs)
+	if !hasIdx || (!plan.skip && !plan.indexed) {
+		return r.scanSegment(ctx, segment, offset, pre, fn)
+	}
+	if plan.skip {
+		if !plan.live && offset > 0 {
+			if _, err := os.Stat(segmentPath(r.dir, segment)); err != nil {
+				return offset, false, err
+			}
+		}
+		if plan.endOffset > offset {
+			return plan.endOffset, false, nil
+		}
+		return offset, false, nil
+	}
+	// Jump directly to candidate offsets inside the segment.
+	start := sort.Search(len(plan.offsets), func(i int) bool { return plan.offsets[i] >= offset })
+	if start == len(plan.offsets) {
+		if !plan.live && offset > 0 {
+			if _, err := os.Stat(segmentPath(r.dir, segment)); err != nil {
+				return offset, false, err
+			}
+		}
+		if plan.endOffset > offset {
+			return plan.endOffset, false, nil
+		}
+		return offset, false, nil
+	}
+	file, err := openSegmentFile(segmentPath(r.dir, segment))
+	if err != nil {
+		return offset, false, err
+	}
+	if !plan.live {
+		if fi, statErr := file.Stat(); statErr == nil && fi.Size() > plan.endOffset {
+			file.Close()
+			return r.scanSegment(ctx, segment, offset, pre, fn)
+		}
+	}
+	defer file.Close()
+	var buf []byte
+	for n, off := range plan.offsets[start:] {
+		if n&0xff == 0 && ctx.Err() != nil {
+			return offset, true, ctx.Err()
+		}
+		head, data, size, err := readFrame(io.NewSectionReader(file, off, 1<<62), &buf)
+		if err == io.EOF || err == errTorn {
+			// Index offset did not point to a valid frame: fall back safely.
+			file.Close()
+			return r.scanSegment(ctx, segment, offset, pre, fn)
+		}
+		if err != nil {
+			return offset, false, fmt.Errorf("history: %w", err)
+		}
+		pos := Position{segment, off}
+		nextOff := off + size
+		if pre != nil && !pre(pos, head) {
+			continue
+		}
+		var m meta
+		if err := json.Unmarshal(head, &m); err != nil || m.Status == statusSegment {
+			continue
+		}
+		if !fn(pos, Position{segment, nextOff}, &m, data) {
+			return nextOff, true, nil
+		}
+	}
+	if plan.endOffset > offset {
+		return plan.endOffset, false, nil
+	}
+	return offset, false, nil
 }
 
 // scanSegment reads the records of one segment from offset on. It returns
@@ -623,7 +767,7 @@ func newMatcher(f Filter) *matcher {
 		}
 	}
 	for k := range f.Where {
-		if plain(k) {
+		if plain(k) && !strings.ContainsRune(k, '.') {
 			mt.where = append(mt.where, []byte(`"`+k+`"`))
 		}
 	}
@@ -667,17 +811,22 @@ func (mt *matcher) transition(pos, next Position, m *meta, data []byte) (Transit
 	if f.Exec != "" && m.Exec != f.Exec && (m.Exec != "" || stateID(pos.Segment, pos.Offset, m.Depth) != f.Exec) {
 		return Transition{}, false, nil
 	}
-	if len(f.Where) > 0 {
-		for _, n := range mt.where {
-			if !bytes.Contains(data, n) {
-				return Transition{}, false, nil
+	if len(f.Where) > 0 || f.Field != "" {
+		if len(f.Where) > 0 {
+			for _, n := range mt.where {
+				if !bytes.Contains(data, n) {
+					return Transition{}, false, nil
+				}
 			}
 		}
 		cs, err := decodeChanges(data)
 		if err != nil {
 			return Transition{}, false, nil // a record that cannot be read does not match
 		}
-		if !setAll(cs, f.Where) {
+		if len(f.Where) > 0 && !setAll(cs, f.Where) {
+			return Transition{}, false, nil
+		}
+		if f.Field != "" && !modifiesField(cs, f.Field) {
 			return Transition{}, false, nil
 		}
 	}
@@ -685,21 +834,50 @@ func (mt *matcher) transition(pos, next Position, m *meta, data []byte) (Transit
 	return t, err == nil, err
 }
 
-// setAll reports whether the changes set every key of where to its value.
-func setAll(cs []change, where map[string]string) bool {
-	found := 0
+func modifiesField(cs []change, field string) bool {
 	for _, c := range cs {
-		want, ok := where[c.Key]
-		if !ok || c.Op != OpSet || c.Value == nil {
-			continue
+		if c.Key == field {
+			return true
 		}
-		pub, err := publicChanges([]change{c})
-		if err != nil || valueText(pub[0].Value) != want {
-			return false
+		if c.Op == OpPatch {
+			for _, p := range c.Patch {
+				if c.Key+"."+p.Path == field {
+					return true
+				}
+			}
 		}
-		found++
 	}
-	return found == len(where)
+	return false
+}
+
+// setAll reports whether the changes set every key of where to its value,
+// including nested fields set by OpPatch (as "<key>.<path>").
+func setAll(cs []change, where map[string]string) bool {
+	matched := map[string]bool{}
+	for _, c := range cs {
+		if want, ok := where[c.Key]; ok && c.Op == OpSet && c.Value != nil {
+			pub, err := publicChanges([]change{c})
+			if err != nil || valueText(pub[0].Value) != want {
+				return false
+			}
+			matched[c.Key] = true
+		}
+		if c.Op == OpPatch {
+			for _, p := range c.Patch {
+				fullPath := c.Key + "." + p.Path
+				want, ok := where[fullPath]
+				if !ok || p.Op != OpSet || p.Value == nil {
+					continue
+				}
+				v, err := decodePatchValue(p.Value)
+				if err != nil || valueText(v) != want {
+					return false
+				}
+				matched[fullPath] = true
+			}
+		}
+	}
+	return len(matched) == len(where)
 }
 
 // ParseSince reads a point in time as a search takes it: how long ago, as a

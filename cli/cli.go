@@ -226,7 +226,7 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			switch cmd {
 			case "":
-			case "init", "validate", "describe", "diagram", "convert", "export", "version", "completion", "test", "explain", "history":
+			case "init", "validate", "describe", "diagram", "convert", "export", "version", "completion", "test", "explain", "history", "analytics":
 				runShellUtility(cmd, rest, con)
 			case "msg":
 				handleShellMsg(rest, &scratch, con)

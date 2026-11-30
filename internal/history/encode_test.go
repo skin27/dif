@@ -36,12 +36,17 @@ func TestRecordJSONIsWhatEncodingJSONReads(t *testing.T) {
 
 	var changes []change
 	for _, s := range texts {
+		val, _ := json.Marshal(map[string]any{"t": "string", "v": s})
 		changes = append(changes,
 			encodeChange(s, OpSet, s, 1<<20),
 			encodeChange(s, OpAppend, []byte(s), 1<<20),
 			change{Key: s, Op: OpDelete},
 			change{Key: s, Op: OpSet, Omitted: OmittedSize, Size: 1 << 40},
-			encodeChange(s, OpSet, map[string]any{s: []any{s, 1, nil}}, 1<<20))
+			encodeChange(s, OpSet, map[string]any{s: []any{s, 1, nil}}, 1<<20),
+			change{Key: "body", Op: OpPatch, Format: PatchFormatJSON, Patch: []patchOp{
+				{Path: "customer.segment", Op: OpSet, Value: val},
+				{Path: "legacy", Op: OpDelete},
+			}})
 	}
 	var got, want []change
 	if err := json.Unmarshal(appendChanges(nil, changes), &got); err != nil {

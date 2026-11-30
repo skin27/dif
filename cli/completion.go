@@ -44,6 +44,10 @@ func completionSuggestions(line string) ([]string, error) {
 			choices = []string{"hello", "timer", "file", "http"}
 		case previous == "--level":
 			choices = []string{diagram.LevelStep, diagram.LevelFlow}
+		case previous == "--format" && args[0] == "history":
+			choices = []string{"tree", "mermaid", "json"}
+		case previous == "--by" && args[0] == "analytics":
+			choices = []string{"flow", "step", "hour", "field"}
 		case previous == "--format":
 			choices = []string{diagram.FormatMermaid, diagram.FormatMarkdown}
 		case previous == "--tier":
@@ -94,7 +98,9 @@ func completionSuggestions(line string) ([]string, error) {
 			case "errors":
 				choices = append(choices, "--group", "--last", "--output")
 			case "history":
-				choices = append(choices, "--dir", "--config", "--at", "--state", "--flow", "--step", "--status", "--correlation", "--since", "--where", "--last", "--all", "--output")
+				choices = append(choices, "--dir", "--config", "--at", "--state", "--blame", "--lineage", "--format", "--flow", "--step", "--status", "--correlation", "--since", "--where", "--last", "--all", "--output")
+			case "analytics":
+				choices = append(choices, "--dir", "--config", "--address", "--flow", "--since", "--until", "--by", "--output")
 			case "replay":
 				choices = append(choices, "--address", "--flow", "--status", "--incomplete", "--step", "--since", "--until", "--limit", "--from", "--state", "--after", "--set", "--unset", "--body", "--dry-run", "--force", "--timeout", "--output")
 			case "rollback":

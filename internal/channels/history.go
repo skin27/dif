@@ -31,6 +31,10 @@ type HistoryConfig struct {
 	// Sync is "interval" (default): fsync about once a second; or "exchange":
 	// fsync when an exchange ends.
 	Sync string `json:"sync,omitempty"`
+	// IndexKeys names message keys (or dotted paths such as "body.orderId")
+	// whose key=value pairs are indexed in companion .dhi segment indexes for
+	// fast --where queries.
+	IndexKeys []string `json:"indexKeys,omitempty"`
 }
 
 // History modes and sync policies.
@@ -88,6 +92,23 @@ func (r *Runtime) configureHistory() error {
 	if c.MaxValueBytes < 1 || c.MaxValueBytes > 64<<20 {
 		return fmt.Errorf("history: maxValueBytes must be between 1 and %d (64 MiB)", 64<<20)
 	}
+	if len(c.IndexKeys) > 64 {
+		return errors.New("history: indexKeys must have at most 64 entries")
+	}
+	if len(c.IndexKeys) > 0 {
+		seen := make(map[string]bool, len(c.IndexKeys))
+		cleaned := make([]string, 0, len(c.IndexKeys))
+		for _, k := range c.IndexKeys {
+			if k == "" || len(k) > 128 {
+				return errors.New("history: indexKeys entries must be non-empty and at most 128 characters")
+			}
+			if !seen[k] {
+				seen[k] = true
+				cleaned = append(cleaned, k)
+			}
+		}
+		c.IndexKeys = cleaned
+	}
 	r.config.History = &c
 	return nil
 }
@@ -98,5 +119,9 @@ func (r *Runtime) History() (HistoryConfig, string, bool) {
 	if r.config.History == nil {
 		return HistoryConfig{}, "", false
 	}
-	return *r.config.History, filepath.Join(r.config.Directory, HistoryDirectory), true
+	c := *r.config.History
+	if len(c.IndexKeys) > 0 {
+		c.IndexKeys = append([]string(nil), c.IndexKeys...)
+	}
+	return c, filepath.Join(r.config.Directory, HistoryDirectory), true
 }

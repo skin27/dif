@@ -89,19 +89,43 @@ func appendChanges(b []byte, cs []change) []byte {
 		if i > 0 {
 			b = append(b, ',')
 		}
-		b = append(b, `{"k":`...)
-		b = appendJSONString(b, c.Key)
-		b = append(b, `,"o":`...)
-		b = appendJSONString(b, c.Op)
-		if len(c.Value) > 0 {
-			b = append(b, `,"v":`...)
-			b = append(b, c.Value...) // already JSON
-		}
-		b = appendText(b, "x", c.Omitted)
-		b = appendNumber(b, "z", c.Size)
-		b = append(b, '}')
+		b = appendChange(b, c)
 	}
 	return append(b, ']')
+}
+
+// appendChange appends one change as JSON, matching change's struct tags.
+func appendChange(b []byte, c change) []byte {
+	b = append(b, `{"k":`...)
+	b = appendJSONString(b, c.Key)
+	b = append(b, `,"o":`...)
+	b = appendJSONString(b, c.Op)
+	b = appendText(b, "f", c.Format)
+	if len(c.Value) > 0 {
+		b = append(b, `,"v":`...)
+		b = append(b, c.Value...) // already JSON
+	}
+	if len(c.Patch) > 0 {
+		b = append(b, `,"p":[`...)
+		for i, p := range c.Patch {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b = append(b, `{"p":`...)
+			b = appendJSONString(b, p.Path)
+			b = append(b, `,"o":`...)
+			b = appendJSONString(b, p.Op)
+			if len(p.Value) > 0 {
+				b = append(b, `,"v":`...)
+				b = append(b, p.Value...) // already JSON
+			}
+			b = append(b, '}')
+		}
+		b = append(b, ']')
+	}
+	b = appendText(b, "x", c.Omitted)
+	b = appendNumber(b, "z", c.Size)
+	return append(b, '}')
 }
 
 const hexDigits = "0123456789abcdef"

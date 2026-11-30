@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -8,6 +9,7 @@ import (
 
 	"dif/engine"
 	flowdef "dif/flows/definition"
+	"dif/internal/analytics"
 	"dif/internal/channels"
 	"dif/internal/history"
 	"dif/internal/stomp"
@@ -39,8 +41,11 @@ type Runtime struct {
 	errors   *engine.ErrorRegistry
 	policy   *Policy
 
-	history       *history.Writer // the message history; nil when the configuration has none
-	historyMarked bool            // only the flows that say history: true are recorded
+	history       *history.Writer      // the message history; nil when the configuration has none
+	historyMarked bool                 // only the flows that say history: true are recorded
+	analytics     *analytics.Projector // live incremental operational analytics; nil without history
+	analyticsStop context.CancelFunc
+	analyticsDone chan struct{}
 
 	flows flowRecords    // which of the flows it loaded are recorded: what a subscription asks
 	views *views.Manager // materialized views declared on this runtime
@@ -69,6 +74,7 @@ func NewRuntime(config ChannelConfig) (*Runtime, error) {
 		// What the subscriptions and history-backed views read.
 		nl = nodeLog{w: w, flows: &rt.flows}
 		r.SetNodeLog(nl)
+		rt.startAnalytics()
 	}
 	vm := views.NewManager(r.Runtime, nl, r.Taps(), simpleViewCompiler{})
 	r.SetViews(vm)
@@ -76,11 +82,12 @@ func NewRuntime(config ChannelConfig) (*Runtime, error) {
 	return rt, nil
 }
 
-// Close stops views, closes the history, then the channels, which gives up the directory.
+// Close stops views, drains analytics, closes the history, then the channels, which gives up the directory.
 func (r *Runtime) Close() error {
 	if r.views != nil {
 		r.views.Stop()
 	}
+	r.stopAnalytics()
 	var err error
 	if r.history != nil {
 		err = r.history.Close()
