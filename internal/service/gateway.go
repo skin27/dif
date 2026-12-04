@@ -195,6 +195,7 @@ func (s *Service) gatewayHandler(extra ...func(*http.ServeMux)) http.Handler {
 // registers is behind gatewayMiddleware.
 func (s *Service) gatewayRoutes(mux *http.ServeMux, auth *gatewayAuth) {
 	s.gatewayLoginRoutes(mux, auth)
+	s.gatewayFlowRoutes(mux)
 }
 
 // gatewayMiddleware answers 401 to a request under /api/ without a valid

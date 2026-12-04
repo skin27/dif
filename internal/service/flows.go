@@ -740,6 +740,20 @@ func (f *flows) runner(id string) (*engine.Runner, bool) {
 	return nil, false
 }
 
+// document returns the DIL document the flow installed under id was
+// installed from; nil when nothing is. It is not to be changed.
+func (f *flows) document(id string) []byte {
+	if f == nil {
+		return nil
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if e := f.entries[id]; e != nil && e.runner != nil {
+		return e.dil
+	}
+	return nil
+}
+
 // ids returns the ids of the installed flows, sorted.
 func (f *flows) ids() []string {
 	if f == nil {

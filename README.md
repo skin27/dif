@@ -202,6 +202,64 @@ flows start. The files hold the complete flow documents as they were
 installed, option values included, so keep the directory private (it is created
 with mode 0700, its files 0600).
 
+The flows are managed with the flow calls of the Assimbly gateway. `{flowId}`
+is one path segment, escaped as a path segment is (`%20`, `%2F`):
+
+| Call | What it does | Answer |
+|---|---|---|
+| `POST /api/integration/flow/{flowId}/install` | installs the body, a DIL document with one flow whose id is `{flowId}`, in place of the flow installed under it | flow report, event `start` |
+| `DELETE /api/integration/flow/{flowId}/uninstall` | stops the flow and forgets it | flow report, event `stop` |
+| `GET /api/integration/flow/{flowId}/start` | starts the flow, or resumes it when paused; a started flow stays as it is | flow report, event `start` |
+| `GET /api/integration/flow/{flowId}/stop` | stops the flow; it stays installed | flow report, event `stop` |
+| `GET /api/integration/flow/{flowId}/restart` | stops and starts the flow | flow report, event `start` |
+| `GET /api/integration/flow/{flowId}/pause` | the started flow takes no new messages | flow report, event `pause` |
+| `GET /api/integration/flow/{flowId}/resume` | the paused flow takes messages again | flow report, event `resume` |
+| `GET /api/integration/flow/{flowId}/info` | the state of the flow | `{"flow":{"id","name","isRunning","status","version","environment","tenant","uptime"}}`, always 200; only `id`, `isRunning` and `status` when not installed |
+| `GET /api/integration/flow/{flowId}/status` | the status word of the flow | envelope with the word as `message` |
+| `GET /api/integration/flow/{flowId}/isstarted` | whether the flow is started | envelope with `true` or `false` |
+| `GET /api/integration/list/flows` | the installed flows, sorted by id; `?filterByStatus=<word>` keeps those with that status word | `[{"id":"..."}]` |
+| `GET /api/integration/list/flows/details` | the same, with the info of each | `[{"flow":{...}}]` |
+
+The status words are `started`, `suspended` (paused), `stopped` and
+`unconfigured` (nothing installed under the id). A flow report is
+`{"flow":{"id","name","version","event","time","message","status"}}`; `status`
+is `success` (HTTP 200) or `failed` (HTTP 400, 503 while the service stops),
+`message` such as `Started flow successfully`, or what failed, such as
+`Flow is not installed`. An install's report adds `installed`
+(`{"total","success","failed"}`) and `steps`, each `{"id","uri","type","status"}`
+with a `message` when its `status` is `error`, and `warnings`, what the install
+tolerated, such as a flowlink target that is not installed yet. Install,
+uninstall, stop and restart take a `timeout` header, how long in milliseconds
+the flow gets to stop gracefully before what it still does is cancelled (default
+3000, at least 100); one that is not a whole number is a 400. The body of an
+install is capped by `--max-bytes` (413 above it).
+
+```sh
+TOKEN=$(curl -s -X POST localhost:8080/api/authenticate -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"secret","rememberMe":false}' | sed 's/.*"id_token":"\([^"]*\)".*/\1/')
+curl -s -X POST localhost:8080/api/integration/flow/timer/install -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' --data-binary @testdata/timer.json
+# {"flow":{"id":"timer","name":"timer","event":"start","time":"3 milliseconds","message":"Started flow successfully",
+#  "status":"success","installed":{"total":5,"success":5,"failed":0},"steps":[{"id":"timer-source","uri":"timer:tick",...}]}}
+curl -s localhost:8080/api/integration/flow/timer/info -H "Authorization: Bearer $TOKEN"
+# {"flow":{"id":"timer","name":"timer","isRunning":true,"status":"started","uptime":"12s"}}
+curl -s localhost:8080/api/integration/flow/timer/pause -H "Authorization: Bearer $TOKEN"
+curl -s localhost:8080/api/integration/flow/timer/resume -H "Authorization: Bearer $TOKEN"
+curl -s -X DELETE localhost:8080/api/integration/flow/timer/uninstall -H "Authorization: Bearer $TOKEN" -H 'timeout: 5000'
+```
+
+What differs from the Assimbly gateway: flow reports, info and lists are always
+JSON, whatever `Accept` asks for (`status` and `isstarted` still answer plain
+text unless `Accept` is exactly `application/json`); the body of an install is
+read as JSON, XML, YAML or DIL text by what it holds, not by `Content-Type`; a
+failed install installs nothing and so lists only the steps known to have
+failed, each with `status` `error`, and a failure of no step in particular
+(a wrong flow id, two flows, a syntax error) only in `message`; step ids are
+the ids as written, not their last part; `info` leaves out a `version`,
+`environment` or `tenant` the flow does not set, and its `uptime` is `0` when
+the flow does not run; an uninstall or a call on an id nothing is installed
+under is a 400 `Flow is not installed`.
+
 Service configuration is strict JSON, separate from DIL; see
 [deploy/service.json](deploy/service.json). Precedence is flags, environment,
 configuration, defaults. `DIF_FILES`, `DIF_DIRS`, and `DIF_URLS` are JSON string
@@ -3079,7 +3137,7 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links; the step catalog (`Steps`: tiers, options, capabilities, effects, examples) |
 | `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate), their schemas and their catalog examples (`examples/`); the simple language, XPath 2.0 and the jsonpath subset |
 | `keystore`         | Reads PKCS#12 keystores: server identity and trust store                 |
-| `internal/gateway` | What the management API of gateway mode needs without knowing flows: HMAC-signed tokens (HS256, HS512), the users file of the database login and the answer envelope of the Assimbly gateway |
+| `internal/gateway` | What the management API of gateway mode needs without knowing flows: HMAC-signed tokens (HS256, HS512), the users file of the database login, and the answer envelope, flow report and flow info of the Assimbly gateway |
 | `internal/stomp`   | STOMP 1.2 frame codec and listener that serves the channels marked served to outside clients; see [Served channels (STOMP)](#served-channels-stomp) |
 | `flows/definition` | Internal flow model (`Flow`, `Node`, `ErrorHandler`), independent of any DSL |
 | `flows/impl`       | Parses DIL JSON, validates links, builds the flow model                  |
