@@ -393,6 +393,7 @@ func TestGatewayPublicPatterns(t *testing.T) {
 	s, _, stop := startGateway(t, nil, nil,
 		"--gateway-public", "GET /api/integration/stats/flows",
 		"--gateway-public", "DELETE  /api/integration/collectors/remove",
+		"--gateway-public", "DELETE /api/integration/standin/remove",
 		"--gateway-public", "POST /api/authenticate")
 	defer stop()
 	ok := func(w http.ResponseWriter, r *http.Request) {
@@ -400,9 +401,11 @@ func TestGatewayPublicPatterns(t *testing.T) {
 		fmt.Fprintf(w, "%v %s", authenticated, id.Name)
 	}
 	h := s.gatewayHandler(func(mux *http.ServeMux) {
-		// GET /api/integration/stats/flows is the real route: it answers [].
+		// GET /api/integration/stats/flows and DELETE
+		// /api/integration/collectors/remove are real routes; the stand-ins
+		// tell who a request is authenticated as.
 		mux.HandleFunc("POST /api/integration/stats/flows", ok)
-		mux.HandleFunc("DELETE /api/integration/collectors/remove", ok)
+		mux.HandleFunc("DELETE /api/integration/standin/remove", ok)
 		mux.HandleFunc("GET /api/integration/secret", ok)
 	})
 	token := apiLogin(t, h, false)
@@ -416,8 +419,11 @@ func TestGatewayPublicPatterns(t *testing.T) {
 		{"GET", "/api/integration/stats/flows", token, 200, "[]"},
 		{"POST", "/api/integration/stats/flows", "", 401, ""},
 		{"POST", "/api/integration/stats/flows", token, 200, "true admin"},
-		{"DELETE", "/api/integration/collectors/remove", "", 200, "false "},
+		{"DELETE", "/api/integration/standin/remove", "", 200, "false "},
+		{"DELETE", "/api/integration/standin/remove", token, 200, "true admin"},
+		{"DELETE", "/api/integration/collectors/remove", "", 200, collectorsIgnored},
 		{"GET", "/api/integration/collectors/remove", "", 401, ""},
+		{"POST", "/api/integration/collectors/add", "", 401, ""},
 		{"GET", "/api/integration/secret", "", 401, ""},
 		{"GET", "/api/integration/stats/flows/x", "", 401, ""},
 		{"GET", "/api/integration/stats", "", 401, ""},
