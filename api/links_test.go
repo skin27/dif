@@ -224,3 +224,43 @@ flow repair {
 		t.Fatalf("the description names a channel: %s", data)
 	}
 }
+
+func TestMissingFlowLinks(t *testing.T) {
+	p, err := PrepareProgram(context.Background(), []ProgramSource{{Name: "missing.dil", Data: []byte(`flow caller {
+  message as in
+    -> flowlink(targetFlowId: "later") as first
+    -> flowlink(targetFlowId: "installed") as second
+    -> flowlink(targetFlowId: "callee") as third
+    -> flowlink(targetFlowId: "later") as again
+    -> flowlink(targetFlowId: "another") as fourth
+    -> passthrough as out
+}
+
+flow callee {
+  flowlink as in
+    -> passthrough as done
+}
+`)}}, ProgramLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	existing := map[string]bool{"installed": true}
+	missing := p.MissingFlowLinks(existing)
+	if want := []string{"another", "later"}; !reflect.DeepEqual(missing, want) {
+		t.Fatalf("missing = %v, want %v", missing, want)
+	}
+	if err := p.CheckFlowLinks(existing); err == nil || !strings.Contains(err.Error(), "missing flowlink target") {
+		t.Fatalf("check without the missing targets: %v", err)
+	}
+	for _, target := range missing {
+		existing[target] = true
+	}
+	if err := p.CheckFlowLinks(existing); err != nil {
+		t.Fatalf("check with the missing targets seeded: %v", err)
+	}
+	// A target the host has without a compatible source is not missing:
+	// CheckFlowLinks refuses it for that reason.
+	if missing := p.MissingFlowLinks(map[string]bool{"installed": false, "later": true, "another": true}); len(missing) != 0 {
+		t.Fatalf("incompatible target reported missing: %v", missing)
+	}
+}
