@@ -709,3 +709,18 @@ func TestContractNotServed(t *testing.T) {
 		t.Errorf("info afterwards: %d", res.status)
 	}
 }
+
+// The example configuration of deploy/ is a gateway the app can use: it
+// opens exactly the app's four calls.
+func TestContractDeployExample(t *testing.T) {
+	o, err := service.ParseOptions([]string{"--config", "../../deploy/gateway.json"}, func(string) string { return "" }, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.GatewayAddress == "" || o.InstallDir == "" || o.GatewayUsers == "" || strings.Join(o.GatewayPublic, "|") != strings.Join(appPublic, "|") {
+		t.Errorf("deploy/gateway.json: %+v", o)
+	}
+	if err := o.Validate(); err != nil {
+		t.Error(err)
+	}
+}
