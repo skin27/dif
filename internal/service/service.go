@@ -29,6 +29,7 @@ type Service struct {
 	runners                  []*engine.Runner // of the generation that runs
 	inputs                   map[string]bool  // the channels its flows consume
 	ready, started, stopping bool
+	readyAt                  time.Time     // when the service first became ready; zero before
 	swapping                 bool          // a reload is replacing the generation
 	reload                   *reloadStatus // nil without Watch
 	work                     engine.Work
@@ -226,6 +227,9 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		s.mu.Lock()
 		s.started = true
 		s.ready = true
+		if s.readyAt.IsZero() {
+			s.readyAt = time.Now()
+		}
 		if s.options.Watch {
 			s.reload = &reloadStatus{Generation: 1, Time: time.Now().UTC().Format(time.RFC3339), Result: reloadOK}
 		}
