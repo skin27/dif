@@ -29,6 +29,13 @@ func newMultipartAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 		return nil, fmt.Errorf("option fname: empty field name")
 	}
 	if s := strings.TrimSpace(p["formFields"].(string)); s != "" {
+		if strings.HasPrefix(s, `"`) {
+			var unwrapped string
+			if err := json.Unmarshal([]byte(s), &unwrapped); err != nil {
+				return nil, fmt.Errorf("option formFields: want a JSON object of text fields")
+			}
+			s = strings.TrimSpace(unwrapped)
+		}
 		d := json.NewDecoder(strings.NewReader(s))
 		if t, err := d.Token(); err != nil || t != json.Delim('{') {
 			return nil, fmt.Errorf("option formFields: want a JSON object of text fields")
@@ -43,6 +50,9 @@ func newMultipartAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 				return nil, fmt.Errorf("option formFields: %w", err)
 			}
 			a.fields = append(a.fields, [2]string{k.(string), text(v)})
+		}
+		if t, err := d.Token(); err != nil || t != json.Delim('}') {
+			return nil, fmt.Errorf("option formFields: want a JSON object of text fields")
 		}
 	}
 	return a, nil

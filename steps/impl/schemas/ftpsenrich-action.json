@@ -127,6 +127,12 @@
 			"type": "boolean",
 			"default": false
 		},
+		"delay": {
+			"title": "Delay",
+			"description": "Accepted for compatibility; has no effect on one-shot enrichment",
+			"type": "integer",
+			"minimum": 0
+		},
 		"implicit": {
 			"title": "Implicit FTPS",
 			"description": "true: TLS from the first byte, on port 990 unless the address has a port; false: the client asks for TLS with AUTH TLS (explicit FTPS)",

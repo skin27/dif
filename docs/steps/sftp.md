@@ -25,12 +25,14 @@ Writes the message body to a file in a directory of an SFTP server.
 | `disconnect` | boolean | `true` |  |  | Close the connection after each use; false keeps it open between uses, until it is idle for 30 seconds |
 | `fileExist` | string | `Override` |  | `Override`, `Append`, `Fail`, `Ignore` | Override, Append, Fail (fail the message) or Ignore (write nothing) |
 | `fileName` | string | `""` |  |  | Name of the file; the header file.name or CamelFileName, else the trace id, if empty |
+| `fileType` | string |  |  | `text`, `binary` | Accepted for compatibility; binary controls text or binary transfer |
 | `knownHostsFile` | string | `""` |  |  | known_hosts file to check the server key against; "" for ~/.ssh/known_hosts |
 | `passiveMode` | boolean | `true` |  |  | Accepted for compatibility; has no effect |
 | `password` | string |  |  |  | Password; env DIF_SFTP_PASSWORD (or its _FILE companion) |
 | `path` | string |  | yes |  | From the URI: sftp:[//][user@]host[:port]/directory. The directory is below the login directory; after a double slash (host//dir) it is absolute |
 | `privateKey` | string | `""` |  |  | File with the private key to log in with; instead of or besides the password |
 | `privateKeyPassphrase` | string |  |  |  | Passphrase of an encrypted private key; env DIF_SFTP_PRIVATE_KEY_PASSPHRASE (or its _FILE companion) |
+| `privateKeyUri` | string | `""` |  |  | Private key content (from a DIL resource ref:&lt;name&gt;) or file path to log in with |
 | `socketTimeout` | integer | `30000` |  | &gt;= 1 | Milliseconds to connect and log in |
 | `strictHostKeyChecking` | boolean | `true` |  |  | false trusts any server, which leaves the connection open to impersonation |
 | `userName` | string | `""` |  |  | User to log in as |
@@ -70,6 +72,7 @@ Polls a directory of an SFTP server and produces a message for every file. The b
 | `path` | string |  | yes |  | From the URI: sftp:[//][user@]host[:port]/directory. The directory is below the login directory; after a double slash (host//dir) it is absolute |
 | `privateKey` | string | `""` |  |  | File with the private key to log in with; instead of or besides the password |
 | `privateKeyPassphrase` | string |  |  |  | Passphrase of an encrypted private key; env DIF_SFTP_PRIVATE_KEY_PASSPHRASE (or its _FILE companion) |
+| `privateKeyUri` | string | `""` |  |  | Private key content (from a DIL resource ref:&lt;name&gt;) or file path to log in with |
 | `readLock` | string | `none` |  | `none`, `changed` | changed: only take a file that has not changed since the last poll |
 | `recursive` | boolean | `false` |  |  | Also look in subdirectories, except those starting with a dot and the folders move and moveFailed |
 | `socketTimeout` | integer | `30000` |  | &gt;= 1 | Milliseconds to connect and log in |

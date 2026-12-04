@@ -187,15 +187,20 @@ func keep(v string) bool {
 // optionRoles are the option and connection keys (lower case) that hold a
 // secret, with the role of the dummy that replaces it.
 var optionRoles = map[string]string{
-	"password":        "password",
-	"authpassword":    "password",
-	"accesstoken":     "token",
-	"token":           "token",
-	"apikey":          "apikey",
-	"websearchapikey": "apikey",
-	"secret":          "secret",
-	"clientsecret":    "secret",
-	"auth":            "token", // soap: base64 of user:password
+	"password":                 "password",
+	"authpassword":             "password",
+	"clientidentitypassword":   "password",
+	"clienttruststorepassword": "password",
+	"accesstoken":              "token",
+	"sessiontoken":             "token",
+	"token":                    "token",
+	"apikey":                   "apikey",
+	"websearchapikey":          "apikey",
+	"accesskey":                "apikey",
+	"secretkey":                "secret",
+	"secret":                   "secret",
+	"clientsecret":             "secret",
+	"auth":                     "token", // soap: base64 of user:password
 }
 
 var secretNameRe = regexp.MustCompile(`(?i)password|passwd|^pwd$|secret|api[_-]?key|^token$|access[_-]?token|^hc_token$|^dovauth$`)
@@ -217,13 +222,14 @@ func roleOfName(name string) string {
 }
 
 var (
-	encRe      = regexp.MustCompile(`ENC\([^)]*\)`)
-	basicRe    = regexp.MustCompile(`\b(Basic)\s+([A-Za-z0-9+/]{8,}={0,2})`)
-	bearerRe   = regexp.MustCompile(`\b(Bearer)\s+([A-Za-z0-9._~+/-]{16,}={0,2})`)
-	userinfoRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^/\s:@"'\\]+:)([^@/\s"'\\]+)(@)`)
-	queryRe    = regexp.MustCompile(`(?i)([?&;](?:api[_-]?key|access[_-]?token|token|password|passwd|pwd|secret|client[_-]?secret|signature|sig)=)([^&\s"'<>#\\]{6,})`)
-	hexKeyRe   = regexp.MustCompile(`([?&;]key=)([0-9a-fA-F]{24,})`)
-	pemRe      = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----\n?`)
+	encRe       = regexp.MustCompile(`ENC\([^)]*\)`)
+	basicRe     = regexp.MustCompile(`\b(Basic)\s+([A-Za-z0-9+/]{8,}={0,2})`)
+	bearerRe    = regexp.MustCompile(`\b(Bearer)\s+([A-Za-z0-9._~+/-]{16,}={0,2})`)
+	userinfoRe  = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^/\s:@"'\\]+:)([^@/\s"'\\]+)(@)`)
+	queryRe     = regexp.MustCompile(`(?i)([?&;](?:api[_-]?key|access[_-]?token|token|password|passwd|pwd|secret|client[_-]?secret|signature|sig)=)([^&\s"'<>#\\]{6,})`)
+	hexKeyRe    = regexp.MustCompile(`([?&;]key=)([0-9a-fA-F]{24,})`)
+	googleKeyRe = regexp.MustCompile(`([?&;]key=)(AIza[A-Za-z0-9_-]{20,})`)
+	pemRe       = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----\n?`)
 )
 
 // cleanText replaces the credentials that have a recognizable shape anywhere in
@@ -286,6 +292,11 @@ func (st *state) cleanText(s string) (string, []string) {
 	if strings.ContainsAny(s, "?&;") {
 		s = hexKeyRe.ReplaceAllStringFunc(s, func(m string) string {
 			sub := hexKeyRe.FindStringSubmatch(m)
+			note("API key in a URL query")
+			return sub[1] + st.dummy("apikey", sub[2])
+		})
+		s = googleKeyRe.ReplaceAllStringFunc(s, func(m string) string {
+			sub := googleKeyRe.FindStringSubmatch(m)
 			note("API key in a URL query")
 			return sub[1] + st.dummy("apikey", sub[2])
 		})
@@ -367,11 +378,23 @@ func (st *state) cleanJSON(file string, src []byte) ([]byte, []Finding, error) {
 				walk(it, where+"["+strconv.Itoa(i)+"]")
 			}
 		case 'o':
-			cert, hasCert := n.get("certificate")
-			pass, hasPass := n.get("password")
-			if hasCert && hasPass && strings.HasPrefix(cert.str, "data:application/x-pkcs12") {
-				replace(cert, where+".certificate", "embedded keystore", DummyKeystoreDataURI())
-				replace(pass, where+".password", "keystore password", DummyPassword)
+			for _, pair := range [][2]string{
+				{"certificate", "password"},
+				{"clientIdentity", "clientIdentityPassword"},
+				{"clientTrustStore", "clientTrustStorePassword"},
+			} {
+				cert, hasCert := n.get(pair[0])
+				if !hasCert || !strings.HasPrefix(cert.str, "data:application/x-pkcs12") {
+					continue
+				}
+				replace(cert, where+"."+pair[0], "embedded keystore", DummyKeystoreDataURI())
+				if pass, hasPass := n.get(pair[1]); hasPass {
+					to := DummyPassword
+					if strings.Contains(pass.str, "ENC(") {
+						to = DummyENC
+					}
+					replace(pass, where+"."+pair[1], "keystore password", to)
+				}
 			}
 			name, hasName := n.get("name")
 			value, hasValue := n.get("value")

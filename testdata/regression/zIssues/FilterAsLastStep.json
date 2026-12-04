@@ -1,0 +1,149 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ad620758bc3da0018000058",
+						"name": "FilterAsLastStep",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "8093b2f9-b201-4c51-8dd0-bc81cd0d727e",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/FilterAsLastStep",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "931a07a8-dfff-4e23-a482-a8a924432402",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "931a07a8-dfff-4e23-a482-a8a924432402",
+									"type": "action",
+									"uri": "setheaders:message:931a07a8-dfff-4e23-a482-a8a924432402",
+									"options": {
+										"writeAsString": false
+									},
+									"links": {
+										"link": [
+											{
+												"id": "931a07a8-dfff-4e23-a482-a8a924432402",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "00f5151a-8660-443f-a8d9-8ecbafa8fcb7",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "00f5151a-8660-443f-a8d9-8ecbafa8fcb7",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "I am the message body"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "00f5151a-8660-443f-a8d9-8ecbafa8fcb7",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "fbdf4c5f-94ca-4dc6-a50e-d862aa96e6b6",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "fbdf4c5f-94ca-4dc6-a50e-d862aa96e6b6",
+									"type": "action",
+									"uri": "filter",
+									"options": {
+										"language": "simple",
+										"expression": "true"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "fbdf4c5f-94ca-4dc6-a50e-d862aa96e6b6",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "1c81249e-821c-4600-bc48-43bbb7bd12d9",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "1c81249e-821c-4600-bc48-43bbb7bd12d9",
+									"type": "sink",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "I am the last message body"
+									},
+									"links": {
+										"link": {
+											"id": "1c81249e-821c-4600-bc48-43bbb7bd12d9",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "d1647ad9-aa80-34c2-8d3f-b498d4e6545a",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 5
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": {
+					"name": "931a07a8-dfff-4e23-a482-a8a924432402",
+					"headers": {
+						"header": {
+							"type": "header",
+							"language": "constant",
+							"name": "Header",
+							"value": "I am the message header"
+						}
+					}
+				}
+			}
+		}
+	}
+}

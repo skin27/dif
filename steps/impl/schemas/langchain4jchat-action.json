@@ -1,0 +1,64 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:langchain4jchat-action",
+	"title": "langchain4jchat action",
+	"description": "Sends the message body to a configured LLM chat model (Google Gemini or OpenAI-compatible, resolved from dil.core.connections via chatModel or set directly) and replaces the body with the reply.",
+	"type": "object",
+	"properties": {
+		"apiKey": {
+			"title": "API key",
+			"description": "Provider API key (supports ENC(...)); resolved from chatModel connection or env OPENAI_API_KEY / GEMINI_API_KEY",
+			"type": "string",
+			"default": ""
+		},
+		"model": {
+			"title": "Model",
+			"description": "Model name (gemini-* routes to Gemini, others to OpenAI-compatible API)",
+			"type": "string",
+			"default": ""
+		},
+		"systemMessage": {
+			"title": "System message",
+			"description": "Optional system prompt; supports Simple ${...} expressions",
+			"type": "string",
+			"default": ""
+		},
+		"temperature": {
+			"title": "Temperature",
+			"description": "Sampling temperature (0 or greater)",
+			"type": "number",
+			"minimum": 0
+		},
+		"baseUrl": {
+			"title": "Base URL",
+			"description": "Custom provider API base URL",
+			"type": "string",
+			"default": ""
+		},
+		"timeout": {
+			"title": "Timeout",
+			"description": "Seconds to wait for the model response",
+			"type": "integer",
+			"minimum": 1,
+			"default": 60
+		},
+		"routeId": {
+			"title": "Route ID",
+			"description": "Accepted for compatibility; has no effect",
+			"type": "string",
+			"default": ""
+		},
+		"trustStoreFile": {
+			"title": "Trust store",
+			"description": "PKCS#12 keystore with the certificates to trust; \"\" trusts the system's roots",
+			"type": "string",
+			"default": ""
+		},
+		"trustStorePassword": {
+			"title": "Trust store password",
+			"description": "Trust store password; env DIF_TRUSTSTORE_PASSWORD (or its _FILE companion)",
+			"type": "string"
+		}
+	},
+	"additionalProperties": false
+}

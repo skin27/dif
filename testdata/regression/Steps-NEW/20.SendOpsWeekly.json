@@ -1,0 +1,227 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ac8fb007f575c000c0000ac",
+						"name": "20.SendOpsWeekly",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "e59515d4-1ab6-4cd5-b0b8-c4d03f86fdd8",
+									"type": "source",
+									"uri": "googledrive:1B2CExlqAfMJM2EhVXfpNDd675w-EmsQM",
+									"options": {
+										"accessToken": "ENC(ZGlmLXJlZ3Itc2FsdC0xNg==|ZGlmLXJlZ3ItaXYtMDAxNg==|Q4VTGi7fiR+UFayeEcTiUw==)",
+										"moveTo": "announced",
+										"initialDelay": 1000,
+										"delay": 1000,
+										"gSuiteFiles": "Ignore",
+										"flowId": "6ac8fb007f575c000c0000ac",
+										"tenant": "regressiontests"
+									},
+									"links": {
+										"link": {
+											"id": "69833301-b1d2-473f-964a-512a7d64a1ec",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "69833301-b1d2-473f-964a-512a7d64a1ec",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "Convert the message body to a markdown document which cold be used to send to a Google chat channel\n\n${bodyAs(String)}"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "69833301-b1d2-473f-964a-512a7d64a1ec",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "7ee2d5f5-c592-4c47-ae69-0291328f1725",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "7ee2d5f5-c592-4c47-ae69-0291328f1725",
+									"type": "action",
+									"uri": "langchain4jchat",
+									"options": {
+										"chatModel": "7ee2d5f5-c592-4c47-ae69-0291328f1725_connection"
+									},
+									"blocks": {
+										"block": {
+											"id": "7ee2d5f5-c592-4c47-ae69-0291328f1725_connection",
+											"type": "connection"
+										}
+									},
+									"links": {
+										"link": [
+											{
+												"id": "7ee2d5f5-c592-4c47-ae69-0291328f1725",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "4cc578eb-f6d6-47ef-889c-1dd76733c8a1",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "4cc578eb-f6d6-47ef-889c-1dd76733c8a1",
+									"type": "action",
+									"uri": "filter",
+									"options": {
+										"language": "simple",
+										"expression": "false"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "4cc578eb-f6d6-47ef-889c-1dd76733c8a1",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "c4b19a80-2ea7-4a69-b1ed-934d7e8bbc88",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "c4b19a80-2ea7-4a69-b1ed-934d7e8bbc88",
+									"type": "action",
+									"uri": "setheaders:message:c4b19a80-2ea7-4a69-b1ed-934d7e8bbc88",
+									"options": {
+										"writeAsString": false
+									},
+									"links": {
+										"link": [
+											{
+												"id": "c4b19a80-2ea7-4a69-b1ed-934d7e8bbc88",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "3ba3d748-9915-4c82-9c53-697313a57a31",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "3ba3d748-9915-4c82-9c53-697313a57a31",
+									"type": "action",
+									"uri": "https:https://chat.googleapis.com/v1/spaces/AAQAXKd_Vso/messages?key=dummy-apikey-1&token=dummy-token-10",
+									"options": {
+										"httpMethod": "POST",
+										"useErrorRoute": true,
+										"retryRequests": false,
+										"retryAttempts": 5,
+										"retryInterval": 30000,
+										"useCustomDateHeader": false,
+										"maxTotalConnections": 20,
+										"connectionsPerRoute": 2,
+										"connectTimeout": 180000,
+										"socketTimeout": 180000,
+										"authMethod": "None",
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": [
+											{
+												"id": "3ba3d748-9915-4c82-9c53-697313a57a31",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "dcc1e833-3383-4768-8236-3200acd928ff",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "dcc1e833-3383-4768-8236-3200acd928ff",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": false,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "dcc1e833-3383-4768-8236-3200acd928ff",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "494ed143-d038-34bd-850b-a91a72361108",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 4
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": {
+					"name": "c4b19a80-2ea7-4a69-b1ed-934d7e8bbc88",
+					"headers": {
+						"header": {
+							"type": "header",
+							"language": "constant",
+							"name": "Content-Type",
+							"value": "application/json"
+						}
+					}
+				}
+			},
+			"connections": {
+				"connection": {
+					"type": "langchain4jchat",
+					"keys": {
+						"apikey": "ENC(ZGlmLXJlZ3Itc2FsdC0xNg==|ZGlmLXJlZ3ItaXYtMDAxNg==|Q4VTGi7fiR+UFayeEcTiUw==)",
+						"modelname": "gemini-3-flash-preview",
+						"timeout": "10"
+					},
+					"id": "7ee2d5f5-c592-4c47-ae69-0291328f1725_connection",
+					"name": "langchain4jchat"
+				}
+			}
+		}
+	}
+}

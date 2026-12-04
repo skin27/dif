@@ -119,14 +119,48 @@ func TestSetBodyRestoresOriginalBody(t *testing.T) {
 func TestJSONValidator(t *testing.T) {
 	// As in testdata/examples/experimental/jsonvalidator.json: firstName must be a boolean.
 	schema := `{"$id": "https://example.com/person.schema.json", "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "Person", "type": "object",
-		"properties": {"firstName": {"type": "boolean", "description": "x"}, "age": {"type": "integer", "minimum": 0}}}`
+		"properties": {
+			"firstName": {"type": "boolean", "description": "x"},
+			"age": {"type": "integer", "minimum": 0},
+			"email": {"type": "string", "format": "email"},
+			"createdAt": {"type": "string", "format": "date-time"}
+		}}`
 	p := mustProcessor(t, stepdef.Action, "jsonvalidator", map[string]any{"resource": schema}).(stepdef.ActionProcessor)
-	if _, err := p.Process(context.Background(), message.New(`{"firstName": true, "age": 21}`)); err != nil {
-		t.Errorf("valid: %v", err)
+	validBody := `{"firstName": true, "age": 21, "email": "support@coffeetech.example", "createdAt": "2026-07-17T10:15:30Z"}`
+	out, err := p.Process(context.Background(), message.New(validBody))
+	if err != nil {
+		t.Fatalf("valid: %v", err)
 	}
-	if _, err := p.Process(context.Background(), message.New(`{"firstName": "John", "age": 21}`)); err == nil || err.Error() != "body is not valid: /firstName: want boolean, got string" {
-		t.Errorf("invalid: err = %v", err)
+	if out[message.Body] != validBody {
+		t.Errorf("valid body changed: got %v", out[message.Body])
 	}
+
+	// Schema violation writes JsonValidationException to the body and returns nil error.
+	out, err = p.Process(context.Background(), message.New(`{"firstName": "John", "age": 21, "email": "not-an-email", "createdAt": "bad-date"}`))
+	if err != nil {
+		t.Fatalf("invalid schema returned error %v, want body report", err)
+	}
+	report, _ := out[message.Body].(string)
+	for _, want := range []string{
+		jsonValidationException,
+		"/firstName: want boolean, got string",
+		`/email: "not-an-email" is not a valid email`,
+		`/createdAt: "bad-date" is not a valid date-time`,
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("report = %q, want containing %q", report, want)
+		}
+	}
+
+	// Malformed JSON also writes JsonValidationException to the body.
+	out, err = p.Process(context.Background(), message.New(`{"broken": `))
+	if err != nil {
+		t.Fatalf("malformed JSON returned error %v, want body report", err)
+	}
+	if report, _ := out[message.Body].(string); !strings.Contains(report, jsonValidationException) || !strings.Contains(report, "body is not JSON") {
+		t.Errorf("malformed JSON report = %q", report)
+	}
+
 	wantInvalid(t, stepdef.Action, "jsonvalidator", nil, "missing required option resource")
 	wantInvalid(t, stepdef.Action, "jsonvalidator", map[string]any{"resource": "{"}, "schema is not JSON")
 }

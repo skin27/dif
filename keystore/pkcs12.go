@@ -208,23 +208,19 @@ func Decode(data []byte, password string) (keys []crypto.PrivateKey, certs []*x5
 	return keys, certs, nil
 }
 
-// LoadIdentity reads a keystore holding one private key and returns it with
-// its certificate chain, the key's own certificate first.
-func LoadIdentity(path, password string) (tls.Certificate, error) {
-	data, err := os.ReadFile(path)
+// DecodeIdentity decodes a PKCS#12 keystore holding one private key and
+// returns it with its certificate chain, the key's own certificate first.
+func DecodeIdentity(data []byte, password string) (tls.Certificate, error) {
+	keys, certs, err := Decode(data, password)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	keys, certs, err := Decode(data, password)
-	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("%s: %w", path, err)
-	}
 	if len(keys) != 1 {
-		return tls.Certificate{}, fmt.Errorf("%s: holds %d private keys, want 1", path, len(keys))
+		return tls.Certificate{}, fmt.Errorf("holds %d private keys, want 1", len(keys))
 	}
 	pub, ok := keys[0].(interface{ Public() crypto.PublicKey })
 	if !ok {
-		return tls.Certificate{}, fmt.Errorf("%s: unsupported private key type %T", path, keys[0])
+		return tls.Certificate{}, fmt.Errorf("unsupported private key type %T", keys[0])
 	}
 
 	id := tls.Certificate{PrivateKey: keys[0]}
@@ -238,10 +234,41 @@ func LoadIdentity(path, password string) (tls.Certificate, error) {
 		}
 	}
 	if id.Leaf == nil {
-		return tls.Certificate{}, fmt.Errorf("%s: no certificate for the private key", path)
+		return tls.Certificate{}, errors.New("no certificate for the private key")
 	}
 	id.Certificate = append(id.Certificate, chain...)
 	return id, nil
+}
+
+// LoadIdentity reads a keystore holding one private key and returns it with
+// its certificate chain, the key's own certificate first.
+func LoadIdentity(path, password string) (tls.Certificate, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	id, err := DecodeIdentity(data, password)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return id, nil
+}
+
+// DecodeTrustPool decodes a PKCS#12 keystore and returns a pool of all its
+// certificates.
+func DecodeTrustPool(data []byte, password string) (*x509.CertPool, error) {
+	_, certs, err := Decode(data, password)
+	if err != nil {
+		return nil, err
+	}
+	if len(certs) == 0 {
+		return nil, errors.New("holds no certificates")
+	}
+	pool := x509.NewCertPool()
+	for _, c := range certs {
+		pool.AddCert(c)
+	}
+	return pool, nil
 }
 
 // LoadTrustPool reads a keystore and returns a pool of all its certificates.
@@ -250,16 +277,9 @@ func LoadTrustPool(path, password string) (*x509.CertPool, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, certs, err := Decode(data, password)
+	pool, err := DecodeTrustPool(data, password)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if len(certs) == 0 {
-		return nil, fmt.Errorf("%s: holds no certificates", path)
-	}
-	pool := x509.NewCertPool()
-	for _, c := range certs {
-		pool.AddCert(c)
 	}
 	return pool, nil
 }

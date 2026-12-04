@@ -26,6 +26,7 @@ import (
 type jsonToXMLSimpleAction struct {
 	addRoot, checkKeys, changeArrayElements bool
 	rootTag, arrayElementName               string
+	rootTagExpr, arrayElementExpr           *expression
 }
 
 func newJSONToXMLSimpleAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
@@ -36,24 +37,47 @@ func newJSONToXMLSimpleAction(_ string, p stepdef.Params) (stepdef.Processor, er
 		rootTag:             p["rootTag"].(string),
 		arrayElementName:    p["arrayElementName"].(string),
 	}
-	for opt, name := range map[string]string{"rootTag": a.rootTag, "arrayElementName": a.arrayElementName} {
-		if !isXMLQName(name) {
-			return nil, fmt.Errorf("option %s: %q is not an XML name", opt, name)
+	if strings.Contains(a.rootTag, "${") {
+		x, err := compileExpressionIn(flowOf(p), "simple", a.rootTag)
+		if err != nil {
+			return nil, fmt.Errorf("option rootTag: %w", err)
 		}
+		a.rootTagExpr = &x
+	} else if !isXMLQName(a.rootTag) {
+		return nil, fmt.Errorf("option rootTag: %q is not an XML name", a.rootTag)
+	}
+	if strings.Contains(a.arrayElementName, "${") {
+		x, err := compileExpressionIn(flowOf(p), "simple", a.arrayElementName)
+		if err != nil {
+			return nil, fmt.Errorf("option arrayElementName: %w", err)
+		}
+		a.arrayElementExpr = &x
+	} else if !isXMLQName(a.arrayElementName) {
+		return nil, fmt.Errorf("option arrayElementName: %q is not an XML name", a.arrayElementName)
 	}
 	return a, nil
 }
 
-func (a jsonToXMLSimpleAction) Process(_ context.Context, m message.Message) (message.Message, error) {
+func (a jsonToXMLSimpleAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	v, err := readJSON(m[message.Body])
 	if err != nil {
 		return nil, err
 	}
+	run := &jsonToXMLSimpleRun{action: a, ctx: ctx, m: m}
 	var b strings.Builder
 	if a.addRoot {
-		err = a.element(&b, a.rootTag, v)
+		rootTag := a.rootTag
+		if a.rootTagExpr != nil {
+			if rootTag, err = a.rootTagExpr.eval(m, ctx); err != nil {
+				return nil, fmt.Errorf("option rootTag: %w", err)
+			}
+			if !isXMLQName(rootTag) {
+				return nil, fmt.Errorf("option rootTag: %q is not an XML name", rootTag)
+			}
+		}
+		err = run.element(&b, rootTag, v)
 	} else {
-		err = a.content(&b, v)
+		err = run.content(&b, v)
 	}
 	if err != nil {
 		return nil, err
@@ -63,49 +87,84 @@ func (a jsonToXMLSimpleAction) Process(_ context.Context, m message.Message) (me
 	return m, nil
 }
 
-// content writes v as the content of an element.
+type jsonToXMLSimpleRun struct {
+	action           jsonToXMLSimpleAction
+	ctx              context.Context
+	m                message.Message
+	arrayElem        string
+	arrayElemChecked bool
+}
+
+func (r *jsonToXMLSimpleRun) arrayElementName() (string, error) {
+	if r.action.arrayElementExpr == nil {
+		return r.action.arrayElementName, nil
+	}
+	if !r.arrayElemChecked {
+		name, err := r.action.arrayElementExpr.eval(r.m, r.ctx)
+		if err != nil {
+			return "", fmt.Errorf("option arrayElementName: %w", err)
+		}
+		if !isXMLQName(name) {
+			return "", fmt.Errorf("option arrayElementName: %q is not an XML name", name)
+		}
+		r.arrayElem = name
+		r.arrayElemChecked = true
+	}
+	return r.arrayElem, nil
+}
+
+// content writes v as the content of an element (used by docconverter).
 func (a jsonToXMLSimpleAction) content(b *strings.Builder, v any) error {
+	return (&jsonToXMLSimpleRun{action: a}).content(b, v)
+}
+
+// content writes v as the content of an element.
+func (r *jsonToXMLSimpleRun) content(b *strings.Builder, v any) error {
 	switch x := v.(type) {
 	case jsonObject:
 		for _, mb := range x {
 			if mb.key == "content" {
-				b.WriteString(xmlTextEscaper.Replace(a.text(mb.value)))
+				b.WriteString(xmlTextEscaper.Replace(r.action.text(mb.value)))
 				continue
 			}
-			name, err := a.name(mb.key)
+			name, err := r.action.name(mb.key)
 			if err != nil {
 				return err
 			}
-			if err := a.element(b, name, mb.value); err != nil {
+			if err := r.element(b, name, mb.value); err != nil {
 				return err
 			}
 		}
 		return nil
 	case []any:
+		elemName, err := r.arrayElementName()
+		if err != nil {
+			return err
+		}
 		for _, e := range x {
-			if err := a.element(b, a.arrayElementName, e); err != nil {
+			if err := r.element(b, elemName, e); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	b.WriteString(xmlTextEscaper.Replace(a.text(v)))
+	b.WriteString(xmlTextEscaper.Replace(r.action.text(v)))
 	return nil
 }
 
 // element writes v as the element name; an array as one element per item,
 // or with changeArrayElements as one element holding them.
-func (a jsonToXMLSimpleAction) element(b *strings.Builder, name string, v any) error {
-	if arr, ok := v.([]any); ok && !a.changeArrayElements {
+func (r *jsonToXMLSimpleRun) element(b *strings.Builder, name string, v any) error {
+	if arr, ok := v.([]any); ok && !r.action.changeArrayElements {
 		for _, e := range arr {
-			if err := a.element(b, name, e); err != nil {
+			if err := r.element(b, name, e); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	var c strings.Builder
-	if err := a.content(&c, v); err != nil {
+	if err := r.content(&c, v); err != nil {
 		return err
 	}
 	if c.Len() == 0 {

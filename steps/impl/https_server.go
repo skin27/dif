@@ -39,14 +39,19 @@ type httpsServer struct {
 
 type httpsRoute struct {
 	prefix  bool // also serve paths that start with the route's path
+	mtls    bool // route requires a client certificate
 	handler http.Handler
 }
 
 // serveHTTPS serves handler on path at addr, starting the server for addr if
 // it is not running yet; a bind error is returned. All routes at one address
 // share its certificate, so they must use the same identity file.
+// When any route on the server requires mutual TLS (mtls == true), the server
+// requests a client certificate during TLS handshakes without rejecting clients
+// that present none, so non-mTLS routes on the same address keep working while
+// mTLS routes verify PeerCertificates per route.
 // unregister removes the route and stops the server once it has none left.
-func serveHTTPS(addr, identity string, cert tls.Certificate, path string, prefix bool, handler http.Handler) (unregister func(context.Context), server *httpsServer, err error) {
+func serveHTTPS(addr, identity string, cert tls.Certificate, path string, prefix, mtls bool, handler http.Handler) (unregister func(context.Context), server *httpsServer, err error) {
 	httpsServers.Lock()
 	defer httpsServers.Unlock()
 
@@ -57,12 +62,24 @@ func serveHTTPS(addr, identity string, cert tls.Certificate, path string, prefix
 			return nil, nil, err
 		}
 		s = &httpsServer{identity: identity, ln: ln, routes: map[string]httpsRoute{}, fresh: map[net.Conn]bool{}, done: make(chan struct{})}
+		baseTLS := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		s.srv = &http.Server{
 			Handler:           s,
 			ReadHeaderTimeout: 10 * time.Second,
-			TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
-			ErrorLog:          log.New(io.Discard, "", 0), // e.g. TLS handshake errors of clients
-			ConnState:         s.track,
+			TLSConfig: &tls.Config{
+				Certificates: []tls.Certificate{cert},
+				MinVersion:   tls.VersionTLS12,
+				GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+					if s.hasMTLS() {
+						cfg := baseTLS.Clone()
+						cfg.ClientAuth = tls.RequestClientCert
+						return cfg, nil
+					}
+					return nil, nil
+				},
+			},
+			ErrorLog:  log.New(io.Discard, "", 0), // e.g. TLS handshake errors of clients
+			ConnState: s.track,
 		}
 		go func() { s.err = s.srv.ServeTLS(ln, "", ""); close(s.done) }()
 		httpsServers.m[addr] = s
@@ -75,7 +92,7 @@ func serveHTTPS(addr, identity string, cert tls.Certificate, path string, prefix
 	if _, used := s.routes[path]; used {
 		return nil, nil, fmt.Errorf("path %s on %s is already served by another flow", path, addr)
 	}
-	s.routes[path] = httpsRoute{prefix, handler}
+	s.routes[path] = httpsRoute{prefix: prefix, mtls: mtls, handler: handler}
 
 	return func(ctx context.Context) {
 		httpsServers.Lock()
@@ -101,6 +118,18 @@ func serveHTTPS(addr, identity string, cert tls.Certificate, path string, prefix
 			}
 		}
 	}, s, nil
+}
+
+// hasMTLS reports whether any registered route on this server requires mutual TLS.
+func (s *httpsServer) hasMTLS() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, rt := range s.routes {
+		if rt.mtls {
+			return true
+		}
+	}
+	return false
 }
 
 // ServeHTTP routes a request by its exact path, else by the longest prefix route.

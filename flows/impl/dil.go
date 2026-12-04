@@ -101,6 +101,7 @@ type dilStep struct {
 	URI        string           `json:"uri"`
 	Options    map[string]any   `json:"options"`
 	Compensate *dilCompensation `json:"compensate,omitempty"`
+	Blocks     *dilBlocks       `json:"blocks,omitempty"`
 	Links      struct {
 		Link oneOrMany[dilLink] `json:"link"`
 	} `json:"links"`
@@ -121,6 +122,15 @@ type dilCompensation struct {
 	ID      string         `json:"id,omitempty"`
 	Options map[string]any `json:"options,omitempty"`
 	Link    string         `json:"link"`
+}
+
+type dilBlocks struct {
+	Block oneOrMany[dilBlock] `json:"block,omitempty"`
+}
+
+type dilBlock struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
 }
 
 type dilLink struct {

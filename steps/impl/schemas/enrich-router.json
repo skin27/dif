@@ -7,22 +7,22 @@
 	"properties": {
 		"enrichType": {
 			"title": "Enrich type",
-			"description": "How the enrichment is merged: override (it replaces the message), xml (its root element is appended to the body's root element) or json (its members are set in the body's object)",
+			"description": "How the enrichment is merged: override (replaces the message), xml (appends root element), json (merges object members), zip (adds enrichment as a ZIP entry) or attachment (stores enrichment as a message attachment)",
 			"type": "string",
-			"enum": ["override", "xml", "json"],
+			"enum": ["override", "xml", "json", "zip", "attachment"],
 			"default": "xml"
 		},
 		"enrichMethod": {
 			"title": "Enrich method",
 			"description": "Same as enrichType (an older name); it wins when both are set",
 			"type": "string",
-			"enum": ["override", "xml", "json"]
+			"enum": ["override", "xml", "json", "zip", "attachment"]
 		},
 		"enrichFileType": {
 			"title": "Enrich file type",
 			"description": "Same as enrichType (an older name); it wins over enrichType, and enrichMethod wins over it",
 			"type": "string",
-			"enum": ["override", "xml", "json"]
+			"enum": ["override", "xml", "json", "zip", "attachment"]
 		},
 		"useErrorRoute": {
 			"title": "Use error route",
@@ -32,7 +32,13 @@
 		},
 		"attachmentName": {
 			"title": "Attachment name",
-			"description": "Accepted for compatibility; has no effect (DIF has no attachments)",
+			"description": "Name of the attachment (for enrichType attachment) or fallback ZIP entry name (for zip); supports simple ${...} expressions",
+			"type": "string",
+			"default": ""
+		},
+		"fileName": {
+			"title": "File name",
+			"description": "Fallback name for the attachment or ZIP entry when attachmentName is empty; supports simple ${...} expressions",
 			"type": "string",
 			"default": ""
 		},

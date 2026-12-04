@@ -19,23 +19,26 @@ Calls an HTTPS endpoint with the message; the response becomes the message.
 
 | Name | Type | Default | Required | Values | Description |
 |---|---|---|---|---|---|
-| `authMethod` | string | `None` |  | `None`, `Basic` | None, or Basic with authUsername and authPassword (MutualSSL is not supported yet) |
+| `authMethod` | string | `None` |  | `None`, `Basic`, `MutualSSL` | None, Basic (with authUsername and authPassword), or MutualSSL (with clientIdentity and clientIdentityPassword) |
 | `authPassword` | string |  |  |  | Password for Basic authentication; may be an ENC(...) value |
 | `authUsername` | string |  |  |  | User name for Basic authentication |
 | `authenticationPreemptive` | boolean | `false` |  |  | Accepted for compatibility; has no effect, Basic credentials always go with the first request |
+| `certificateStore` | string | `""` |  |  | Legacy certificate store object (JSON); only an empty store is accepted for compatibility |
+| `clientIdentity` | string |  |  |  | PKCS#12 keystore (file path or data:application/x-pkcs12;base64,... URI) with the client's private key and certificate for mutual TLS |
+| `clientIdentityPassword` | string |  |  |  | Password for clientIdentity; may be an ENC(...) value |
 | `connectTimeout` | integer | `30000` |  | &gt;= 1 | Milliseconds the connection may take to set up |
 | `connectionsPerRoute` | integer |  |  | &gt;= 1 | Accepted for compatibility; has no effect |
 | `excludeHeaders` | string |  |  |  | Regular expression for the names of the headers not to send, not case sensitive: hello\|goodbye |
 | `forwardHeaders` | string | `""` |  |  | In a flow with headers: "scoped", the request headers to send on unchanged: header names, \* and ? as wildcards, not case sensitive; a list or comma-separated |
 | `httpMethod` | string | `GET` |  | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, `TRACE` | The body is sent with POST, PUT, PATCH and DELETE |
 | `maxTotalConnections` | integer |  |  | &gt;= 1 | Accepted for compatibility; has no effect |
-| `mutualTls` | boolean | `false` |  |  | Not supported yet: true is rejected |
+| `mutualTls` | boolean | `false` |  |  | Use mutual TLS with clientIdentity and clientIdentityPassword; same as authMethod MutualSSL |
 | `path` | string |  | yes |  | From the URI: https://&lt;host&gt;[:&lt;port&gt;]/&lt;path&gt; |
 | `retryAttempts` | integer | `5` |  | &gt;= 0 | With retryRequests: how many times to retry |
 | `retryInterval` | integer | `30000` |  | &gt;= 0 | With retryRequests: milliseconds between attempts |
 | `retryRequests` | boolean | `false` |  |  | Retry a call that cannot connect or that the server answers with 503, retryAttempts times, retryInterval ms apart |
 | `socketTimeout` | integer | `30000` |  | &gt;= 1 | Milliseconds the whole call may take |
-| `sslContextParameters` | string |  |  |  | Accepted for compatibility; has no effect, the trust store options decide whom to trust |
+| `sslContextParameters` | string |  |  |  | SSL context or mutualssl connection reference (#&lt;id&gt;); resolved by the DIL loader when authMethod is MutualSSL or mutualTls is true |
 | `throwExceptionOnFailure` | boolean | `false` |  |  | Fail the message when the response status is 400 or higher |
 | `trustStoreFile` | string | `security/outbound-truststore.p12` |  |  | PKCS#12 keystore with the certificates to trust; "" trusts the system's roots |
 | `trustStorePassword` | string |  |  |  | Trust store password; env DIF_TRUSTSTORE_PASSWORD (or its _FILE companion) |
@@ -57,7 +60,11 @@ Receives HTTPS requests and replies with the flow's outcome (request-reply). Flo
 
 | Name | Type | Default | Required | Values | Description |
 |---|---|---|---|---|---|
+| `authPassword` | string |  |  |  | Password for inbound Basic authentication; may be an ENC(...) value |
+| `authUsername` | string |  |  |  | User name for inbound Basic authentication; when set, requests must send matching credentials |
 | `authenticationPreemptive` | boolean | `false` |  |  | Accepted for compatibility; it only affects outbound calls, so it has no effect here |
+| `clientTrustStore` | string |  |  |  | PKCS#12 keystore (file path or data:application/x-pkcs12;base64,... URI) with trusted client certificates for mutual TLS |
+| `clientTrustStorePassword` | string |  |  |  | Password for clientTrustStore; may be an ENC(...) value |
 | `exchange` | string | `request-reply` |  | `request-reply`, `one-way` | request-reply (the default) replies with the message the flow ends with; one-way replies at once with the request and the flow goes on without the caller |
 | `exchangePattern` | string | `InOut` |  | `InOut`, `InOnly` | The designer's spelling of exchange: InOut is request-reply, InOnly one-way |
 | `exposeErrors` | boolean | `false` |  |  | Answer a failed flow with the error's text; false answers 500 with only the Message-Id to quote |

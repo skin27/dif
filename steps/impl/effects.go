@@ -29,8 +29,9 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"googledrive/source": fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{FileName, DriveID}}),
 	// The sender of a request decides its headers (HeadersAdd); a service
 	// contract the flow is bound to narrows them.
-	"https/source": httpsSourceEffect,
-	"rest/source":  fixed(stepdef.Effect{Headers: stepdef.HeadersAdd, Wire: stepdef.WireIn}),
+	"https/source":       httpsSourceEffect,
+	"rest/source":        fixed(stepdef.Effect{Headers: stepdef.HeadersAdd, Wire: stepdef.WireIn}),
+	"restopenapi/source": fixed(stepdef.Effect{Headers: stepdef.HeadersAdd, Sets: []string{"http.method", "http.path", "http.query", "http.uri"}, MaySet: []string{"openapi.operationId"}, Wire: stepdef.WireIn}),
 	// The headers of the message that left the step subscribed to, whatever
 	// they are, and those of the subscription.
 	"subscribe/source": subscribeEffect,
@@ -47,12 +48,12 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"smtp/action":                 fixed(keepAll),
 	"smtps/action":                fixed(keepAll),
 	"topic/action":                fixed(keepAll),
-	"smb/action":                  fixed(keepAll),
+	"smb/action":                  remoteEffect(keepAll),
 	"file/sink":                   fixed(keepAll),
-	"ftp/sink":                    fixed(keepAll),
-	"ftps/sink":                   fixed(keepAll),
-	"sftp/sink":                   fixed(keepAll),
-	"smb/sink":                    fixed(keepAll),
+	"ftp/sink":                    remoteEffect(keepAll),
+	"ftps/sink":                   remoteEffect(keepAll),
+	"sftp/sink":                   remoteEffect(keepAll),
+	"smb/sink":                    remoteEffect(keepAll),
 	"deadletter/sink":             fixed(keepAll),
 	"oauth2token/sink":            fixed(keepAll),
 	"setoneway/action":            fixed(stepdef.Effect{KeepBody: true, Headers: stepdef.HeadersKeep, Reply: true, Exchange: stepdef.OneWay}),
@@ -163,10 +164,10 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 		Body: stepdef.BodyType{Family: stepdef.FamilyBinary, Media: "application/zip"}}),
 	"unzip/action":      fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{FileName}, MaySet: []string{message.ContentType}}),
 	"fileenrich/action": fixed(enrichFile),
-	"ftpenrich/action":  fixed(enrichFile),
-	"ftpsenrich/action": fixed(enrichFile),
-	"sftpenrich/action": fixed(enrichFile),
-	"smbenrich/action":  fixed(enrichFile),
+	"ftpenrich/action":  remoteEffect(enrichFile),
+	"ftpsenrich/action": remoteEffect(enrichFile),
+	"sftpenrich/action": remoteEffect(enrichFile),
+	"smbenrich/action":  remoteEffect(enrichFile),
 	"https/action": func(p stepdef.Params) *stepdef.Effect {
 		e := &stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}, Wire: stepdef.WireOut}
 		if path := optString(p, "path"); strings.Contains(path, "${") {
@@ -174,17 +175,23 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 		}
 		return e
 	},
-	"rest/action":         restEffect,
-	"graphql/action":      fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status", message.ContentType}}),
-	"soap/action":         fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}}),
-	"sql/action":          fixed(sqlRun),
-	"sql2/action":         fixed(sqlRun),
-	"xslt/action":         fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Requires: xmlBody}),
-	"xmlvalidator/action": fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Requires: xmlBody, Tolerant: true}), // a body that is no XML becomes the report
+	"rest/action":             restEffect,
+	"restopenapi/action":      fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}, Wire: stepdef.WireOut}),
+	"aws-s3/action":           awsS3Effect,
+	"openai/action":           aiActionEffect,
+	"langchain4jchat/action":  aiActionEffect,
+	"langchain4jagent/action": aiActionEffect,
+	"springaichat/action":     aiActionEffect,
+	"graphql/action":          fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status", message.ContentType}}),
+	"soap/action":             fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}}),
+	"sql/action":              fixed(sqlRun),
+	"sql2/action":             fixed(sqlRun),
+	"xslt/action":             fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Requires: xmlBody}),
+	"xmlvalidator/action":     fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Requires: xmlBody, Tolerant: true}), // a body that is no XML becomes the report
 	"schematron/action": fixed(stepdef.Effect{KeepBody: true, Headers: stepdef.HeadersKeep, Requires: xmlBody,
 		Sets: []string{schematronStatus, schematronReport}}),
 	"validate/action":      fixed(stepdef.Effect{KeepBody: true, Headers: stepdef.HeadersKeep, Requires: jsonBody}),
-	"jsonvalidator/action": fixed(stepdef.Effect{KeepBody: true, Headers: stepdef.HeadersKeep, Requires: jsonBody}),
+	"jsonvalidator/action": fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Requires: jsonBody, Tolerant: true}), // a body that is not valid JSON becomes the report
 
 	// Converters: they fail on a body of another format and set Content-Type.
 	"xmltojson/action":       fixed(converter(stepdef.FamilyXML, stepdef.FamilyJSON, "application/json")),
@@ -196,6 +203,12 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 			to = stepdef.FamilyXML
 		}
 		e := converter(stepdef.FamilyJSON, to, "application/xml")
+		for _, opt := range []string{"rootTag", "arrayElementName"} {
+			if s := optString(p, opt); strings.Contains(s, "${") {
+				e.Reads = append(e.Reads, readsIn("simple", s, false)...)
+				e.ReadsVars = append(e.ReadsVars, varReadsIn("simple", s, false)...)
+			}
+		}
 		return &e
 	},
 	"csvtoxml/action":     fixed(converter(stepdef.FamilyCSV, stepdef.FamilyXML, "application/xml")),
@@ -203,6 +216,7 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"editoxml/action":     fixed(converter("", stepdef.FamilyXML, "application/xml")),
 	"xmltoedi/action":     fixed(converter(stepdef.FamilyXML, stepdef.FamilyText, "text/plain")),
 	"xmltoedifact/action": fixed(converter(stepdef.FamilyXML, stepdef.FamilyText, "application/edifact")),
+	"edifacttoxml/action": fixed(converter("", stepdef.FamilyXML, "application/xml")),
 	"formtoxml/action":    fixed(converter("", stepdef.FamilyXML, "application/xml")),
 	"flv/action":          fixed(converter("", stepdef.FamilyXML, "application/xml")),
 	"exceltoxml/action":   fixed(converter("", stepdef.FamilyXML, "application/xml")),
@@ -256,6 +270,21 @@ func fixed(e stepdef.Effect) func(stepdef.Params) *stepdef.Effect {
 	return func(stepdef.Params) *stepdef.Effect { c := e; return &c }
 }
 
+// remoteEffect records header and variable reads from dynamic ${...} options on
+// non-source remote steps (path, fileName, charset, userName).
+func remoteEffect(base stepdef.Effect) func(stepdef.Params) *stepdef.Effect {
+	return func(p stepdef.Params) *stepdef.Effect {
+		e := base
+		for _, opt := range []string{"path", "fileName", "charset", "userName"} {
+			if s := optString(p, opt); strings.Contains(s, "${") {
+				e.Reads = append(e.Reads, readsIn("simple", s, false)...)
+				e.ReadsVars = append(e.ReadsVars, varReadsIn("simple", s, false)...)
+			}
+		}
+		return &e
+	}
+}
+
 func optString(p stepdef.Params, key string) string {
 	s, _ := p[key].(string)
 	return s
@@ -300,6 +329,37 @@ func restEffect(p stepdef.Params) *stepdef.Effect {
 	e := &stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{"http.status"}, MaySet: []string{message.ContentType}, Wire: stepdef.WireOut}
 	if optString(p, "consumes") != "" {
 		e.Sets = append(e.Sets, "Accept")
+	}
+	return e
+}
+
+func awsS3Effect(p stepdef.Params) *stepdef.Effect {
+	op := optString(p, "operation")
+	e := &stepdef.Effect{
+		Headers: stepdef.HeadersKeep,
+		Sets:    []string{"http.status"},
+		MaySet:  []string{"CamelAwsS3ETag"},
+	}
+	switch op {
+	case "getObject", "listObjects":
+		e.MaySet = append(e.MaySet, message.ContentType)
+	default:
+		e.KeepBody = true
+	}
+	if key := optString(p, "key"); strings.Contains(key, "${") {
+		e.Reads = readsIn("simple", key, false)
+		e.ReadsVars = varReadsIn("simple", key, false)
+	}
+	return e
+}
+
+func aiActionEffect(p stepdef.Params) *stepdef.Effect {
+	e := &stepdef.Effect{Headers: stepdef.HeadersKeep}
+	for _, opt := range []string{"systemMessage", "memoryId"} {
+		if s := optString(p, opt); strings.Contains(s, "${") {
+			e.Reads = append(e.Reads, readsIn("simple", s, false)...)
+			e.ReadsVars = append(e.ReadsVars, varReadsIn("simple", s, false)...)
+		}
 	}
 	return e
 }

@@ -421,7 +421,7 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 		} else {
 			opts, uri, err = resolveRefs(s, core)
 			if err == nil {
-				opts, conn, err = resolveConnection(uri, opts, core)
+				opts, conn, err = resolveConnection(s.Type, uri, opts, core)
 			}
 			if err != nil && isUnknownStep(knownURI(s), s.Type) {
 				// The processor reports the unknown step; what it refers to is moot.
@@ -884,6 +884,19 @@ func stepOptions(s dilStep) (map[string]any, string, error) {
 	if scheme == "settenantvariable" {
 		return decodedValue(s.Options), uri, nil
 	}
+	if scheme == "https" {
+		if cs, ok := s.Options["certificateStore"]; ok && cs != nil {
+			if _, isText := cs.(string); !isText {
+				data, err := json.Marshal(cs)
+				if err != nil {
+					return nil, "", err
+				}
+				opts := maps.Clone(s.Options)
+				opts["certificateStore"] = string(data)
+				return opts, uri, nil
+			}
+		}
+	}
 	if !jsonOptionSteps[scheme] {
 		return s.Options, uri, nil
 	}
@@ -943,14 +956,35 @@ func nonNegativeInt(v any) (int, error) {
 	return int(n), nil
 }
 
-// resolveRefs returns the step's options and URI, resolving what the URI refers
-// to in dil.core, so the processor needs no knowledge of DIL:
+// resolveRefs returns the step's options and URI, resolving what the URI or
+// options refer to in dil.core, so the processor needs no knowledge of DIL:
 //
 //   - <scheme>:message:<name> (such as setheaders) adds the option "headers":
 //     that message's headers as a JSON array of {name, value, language}
 //   - <scheme>:ref:<name> (such as jsonvalidator) adds the option "resource":
 //     that resource's content; the URI becomes <scheme>
+//   - option privateKeyUri "ref:<name>" (sftp) is replaced by that resource's content
 func resolveRefs(s dilStep, core coreRefs) (map[string]any, string, error) {
+	opts, uri, err := resolveStepURI(s, core)
+	if err != nil {
+		return nil, "", err
+	}
+	if ref, ok := opts["privateKeyUri"].(string); ok {
+		if name, isRef := strings.CutPrefix(ref, "ref:"); isRef {
+			content, found := core.resources[name]
+			if !found {
+				return nil, "", fmt.Errorf("resource %q not found in dil.core.resources", name)
+			}
+			out := make(map[string]any, len(opts))
+			maps.Copy(out, opts)
+			out["privateKeyUri"] = content
+			opts = out
+		}
+	}
+	return opts, uri, nil
+}
+
+func resolveStepURI(s dilStep, core coreRefs) (map[string]any, string, error) {
 	scheme, rest, _ := strings.Cut(s.URI, ":")
 	// Mapper and service steps own their full name suffix, including imported
 	// namespaces named "ref" or "message". Those are not legacy resource/message URIs.

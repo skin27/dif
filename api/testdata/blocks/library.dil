@@ -48,7 +48,7 @@ map ConfirmOrder {
 processor intake-order {
   parameters: [{name: "channel", type: "string", default: "web"}]
   steps: [
-    {id: "check", uri: "jsonvalidator:ref:OrderInSchema"}
+    {id: "check", uri: "validate:ref:OrderInSchema"}
     {id: "stamp", uri: "setheader", options: {name: "X-Channel", language: "constant", value: {$param: "channel"}}}
     {id: "shape", uri: "mapper:ConfirmOrder"}
   ]

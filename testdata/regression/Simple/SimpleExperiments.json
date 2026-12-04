@@ -1,0 +1,104 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ac8effd7f575c0017000076",
+						"name": "SimpleExperiments",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "4a59b8c0-52e7-4293-9c25-365d2e68a1cd",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/SimpleExperiments",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "10a7a3c5-fa62-4ed5-ab0e-37e8f71ad4af",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "10a7a3c5-fa62-4ed5-ab0e-37e8f71ad4af",
+									"type": "action",
+									"uri": "setheaders:message:10a7a3c5-fa62-4ed5-ab0e-37e8f71ad4af",
+									"options": {
+										"writeAsString": false
+									},
+									"links": {
+										"link": [
+											{
+												"id": "10a7a3c5-fa62-4ed5-ab0e-37e8f71ad4af",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "2e4adfda-db47-4e1d-843e-75edab3621ab",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "2e4adfda-db47-4e1d-843e-75edab3621ab",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "2e4adfda-db47-4e1d-843e-75edab3621ab",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "7481319f-a8d6-35f2-b4a4-2ca8d368f5c8",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 3
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": {
+					"name": "10a7a3c5-fa62-4ed5-ab0e-37e8f71ad4af",
+					"headers": {
+						"header": {
+							"type": "header",
+							"language": "simple",
+							"name": "abs",
+							"value": "${abs(-1000)}"
+						}
+					}
+				}
+			}
+		}
+	}
+}

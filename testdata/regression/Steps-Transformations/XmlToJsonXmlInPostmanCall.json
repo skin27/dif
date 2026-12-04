@@ -1,0 +1,94 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ac88e09e6da180016000003",
+						"name": "XmlToJsonXmlInPostmanCall",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "65cc0a15-3963-419b-92f2-3770cb2f3c83",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/XmlToJsonXmlInPostmanCall",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "294c4728-88ae-4c93-b6b0-a1cbd741c784",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "294c4728-88ae-4c93-b6b0-a1cbd741c784",
+									"type": "action",
+									"uri": "xmltojson",
+									"options": {
+										"forceTopLevelObject": false,
+										"skipWhitespace": false,
+										"trimSpaces": false,
+										"skipNamespaces": false,
+										"removeNamespacePrefixes": true,
+										"typeHints": true
+									},
+									"links": {
+										"link": [
+											{
+												"id": "294c4728-88ae-4c93-b6b0-a1cbd741c784",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "9f5c7250-25c0-4e86-920c-84d5f3209100",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "9f5c7250-25c0-4e86-920c-84d5f3209100",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "9f5c7250-25c0-4e86-920c-84d5f3209100",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "4a10e902-1504-38a0-b535-b8b4a850f91f",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 2
+						}
+					}
+				}
+			}
+		}
+	}
+}

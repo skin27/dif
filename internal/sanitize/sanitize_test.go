@@ -46,6 +46,7 @@ func TestCleanTextShapes(t *testing.T) {
 		{"userinfo", "sftp://bob:hunter22@host:22/dir", []string{"sftp://bob:dummy-password-", "@host:22/dir"}, []string{"hunter22"}},
 		{"query", "https://h/x?apikey=0123456789abcdef&b=1", []string{"?apikey=dummy-token-", "&b=1"}, []string{"0123456789abcdef"}},
 		{"hex key", "https://h/x/authenticate?key=0123456789abcdef0123456789abcdef", []string{"?key=dummy-apikey-"}, []string{"0123456789abcdef0123"}},
+		{"google api key", "https://chat.googleapis.com/v1/spaces/X/messages?key=AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz012345&token=zCYMPMkL6Pmn855", []string{"?key=dummy-apikey-", "&token=dummy-token-"}, []string{"AIzaSyAbCdEf", "zCYMPMkL6Pmn855"}},
 		{"placeholders", "https://h/x?apikey=${header.k}&token={{t}}&password=@{p}", []string{"${header.k}", "{{t}}", "@{p}"}, nil},
 		{"prose", "Basic authentication and Bearer authentication", []string{"Basic authentication and Bearer authentication"}, nil},
 	} {
@@ -202,5 +203,101 @@ func TestRunFindsTypedConnectionCredentials(t *testing.T) {
 	var v any
 	if err := json.Unmarshal([]byte(got), &v); err != nil {
 		t.Errorf("not JSON any more: %v", err)
+	}
+}
+
+func TestRunSanitizesPrivateKeyResource(t *testing.T) {
+	dir := t.TempDir()
+	realKey := "-----BEGIN OPENSSH PRIVATE KEY-----\nZmFrZS1zZWNyZXQta2V5LW1hdGVyaWFs\n-----END OPENSSH PRIVATE KEY-----\n"
+	flow := `{"dil":{"core":{"resources":{"resource":{"name":"k1","content":` + jsonString(realKey) + `}}}}}`
+	fp := write(t, dir, "flows/sftp.json", flow)
+	found, err := Run([]string{dir}, true)
+	if err != nil || len(found) != 1 {
+		t.Fatalf("first run: found=%v err=%v", found, err)
+	}
+	got := read(t, fp)
+	if strings.Contains(got, "ZmFrZS1zZWNyZXQta2V5LW1hdGVyaWFs") || !strings.Contains(got, "dif-regression-dummy") {
+		// Check dummy key replaced original key content.
+		if strings.Contains(got, "ZmFrZS1zZWNyZXQta2V5LW1hdGVyaWFs") || !strings.Contains(got, "OPENSSH PRIVATE KEY") {
+			t.Errorf("sanitized = %s", got)
+		}
+	}
+	again, err := Run([]string{dir}, true)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("second run should find nothing: %v %v", again, err)
+	}
+}
+
+func TestRunSanitizesBasicAndMutualSSLConnections(t *testing.T) {
+	dir := t.TempDir()
+	flow := `{
+	"dil": {
+		"core": {
+			"connections": {
+				"connection": [
+					{
+						"id": "b1_basic",
+						"name": "basic",
+						"type": "basic",
+						"keys": {
+							"path": "/in",
+							"username": "tester",
+							"password": "ENC(GCM|mFa9nQdO9fgyK8F8ktXpnw==|JCBGPr+gzlbqO3fQ|ld1vN57yqg+xSgyIOHHeJ78=)"
+						}
+					},
+					{
+						"id": "m1_mutualssl",
+						"name": "mutualssl",
+						"type": "mutualssl",
+						"keys": {
+							"certificate": "data:application/x-pkcs12;base64,MIIFAKECERTDATA1234567890==",
+							"password": "ENC(GCM|ojxOdRFqKPqotdwfIr0kMw==|m6fGOQ54HLLjNZP9|DrA8qDgmmW7+p3xFIZ0OD7mM)"
+						}
+					},
+					{
+						"id": "m2_mutualssl",
+						"name": "mutualssl",
+						"type": "mutualssl",
+						"keys": {
+							"certificate": "data:application/x-pkcs12;base64,MIIOTHERFAKECERT==",
+							"password": "plain-keystore-password"
+						}
+					}
+				]
+			}
+		}
+	}
+}
+`
+	fp := write(t, dir, "flows/auth.json", flow)
+	found, err := Run([]string{dir}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 5 {
+		t.Fatalf("expected 5 findings, got %d: %v", len(found), found)
+	}
+	got := read(t, fp)
+	for _, secret := range []string{"mFa9nQdO", "MIIFAKECERTDATA", "ojxOdRFq", "MIIOTHERFAKECERT", "plain-keystore-password"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("sanitized flow still contains %q", secret)
+		}
+	}
+	if strings.Count(got, DummyENC) != 2 {
+		t.Errorf("expected 2 DummyENC values (basic + encrypted mutualssl), got %d", strings.Count(got, DummyENC))
+	}
+	if strings.Count(got, DummyKeystoreDataURI()) != 2 {
+		t.Errorf("expected 2 DummyKeystoreDataURI values, got %d", strings.Count(got, DummyKeystoreDataURI()))
+	}
+	if !strings.Contains(got, `"`+DummyPassword+`"`) {
+		t.Errorf("expected plaintext mutualssl password to become DummyPassword")
+	}
+	var doc any
+	if err := json.Unmarshal([]byte(got), &doc); err != nil {
+		t.Fatalf("invalid JSON after sanitize: %v", err)
+	}
+	again, err := Run([]string{dir}, true)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("second run should be idempotent, got found=%v err=%v", again, err)
 	}
 }

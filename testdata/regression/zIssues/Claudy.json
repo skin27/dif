@@ -1,0 +1,126 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6afdd25b16528f70b8a083d7",
+						"name": "Claudy",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "f0e2a1e3-e211-4943-bc9f-0ea124a88db8",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/Claudy",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "4460311a-dc35-4516-b3be-5ba7a470451b",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "4460311a-dc35-4516-b3be-5ba7a470451b",
+									"type": "action",
+									"uri": "setheaders:message:4460311a-dc35-4516-b3be-5ba7a470451b",
+									"options": {
+										"writeAsString": false
+									},
+									"links": {
+										"link": [
+											{
+												"id": "4460311a-dc35-4516-b3be-5ba7a470451b",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "8c9d325c-24c1-494d-8af1-0d3f0dfb997d",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "8c9d325c-24c1-494d-8af1-0d3f0dfb997d",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "8c9d325c-24c1-494d-8af1-0d3f0dfb997d",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "65d9ac46-14eb-44a4-ba09-8c4a7f670df2",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "65d9ac46-14eb-44a4-ba09-8c4a7f670df2",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "65d9ac46-14eb-44a4-ba09-8c4a7f670df2",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "8106cde4-27e0-4cea-86ba-df2728853bea",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 2
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": {
+					"name": "4460311a-dc35-4516-b3be-5ba7a470451b",
+					"headers": {
+						"header": {
+							"type": "header",
+							"language": "simple",
+							"name": "URL",
+							"value": "nu.nl"
+						}
+					}
+				}
+			}
+		}
+	}
+}

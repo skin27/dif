@@ -98,6 +98,15 @@ func TestInspectReportsDiagnostics(t *testing.T) {
 				{id: "a", typ: "action", uri: "jsontoxml", next: []string{"b"}},
 				{id: "b", typ: "action", uri: "jsonvalidator:ref:schema", next: []string{"c"}},
 				{id: "c", typ: "sink", uri: "log"}},
+			want: "warning body-mismatch b",
+		},
+		{
+			name: "validate after jsontoxml",
+			core: map[string]any{"resources": map[string]any{"resource": map[string]any{"name": "schema", "content": `{"type": "object"}`}}},
+			steps: []step{timer,
+				{id: "a", typ: "action", uri: "jsontoxml", next: []string{"b"}},
+				{id: "b", typ: "action", uri: "validate:ref:schema", next: []string{"c"}},
+				{id: "c", typ: "sink", uri: "log"}},
 			want: "error body-mismatch b",
 		},
 		{

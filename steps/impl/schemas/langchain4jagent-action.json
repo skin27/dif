@@ -1,0 +1,89 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:langchain4jagent-action",
+	"title": "langchain4jagent action",
+	"description": "Runs an LLM agent call (Google Gemini or OpenAI-compatible, resolved from dil.core.connections via agent or set directly) with optional bounded per-memoryId conversation memory, replacing the body with the reply.",
+	"type": "object",
+	"properties": {
+		"apiKey": {
+			"title": "API key",
+			"description": "Provider API key (supports ENC(...)); resolved from agent connection or env OPENAI_API_KEY / GEMINI_API_KEY",
+			"type": "string",
+			"default": ""
+		},
+		"model": {
+			"title": "Model",
+			"description": "Model name (gemini-* routes to Gemini, others to OpenAI-compatible API)",
+			"type": "string",
+			"default": ""
+		},
+		"systemMessage": {
+			"title": "System message",
+			"description": "Optional system prompt; supports Simple ${...} expressions",
+			"type": "string",
+			"default": ""
+		},
+		"memoryId": {
+			"title": "Memory ID",
+			"description": "Conversation memory key; supports Simple ${...} expressions to retain multi-turn context per key",
+			"type": "string",
+			"default": ""
+		},
+		"maxMemoryMessages": {
+			"title": "Max memory messages",
+			"description": "Maximum number of turns retained per memoryId",
+			"type": "integer",
+			"minimum": 1,
+			"default": 20
+		},
+		"temperature": {
+			"title": "Temperature",
+			"description": "Sampling temperature (0 or greater)",
+			"type": "number",
+			"minimum": 0
+		},
+		"baseUrl": {
+			"title": "Base URL",
+			"description": "Custom provider API base URL",
+			"type": "string",
+			"default": ""
+		},
+		"timeout": {
+			"title": "Timeout",
+			"description": "Seconds to wait for the model response",
+			"type": "integer",
+			"minimum": 1,
+			"default": 60
+		},
+		"tags": {
+			"title": "Tags",
+			"description": "Accepted for compatibility; has no effect",
+			"type": "string",
+			"default": ""
+		},
+		"websearchapikey": {
+			"title": "Web search API key",
+			"description": "Accepted for compatibility (supports ENC(...))",
+			"type": "string",
+			"default": ""
+		},
+		"routeId": {
+			"title": "Route ID",
+			"description": "Accepted for compatibility; has no effect",
+			"type": "string",
+			"default": ""
+		},
+		"trustStoreFile": {
+			"title": "Trust store",
+			"description": "PKCS#12 keystore with the certificates to trust; \"\" trusts the system's roots",
+			"type": "string",
+			"default": ""
+		},
+		"trustStorePassword": {
+			"title": "Trust store password",
+			"description": "Trust store password; env DIF_TRUSTSTORE_PASSWORD (or its _FILE companion)",
+			"type": "string"
+		}
+	},
+	"additionalProperties": false
+}

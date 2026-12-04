@@ -1,0 +1,216 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ad5c06b8bc3da0018000001",
+						"name": "Simple_hash_MD5",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "4341d6bb-8876-46f3-be5a-0105f057f244",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/Simple_hash_MD5",
+									"options": {
+										"preserveHttpHeaders": false,
+										"exchangePattern": "InOut",
+										"matchPrefix": false
+									},
+									"links": {
+										"link": {
+											"id": "b21f4b72-3373-42c0-9293-97bf766fabdf",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "b21f4b72-3373-42c0-9293-97bf766fabdf",
+									"type": "action",
+									"uri": "removeheaders",
+									"options": {
+										"pattern": "*"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "b21f4b72-3373-42c0-9293-97bf766fabdf",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "85e34672-c4b7-4a81-80d2-8fe32fd33351",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "85e34672-c4b7-4a81-80d2-8fe32fd33351",
+									"type": "action",
+									"uri": "setheaders:message:85e34672-c4b7-4a81-80d2-8fe32fd33351",
+									"links": {
+										"link": [
+											{
+												"id": "85e34672-c4b7-4a81-80d2-8fe32fd33351",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "0a945843-4702-4f89-bc16-8b36a31d0469",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "0a945843-4702-4f89-bc16-8b36a31d0469",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "constant",
+										"expression": "you nique it"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "0a945843-4702-4f89-bc16-8b36a31d0469",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "791c276f-a341-4406-8107-247c78ac2a82",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "791c276f-a341-4406-8107-247c78ac2a82",
+									"type": "action",
+									"uri": "setheaders:message:791c276f-a341-4406-8107-247c78ac2a82",
+									"links": {
+										"link": [
+											{
+												"id": "791c276f-a341-4406-8107-247c78ac2a82",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "905f3bb1-4a5d-4ba3-b6ae-6c18e910b73b",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "905f3bb1-4a5d-4ba3-b6ae-6c18e910b73b",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": false,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "905f3bb1-4a5d-4ba3-b6ae-6c18e910b73b",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "e05f7154-efbe-411d-b77b-e30388f81abf",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 2
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": [
+					{
+						"name": "791c276f-a341-4406-8107-247c78ac2a82",
+						"headers": {
+							"header": {
+								"type": "header",
+								"language": "simple",
+								"name": "resultHeader1",
+								"value": "${hash(${body},MD5)}"
+							}
+						}
+					},
+					{
+						"name": "85e34672-c4b7-4a81-80d2-8fe32fd33351",
+						"headers": {
+							"header": [
+								{
+									"type": "header",
+									"language": "constant",
+									"name": "inputHeader1",
+									"value": " you nique it "
+								},
+								{
+									"type": "header",
+									"language": "constant",
+									"name": "inputHeader2",
+									"value": "     Hello great big     "
+								},
+								{
+									"type": "header",
+									"language": "constant",
+									"name": "inputHeader3",
+									"value": "     1     "
+								},
+								{
+									"type": "header",
+									"language": "constant",
+									"name": "inputHeader4",
+									"value": "you"
+								},
+								{
+									"type": "header",
+									"language": "constant",
+									"name": "inputHeader5",
+									"value": "nique"
+								},
+								{
+									"type": "header",
+									"language": "constant",
+									"name": "inputHeader6",
+									"value": "it"
+								},
+								{
+									"type": "header",
+									"language": "simple",
+									"name": "inputHeader7",
+									"value": "${header.inputHeader4}     ${header.inputHeader5}     ${header.inputHeader6}"
+								}
+							]
+						}
+					}
+				]
+			}
+		}
+	}
+}

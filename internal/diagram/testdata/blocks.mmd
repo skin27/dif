@@ -1,7 +1,7 @@
 flowchart LR
   s_in(["in<br/>rest"])
   subgraph b_intake["intake<br/>processor intake-order"]
-    s_intake_check["intake/check<br/>jsonvalidator"]
+    s_intake_check["intake/check<br/>validate"]
     s_intake_stamp["intake/stamp<br/>setheader"]
     s_intake_shape["intake/shape<br/>mapper ConfirmOrder"]
   end

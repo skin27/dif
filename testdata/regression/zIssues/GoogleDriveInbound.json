@@ -1,0 +1,71 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ac8fe0e7f575c0011000155",
+						"name": "GoogleDriveInbound",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "48a82cd4-5eff-4969-bacd-721ca74e6578",
+									"type": "source",
+									"uri": "googledrive:1JzKEKnfmHBgHxizDX7-FO-43rjuG5aCM",
+									"options": {
+										"accessToken": "ENC(ZGlmLXJlZ3Itc2FsdC0xNg==|ZGlmLXJlZ3ItaXYtMDAxNg==|Q4VTGi7fiR+UFayeEcTiUw==)",
+										"moveTo": "archived",
+										"initialDelay": 1000,
+										"delay": 1000,
+										"gSuiteFiles": "Ignore",
+										"flowId": "6ac8fe0e7f575c0011000155",
+										"tenant": "regressiontests"
+									},
+									"links": {
+										"link": {
+											"id": "4af763e2-0b17-4df7-9e81-260e4d0186f2",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "4af763e2-0b17-4df7-9e81-260e4d0186f2",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": false,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "4af763e2-0b17-4df7-9e81-260e4d0186f2",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "239af8e8-5e1d-4dea-b30c-637ef5313756",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 4
+						}
+					}
+				}
+			}
+		}
+	}
+}

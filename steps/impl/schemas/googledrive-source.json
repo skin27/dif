@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$id": "dif:step:googledrive-source",
 	"title": "googledrive source",
-	"description": "Polls a Google Drive folder and produces a message for every file. The body is the file content; the headers are file.name and googledrive.id. Subfolders and Google's own formats (Docs, Sheets, ...) are skipped. A consumed file is moved to the subfolder moveTo of the folder, which is created if needed. A failed poll is logged and tried again.",
+	"description": "Polls a Google Drive folder and produces a message for every file. The body is the file content; the headers are file.name and googledrive.id. Subfolders are skipped; Google's own formats (Docs, Sheets, Slides, Drawings) are skipped when gSuiteFiles is Ignore or exported when Convert. A consumed file is moved to the subfolder moveTo of the folder, which is created if needed. A failed poll is logged and tried again.",
 	"type": "object",
 	"properties": {
 		"path": {
@@ -28,9 +28,9 @@
 		},
 		"gSuiteFiles": {
 			"title": "Google formats",
-			"description": "What to do with Docs, Sheets and the like; Ignore is the only choice",
+			"description": "What to do with Docs, Sheets, Slides and Drawings: Ignore skips them; Convert exports them to Office/PNG formats",
 			"type": "string",
-			"enum": ["Ignore"],
+			"enum": ["Ignore", "Convert"],
 			"default": "Ignore"
 		},
 		"initialDelay": {

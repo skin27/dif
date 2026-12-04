@@ -184,6 +184,35 @@ func TestJSONToXMLSimple(t *testing.T) {
 			}
 		})
 	}
+
+	// Dynamic rootTag and arrayElementName via simple expressions.
+	m := message.New(`{"items":[1,2]}`)
+	m["root"] = "Envelope"
+	m["elem"] = "Row"
+	out := process(t, "jsontoxmlsimple", map[string]any{
+		"addRoot": true, "rootTag": "${header.root}",
+		"changeArrayElements": true, "arrayElementName": "${header.elem}",
+	}, m)
+	if want := `<Envelope><items><Row>1</Row><Row>2</Row></items></Envelope>`; out[message.Body] != want {
+		t.Errorf("dynamic tags = %v, want %s", out[message.Body], want)
+	}
+
+	// Invalid dynamic XML names fail at runtime.
+	p := mustProcessor(t, stepdef.Action, "jsontoxmlsimple", map[string]any{
+		"addRoot": true, "rootTag": "${header.root}",
+		"changeArrayElements": true, "arrayElementName": "${header.elem}",
+	}).(stepdef.ActionProcessor)
+	badRoot := message.New(`{"a":1}`)
+	badRoot["root"] = "123bad"
+	if _, err := p.Process(context.Background(), badRoot); err == nil || !strings.Contains(err.Error(), `option rootTag: "123bad" is not an XML name`) {
+		t.Errorf("bad dynamic rootTag: err = %v", err)
+	}
+	badElem := message.New(`{"a":[1]}`)
+	badElem["root"] = "ok"
+	badElem["elem"] = "bad name"
+	if _, err := p.Process(context.Background(), badElem); err == nil || !strings.Contains(err.Error(), `option arrayElementName: "bad name" is not an XML name`) {
+		t.Errorf("bad dynamic arrayElementName: err = %v", err)
+	}
 }
 
 func TestCSVToXML(t *testing.T) {

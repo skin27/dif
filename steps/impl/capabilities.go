@@ -45,6 +45,7 @@ var stepCapabilities = map[string]func(stepdef.Params) []stepdef.Capability{
 	"imaps/source":       imapsCapabilities,
 	"https/source":       httpsSourceCapabilities,
 	"rest/source":        restSourceCapabilities,
+	"restopenapi/source": restOpenAPISourceCapabilities,
 	"as2/source":         as2SourceCapabilities,
 
 	// Actions that stay inside the process.
@@ -82,6 +83,7 @@ var stepCapabilities = map[string]func(stepdef.Params) []stepdef.Capability{
 	"editoxml/action":             none,
 	"xmltoedi/action":             none,
 	"xmltoedifact/action":         none,
+	"edifacttoxml/action":         none,
 	"docconverter/action":         none,
 	"formtoxml/action":            none,
 	"flv/action":                  none,
@@ -114,22 +116,28 @@ var stepCapabilities = map[string]func(stepdef.Params) []stepdef.Capability{
 	"validate/action":     readsOption("schemaFile"),
 
 	// Actions that reach outside.
-	"https/action":       httpsActionCapabilities,
-	"rest/action":        restActionCapabilities,
-	"graphql/action":     graphqlCapabilities,
-	"soap/action":        soapCapabilities,
-	"smtp/action":        smtpCapabilities(false),
-	"smtps/action":       smtpCapabilities(true),
-	"googledrive/action": googleDriveCapabilities,
-	"as2/action":         as2ActionCapabilities,
-	"sql/action":         sqlCapabilities,
-	"sql2/action":        sql2Capabilities,
-	"fileenrich/action":  fileEnrichCapabilities,
-	"ftpenrich/action":   remoteCapabilities(ftpProtocol),
-	"ftpsenrich/action":  remoteCapabilities(ftpsProtocol),
-	"sftpenrich/action":  remoteCapabilities(sftpProtocol),
-	"smb/action":         remoteCapabilities(smbProtocol),
-	"smbenrich/action":   remoteCapabilities(smbProtocol),
+	"https/action":            httpsActionCapabilities,
+	"rest/action":             restActionCapabilities,
+	"restopenapi/action":      restOpenAPIActionCapabilities,
+	"aws-s3/action":           awsS3Capabilities,
+	"openai/action":           aiActionCapabilities("openai"),
+	"langchain4jchat/action":  aiActionCapabilities("langchain4jchat"),
+	"langchain4jagent/action": aiActionCapabilities("langchain4jagent"),
+	"springaichat/action":     aiActionCapabilities("springaichat"),
+	"graphql/action":          graphqlCapabilities,
+	"soap/action":             soapCapabilities,
+	"smtp/action":             smtpCapabilities(false),
+	"smtps/action":            smtpCapabilities(true),
+	"googledrive/action":      googleDriveCapabilities,
+	"as2/action":              as2ActionCapabilities,
+	"sql/action":              sqlCapabilities,
+	"sql2/action":             sql2Capabilities,
+	"fileenrich/action":       fileEnrichCapabilities,
+	"ftpenrich/action":        remoteCapabilities(ftpProtocol),
+	"ftpsenrich/action":       remoteCapabilities(ftpsProtocol),
+	"sftpenrich/action":       remoteCapabilities(sftpProtocol),
+	"smb/action":              remoteCapabilities(smbProtocol),
+	"smbenrich/action":        remoteCapabilities(smbProtocol),
 
 	// Routers.
 	"wiretap/router":                        none,
@@ -320,7 +328,11 @@ func keyRef(p stepdef.Params, options ...string) []stepdef.Capability {
 }
 
 func httpsActionCapabilities(p stepdef.Params) []stepdef.Capability {
-	return append([]stepdef.Capability{urlTarget(optString(p, "path"), "443", true)}, trustStoreFile(p)...)
+	caps := append([]stepdef.Capability{urlTarget(optString(p, "path"), "443", true)}, trustStoreFile(p)...)
+	if id := strings.TrimSpace(optString(p, "clientIdentity")); id != "" && !strings.HasPrefix(id, "data:") {
+		caps = append(caps, capability(stepdef.FSRead, id))
+	}
+	return caps
 }
 
 func restActionCapabilities(p stepdef.Params) []stepdef.Capability {
@@ -383,16 +395,27 @@ func remoteCapabilities(proto remoteProtocol) func(stepdef.Params) []stepdef.Cap
 			uri = strings.ReplaceAll(uri, `\`, "/")
 		}
 		server := anyTarget(stepdef.NetConnect)
-		if u, err := parseRemoteURI(uri, port); err == nil {
-			server = capability(stepdef.NetConnect, u.addr())
+		if !strings.Contains(uri, "${") {
+			if u, err := parseRemoteURI(uri, port); err == nil {
+				server = capability(stepdef.NetConnect, u.addr())
+			}
 		}
 		caps := []stepdef.Capability{server}
 		if _, given := p["password"]; !given {
 			caps = append(caps, capability(stepdef.EnvVar, "DIF_"+strings.ToUpper(proto.scheme)+"_PASSWORD"))
 		}
 		if proto.scheme == "sftp" {
+			hasKey := false
 			if key := rawOpt(p, "privateKey"); key != "" {
+				hasKey = true
 				caps = append(caps, capability(stepdef.FSRead, key))
+			} else if keyURI := rawOpt(p, "privateKeyUri"); keyURI != "" {
+				hasKey = true
+				if !strings.Contains(keyURI, "-----BEGIN") {
+					caps = append(caps, capability(stepdef.FSRead, keyURI))
+				}
+			}
+			if hasKey {
 				if _, given := p["privateKeyPassphrase"].(string); !given {
 					caps = append(caps, capability(stepdef.EnvVar, "DIF_SFTP_PRIVATE_KEY_PASSPHRASE"))
 				}
@@ -418,12 +441,113 @@ func httpsSourceCapabilities(p stepdef.Params) []stepdef.Capability {
 	if addr, _, err := splitAddress(optString(p, "path")); err == nil {
 		listen = capability(stepdef.NetListen, listenTarget(addr))
 	}
-	return append([]stepdef.Capability{listen}, keystoreFile(p, "serverIdentityFile", serverIdentityPassword)...)
+	caps := append([]stepdef.Capability{listen}, keystoreFile(p, "serverIdentityFile", serverIdentityPassword)...)
+	if trust := strings.TrimSpace(optString(p, "clientTrustStore")); trust != "" && !strings.HasPrefix(trust, "data:") {
+		caps = append(caps, capability(stepdef.FSRead, trust))
+	}
+	return caps
 }
 
 func restSourceCapabilities(p stepdef.Params) []stepdef.Capability {
 	caps := []stepdef.Capability{capability(stepdef.NetListen, listenTarget(optString(p, "address")))}
 	return append(caps, keystoreFile(p, "serverIdentityFile", serverIdentityPassword)...)
+}
+
+func restOpenAPISourceCapabilities(p stepdef.Params) []stepdef.Capability {
+	caps := []stepdef.Capability{capability(stepdef.NetListen, listenTarget(optString(p, "address")))}
+	if file := strings.TrimSpace(optString(p, "specFile")); file != "" {
+		caps = append(caps, capability(stepdef.FSRead, file))
+	}
+	return append(caps, keystoreFile(p, "serverIdentityFile", serverIdentityPassword)...)
+}
+
+func restOpenAPIActionCapabilities(p stepdef.Params) []stepdef.Capability {
+	target := anyTarget(stepdef.NetConnect)
+	if host := strings.TrimSpace(optString(p, "host")); host != "" {
+		target = urlTarget(host, "443", false)
+	} else if raw := strings.TrimSpace(optString(p, "resource")); raw != "" {
+		if spec, err := parseOpenAPISpec(raw); err == nil && spec.serverURL != "" {
+			target = urlTarget(spec.serverURL, "443", false)
+		}
+	}
+	caps := []stepdef.Capability{target}
+	if file := strings.TrimSpace(optString(p, "specFile")); file != "" {
+		caps = append(caps, capability(stepdef.FSRead, file))
+	}
+	return append(caps, trustStoreFile(p)...)
+}
+
+func awsS3Capabilities(p stepdef.Params) []stepdef.Capability {
+	override := p["overrideEndpoint"] == true
+	endpoint := strings.TrimSpace(optString(p, "uriEndpointOverride"))
+	bucket := strings.TrimSpace(optString(p, "bucketName"))
+	if bucket == "" {
+		bucket = strings.TrimSpace(strings.TrimPrefix(optString(p, "path"), "/"))
+	}
+	region := strings.TrimSpace(optString(p, "region"))
+	if region == "" {
+		region = "us-east-1"
+	}
+	forcePath := p["forcePathStyle"] == true
+
+	target := anyTarget(stepdef.NetConnect)
+	switch {
+	case override && endpoint != "":
+		if forcePath {
+			target = urlTarget(endpoint, "443", false)
+		} else if bucket != "" && !strings.Contains(bucket, "${") {
+			c := urlTarget(endpoint, "443", false)
+			if !c.Dynamic && c.Target != "*" {
+				c.Target = bucket + "." + c.Target
+			}
+			target = c
+		}
+	case forcePath:
+		target = capability(stepdef.NetConnect, "s3."+region+".amazonaws.com:443")
+	case bucket != "" && !strings.Contains(bucket, "${"):
+		target = capability(stepdef.NetConnect, bucket+".s3."+region+".amazonaws.com:443")
+	}
+
+	caps := []stepdef.Capability{target}
+	if optString(p, "accessKey") == "" {
+		caps = append(caps, capability(stepdef.EnvVar, "AWS_ACCESS_KEY_ID"))
+	}
+	if optString(p, "secretKey") == "" {
+		caps = append(caps, capability(stepdef.EnvVar, "AWS_SECRET_ACCESS_KEY"))
+	}
+	if optString(p, "sessionToken") == "" {
+		caps = append(caps, capability(stepdef.EnvVar, "AWS_SESSION_TOKEN"))
+	}
+	return append(caps, trustStoreFile(p)...)
+}
+
+func aiActionCapabilities(stepName string) func(stepdef.Params) []stepdef.Capability {
+	return func(p stepdef.Params) []stepdef.Capability {
+		model := strings.TrimSpace(optString(p, "model"))
+		isGemini := stepName != "openai" && strings.HasPrefix(strings.ToLower(model), "gemini")
+
+		target := anyTarget(stepdef.NetConnect)
+		switch {
+		case strings.TrimSpace(optString(p, "baseUrl")) != "":
+			target = urlTarget(optString(p, "baseUrl"), "443", false)
+		case isGemini:
+			target = capability(stepdef.NetConnect, "generativelanguage.googleapis.com:443")
+		case stepName == "openai" || model != "":
+			target = capability(stepdef.NetConnect, "api.openai.com:443")
+		}
+		caps := []stepdef.Capability{target}
+		if optString(p, "apiKey") == "" {
+			switch {
+			case isGemini:
+				caps = append(caps, capability(stepdef.EnvVar, "GEMINI_API_KEY"))
+			case stepName == "openai" || model != "":
+				caps = append(caps, capability(stepdef.EnvVar, "OPENAI_API_KEY"))
+			default:
+				caps = append(caps, capability(stepdef.EnvVar, "OPENAI_API_KEY"), capability(stepdef.EnvVar, "GEMINI_API_KEY"))
+			}
+		}
+		return append(caps, trustStoreFile(p)...)
+	}
 }
 
 func as2SourceCapabilities(p stepdef.Params) []stepdef.Capability {

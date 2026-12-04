@@ -1,0 +1,16 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:edifacttoxml-action",
+	"title": "edifacttoxml action",
+	"description": "Converts an EDIFACT interchange into structural Smooks-style XML. Parses an optional UNA service string advice for custom delimiters, unescapes release-character sequences, and wraps messages in unEdifact/interchangeMessage elements so the output round-trips through xmltoedifact.",
+	"type": "object",
+	"properties": {
+		"edifactType": {
+			"title": "EDIFACT version",
+			"description": "Message directory, such as d96a; accepted for compatibility, the conversion is structural",
+			"type": "string",
+			"default": ""
+		}
+	},
+	"additionalProperties": false
+}

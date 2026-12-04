@@ -18,12 +18,13 @@ Sends a copy of the message along the outbound link with rule enrich, merges wha
 
 | Name | Type | Default | Required | Values | Description |
 |---|---|---|---|---|---|
-| `attachmentName` | string | `""` |  |  | Accepted for compatibility; has no effect (DIF has no attachments) |
+| `attachmentName` | string | `""` |  |  | Name of the attachment (for enrichType attachment) or fallback ZIP entry name (for zip); supports simple ${...} expressions |
 | `branchTimeout` | integer | `0` |  | &gt;= 0 | Per-branch timeout in milliseconds when parallelProcessing is true; 0 means no timeout |
-| `enrichFileType` | string |  |  | `override`, `xml`, `json` | Same as enrichType (an older name); it wins over enrichType, and enrichMethod wins over it |
-| `enrichMethod` | string |  |  | `override`, `xml`, `json` | Same as enrichType (an older name); it wins when both are set |
-| `enrichType` | string | `xml` |  | `override`, `xml`, `json` | How the enrichment is merged: override (it replaces the message), xml (its root element is appended to the body's root element) or json (its members are set in the body's object) |
+| `enrichFileType` | string |  |  | `override`, `xml`, `json`, `zip`, `attachment` | Same as enrichType (an older name); it wins over enrichType, and enrichMethod wins over it |
+| `enrichMethod` | string |  |  | `override`, `xml`, `json`, `zip`, `attachment` | Same as enrichType (an older name); it wins when both are set |
+| `enrichType` | string | `xml` |  | `override`, `xml`, `json`, `zip`, `attachment` | How the enrichment is merged: override (replaces the message), xml (appends root element), json (merges object members), zip (adds enrichment as a ZIP entry) or attachment (stores enrichment as a message attachment) |
 | `failFast` | boolean | `true` |  |  | Cancel sibling branches on the first failure when parallelProcessing is true |
+| `fileName` | string | `""` |  |  | Fallback name for the attachment or ZIP entry when attachmentName is empty; supports simple ${...} expressions |
 | `maxConcurrency` | integer | `0` |  | &gt;= 0 | Maximum concurrent branches when parallelProcessing is true; 0 uses the engine default |
 | `parallelProcessing` | boolean | `false` |  |  | Run the enrich branch under the parallel router policy (enables branchTimeout) |
 | `useErrorRoute` | boolean | `true` |  |  | When the enrichment fails, fail the message (the flow's error route can take it); otherwise continue without the enrichment |

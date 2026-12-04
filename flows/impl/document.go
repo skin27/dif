@@ -348,6 +348,33 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 				} else if name, ok := s.Options["connection"].(string); ok && name != "" && !strings.HasPrefix(strings.TrimSpace(name), "{") {
 					refs = append(refs, ReferenceInfo{s.ID, "connection", name})
 				}
+				if scheme == "https" {
+					if s.Type == flowdef.Source {
+						if handlers, ok := s.Options["handlers"].(string); ok {
+							for _, part := range strings.Split(handlers, ",") {
+								if id := strings.TrimSpace(part); id != "" {
+									refs = append(refs, ReferenceInfo{s.ID, "connection", id})
+								}
+							}
+						}
+					} else {
+						authMethod, _ := s.Options["authMethod"].(string)
+						if strings.EqualFold(strings.TrimSpace(authMethod), "MutualSSL") || isTrueOption(s.Options["mutualTls"]) {
+							if sslRef, ok := s.Options["sslContextParameters"].(string); ok {
+								if id := strings.TrimPrefix(strings.TrimSpace(sslRef), "#"); id != "" {
+									refs = append(refs, ReferenceInfo{s.ID, "connection", id})
+								}
+							}
+						}
+					}
+				}
+				if refOpt, _, isAI := aiConnectionSpec(scheme); isAI {
+					if ref, ok := s.Options[refOpt].(string); ok {
+						if id := strings.TrimPrefix(strings.TrimSpace(ref), "#"); id != "" {
+							refs = append(refs, ReferenceInfo{s.ID, "connection", id})
+						}
+					}
+				}
 			}
 			plans = append(plans, FlowPlan{
 				ID:              df.ID,

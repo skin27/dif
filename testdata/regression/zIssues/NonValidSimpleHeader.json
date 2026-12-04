@@ -1,0 +1,136 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ad76be6783010000c000373",
+						"name": "NonValidSimpleHeader",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "d4f5781a-a13e-4800-bd66-7a5d96f59537",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/NonValidSimpleHeader",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "c292a26b-428f-4681-b576-cd843af6c91d",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "c292a26b-428f-4681-b576-cd843af6c91d",
+									"type": "action",
+									"uri": "setheaders:message:c292a26b-428f-4681-b576-cd843af6c91d",
+									"options": {
+										"writeAsString": false,
+										"expression": "${header.randomString} !='${header.string}'"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "c292a26b-428f-4681-b576-cd843af6c91d",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "93775ba6-bb84-46b6-a928-fe13dc118dee",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "93775ba6-bb84-46b6-a928-fe13dc118dee",
+									"type": "action",
+									"uri": "filter",
+									"options": {
+										"language": "simple",
+										"expression": "${header.randomString} !=${header.string}"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "93775ba6-bb84-46b6-a928-fe13dc118dee",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "d7cf07e8-8090-4c25-b31f-1694891536b3",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "d7cf07e8-8090-4c25-b31f-1694891536b3",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "d7cf07e8-8090-4c25-b31f-1694891536b3",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "9e1e6b4c-17e1-3a33-90fe-370243472409",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 11
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": {
+					"name": "c292a26b-428f-4681-b576-cd843af6c91d",
+					"headers": {
+						"header": [
+							{
+								"type": "header",
+								"language": "simple",
+								"name": "string",
+								"value": "TEST"
+							},
+							{
+								"type": "header",
+								"language": "simple",
+								"name": "randomString",
+								"value": "ABC"
+							}
+						]
+					}
+				}
+			}
+		}
+	}
+}

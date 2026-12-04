@@ -24,6 +24,7 @@ Replaces the body with the content of the first file of an SMB directory that th
 | `autoCreate` | boolean | `true` |  |  | Accepted for compatibility; a missing directory holds no files |
 | `binary` | boolean | `false` |  |  | Keep the content as bytes instead of text |
 | `charset` | string | `utf-8` |  |  | Charset of the files: UTF-8, ISO-8859-1 or US-ASCII |
+| `delay` | integer |  |  | &gt;= 0 | Accepted for compatibility; has no effect on one-shot enrichment |
 | `delete` | boolean | `false` |  |  | Delete the file once it is consumed, instead of moving it |
 | `disconnect` | boolean | `true` |  |  | Close the connection after each use; false keeps it open between uses, until it is idle for 30 seconds |
 | `domain` | string | `""` |  |  | Windows domain of the user, if any |

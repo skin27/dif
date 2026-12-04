@@ -1,0 +1,117 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ac88e65e6da18001600001b",
+						"name": "XmlToJsonXmlInSetBody",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "e2c90ce4-435f-4814-af81-d31295043514",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/XmlToJsonXmlInSetBody",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "3af83ae1-0372-4ca1-966c-eb88961fe42b",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "3af83ae1-0372-4ca1-966c-eb88961fe42b",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "<JSONtoXML>\n<noteTypeCode type=\"string\">N</noteTypeCode>\n<productIdentifier class=\"object\">\n<productCode type=\"string\">AH MOEDER</productCode>\n</productIdentifier>\n<text type=\"string\"><![CDATA[Regel LNG #1\nRegel LNG #2\nRegel LNG #3\nRegel LNG #4]]></text>\n</JSONtoXML>"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "3af83ae1-0372-4ca1-966c-eb88961fe42b",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "5e8df8c2-fe4b-4de8-8008-cb60056a6cc0",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "5e8df8c2-fe4b-4de8-8008-cb60056a6cc0",
+									"type": "action",
+									"uri": "xmltojson",
+									"options": {
+										"forceTopLevelObject": false,
+										"skipWhitespace": false,
+										"trimSpaces": false,
+										"skipNamespaces": false,
+										"removeNamespacePrefixes": true,
+										"typeHints": true
+									},
+									"links": {
+										"link": [
+											{
+												"id": "5e8df8c2-fe4b-4de8-8008-cb60056a6cc0",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "20e721fc-a4e6-45a8-aa30-d98fc8480291",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "20e721fc-a4e6-45a8-aa30-d98fc8480291",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "20e721fc-a4e6-45a8-aa30-d98fc8480291",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "21aac81f-a734-3347-bc9a-e7f55135e6b9",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 2
+						}
+					}
+				}
+			}
+		}
+	}
+}

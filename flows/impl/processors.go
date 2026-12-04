@@ -318,7 +318,7 @@ func (d *Document) processorCheck(p *dilProcessor, k int) (ProcessorCheck, error
 	// dataSource may itself be a configuration parameter; resolve it at use.
 	if dynamic["dataSource"] == "" {
 		var conn *stepdef.Connection
-		opts, conn, e = resolveConnection(uri, opts, d.visibleCore())
+		opts, conn, e = resolveConnection(flowdef.Action, uri, opts, d.visibleCore())
 		if e != nil {
 			return ProcessorCheck{}, fmt.Errorf("%s: %w", label, e)
 		}
@@ -416,7 +416,7 @@ func (d *Document) expandProcessors(df dilFlow, extra []ProgramInterceptor) (exp
 				return expandedFlow{flow: df}, fmt.Errorf("step %q (%s): %w", s.ID, stepDoc.origin, e)
 			}
 			var conn *stepdef.Connection
-			s.Options, conn, e = resolveConnection(s.URI, s.Options, stepDoc.visibleCore())
+			s.Options, conn, e = resolveConnection(s.Type, s.URI, s.Options, stepDoc.visibleCore())
 			if e != nil {
 				return expandedFlow{flow: df}, fmt.Errorf("step %q (%s): %w", s.ID, stepDoc.origin, e)
 			}
@@ -596,7 +596,7 @@ func (d *Document) resolveProcessorStep(s dilStep, plans map[string]*mapping.Pla
 		return s, nil, e
 	}
 	var conn *stepdef.Connection
-	s.Options, conn, e = resolveConnection(s.URI, s.Options, d.visibleCore())
+	s.Options, conn, e = resolveConnection(s.Type, s.URI, s.Options, d.visibleCore())
 	if e != nil {
 		return s, nil, e
 	}

@@ -119,17 +119,35 @@ func TestSimpleLanguageFunctions(t *testing.T) {
 		"${header.missing}":                   "",
 		"${header.missing?.trim()}":           "",
 		"${jsonpath($.name)}":                 "",
-		"${exchangeProperty.x}":               "", // replaced below by the unsupported case
 	} {
-		if strings.HasPrefix(expr, "${exchangeProperty") {
-			continue
-		}
 		m := simpleMessage()
 		if strings.HasPrefix(expr, "${jsonpath") {
 			m[message.Body] = m["json"]
 			want = "x"
 		}
 		got, err := evalTemplate(t, expr, m)
+		if err != nil {
+			t.Errorf("%s: %v", expr, err)
+		} else if got != want {
+			t.Errorf("%s = %q, want %q", expr, got, want)
+		}
+	}
+
+	// Loop exchange properties and attachmentContentAsText.
+	lm := simpleMessage()
+	lm[loopIndex] = 2
+	lm[loopSize] = 5
+	lm["attachment.parts"] = []byte("<parts/>")
+	for expr, want := range map[string]string{
+		"${exchangeProperty.CamelLoopIndex}":    "2",
+		"${exchangeProperty.CamelLoopSize}":     "5",
+		"${exchangeProperty['CamelLoopIndex']}": "2",
+		"${exchangeProperty:CamelLoopSize}":     "5",
+		"${attachmentContentAsText(parts)}":     "<parts/>",
+		"${attachmentContentAsText('parts')}":   "<parts/>",
+		"${attachmentContentAsText(missing)}":   "",
+	} {
+		got, err := evalTemplate(t, expr, lm)
 		if err != nil {
 			t.Errorf("%s: %v", expr, err)
 		} else if got != want {
@@ -269,21 +287,23 @@ func TestSimpleConditions(t *testing.T) {
 
 func TestSimpleErrors(t *testing.T) {
 	for expr, want := range map[string]string{
-		"${body":              "unclosed ${",
-		"${exchangeId}":       "unsupported simple expression ${exchangeId}",
-		"${nosuch(1)}":        "unsupported simple expression ${nosuch(1)}",
-		"${bodyAs(String}":    "unsupported simple expression ${bodyAs(String}",
-		"${header.}":          "unsupported simple expression",
-		"${concat()}":         "valid syntax: ${concat(exp)}",
-		"${pad(x)}":           "valid syntax: ${pad(exp,len)}",
-		"${substring()}":      "valid syntax: ${substring(num)}",
-		"${replace('a')}":     "valid syntax: ${replace(from,to)}",
-		"${replace('(','x')}": "regular expression",
-		"${hash(x,CRC32)}":    `hash algorithm "CRC32" is not supported`,
-		"${empty(thing)}":     "valid syntax: ${empty(<type>)}",
-		"${n} ?:":             "",
-		"${header.n} ?: ":     "",
-		"x \x00 y":            "control character",
+		"${body":                "unclosed ${",
+		"${exchangeId}":         "unsupported simple expression ${exchangeId}",
+		"${exchangeProperty.x}": "unsupported simple expression ${exchangeProperty.x}",
+		"${exchangeProperty.}":  "unsupported simple expression ${exchangeProperty.}",
+		"${nosuch(1)}":          "unsupported simple expression ${nosuch(1)}",
+		"${bodyAs(String}":      "unsupported simple expression ${bodyAs(String}",
+		"${header.}":            "unsupported simple expression",
+		"${concat()}":           "valid syntax: ${concat(exp)}",
+		"${pad(x)}":             "valid syntax: ${pad(exp,len)}",
+		"${substring()}":        "valid syntax: ${substring(num)}",
+		"${replace('a')}":       "valid syntax: ${replace(from,to)}",
+		"${replace('(','x')}":   "regular expression",
+		"${hash(x,CRC32)}":      `hash algorithm "CRC32" is not supported`,
+		"${empty(thing)}":       "valid syntax: ${empty(<type>)}",
+		"${n} ?:":               "",
+		"${header.n} ?: ":       "",
+		"x \x00 y":              "control character",
 	} {
 		_, err := compileTemplate(expr)
 		if want == "" {

@@ -85,6 +85,11 @@ func TestLoop(t *testing.T) {
 	if r := routes[0].Message; r[loopIndex] != 1 || r[loopSize] != 2 {
 		t.Errorf("headers = %v, want loop.index 1 and loop.size 2", r)
 	}
+	if expr, err := compileExpression("simple", "${exchangeProperty.CamelLoopIndex}/${exchangeProperty.CamelLoopSize}"); err != nil {
+		t.Fatal(err)
+	} else if got, err := expr.eval(routes[0].Message); err != nil || got != "1/2" {
+		t.Errorf("exchangeProperty loop = %q, %v; want 1/2", got, err)
+	}
 	m["n"] = "many"
 	if _, _, err := l.Round(context.Background(), m, m, 0); err == nil || !strings.Contains(err.Error(), `number of rounds "many" is not an integer`) {
 		t.Errorf("err = %v", err)

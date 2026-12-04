@@ -6,7 +6,7 @@ Kinds: action (core tier). [All steps](index.md)
 
 ## validate action
 
-Validates a JSON body against a JSON Schema; an invalid message fails with every problem found. Set schema or schemaFile.
+Validates a JSON body against a JSON Schema; an invalid message fails with every problem found. Set schema, schemaFile or validate:ref:&lt;name&gt;.
 
 | | |
 |---|---|
@@ -18,7 +18,8 @@ Validates a JSON body against a JSON Schema; an invalid message fails with every
 
 | Name | Type | Default | Required | Values | Description |
 |---|---|---|---|---|---|
-| `schema` | string | `""` |  |  | The JSON Schema, inline. Supports type, properties, required, additionalProperties, items, enum, const, minimum, maximum, exclusiveMinimum, exclusiveMaximum, minLength, maxLength, pattern, minItems and maxItems |
+| `resource` | string | `""` |  |  | The JSON Schema from a DIL resource (validate:ref:&lt;name&gt;) |
+| `schema` | string | `""` |  |  | The JSON Schema, inline. Supports type, properties, required, additionalProperties, items, enum, const, minimum, maximum, exclusiveMinimum, exclusiveMaximum, minLength, maxLength, pattern, format, minItems and maxItems |
 | `schemaFile` | string | `""` |  |  | Path of a file holding the JSON Schema, read when the flow is loaded |
 
 ## Examples

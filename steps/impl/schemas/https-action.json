@@ -20,9 +20,9 @@
 		},
 		"authMethod": {
 			"title": "Authentication",
-			"description": "None, or Basic with authUsername and authPassword (MutualSSL is not supported yet)",
+			"description": "None, Basic (with authUsername and authPassword), or MutualSSL (with clientIdentity and clientIdentityPassword)",
 			"type": "string",
-			"enum": ["None", "Basic"],
+			"enum": ["None", "Basic", "MutualSSL"],
 			"default": "None"
 		},
 		"authUsername": {
@@ -43,13 +43,29 @@
 		},
 		"mutualTls": {
 			"title": "Mutual TLS",
-			"description": "Not supported yet: true is rejected",
+			"description": "Use mutual TLS with clientIdentity and clientIdentityPassword; same as authMethod MutualSSL",
 			"type": "boolean",
 			"default": false
 		},
+		"certificateStore": {
+			"title": "Certificate store",
+			"description": "Legacy certificate store object (JSON); only an empty store is accepted for compatibility",
+			"type": "string",
+			"default": ""
+		},
 		"sslContextParameters": {
 			"title": "SSL context",
-			"description": "Accepted for compatibility; has no effect, the trust store options decide whom to trust",
+			"description": "SSL context or mutualssl connection reference (#<id>); resolved by the DIL loader when authMethod is MutualSSL or mutualTls is true",
+			"type": "string"
+		},
+		"clientIdentity": {
+			"title": "Client identity",
+			"description": "PKCS#12 keystore (file path or data:application/x-pkcs12;base64,... URI) with the client's private key and certificate for mutual TLS",
+			"type": "string"
+		},
+		"clientIdentityPassword": {
+			"title": "Client identity password",
+			"description": "Password for clientIdentity; may be an ENC(...) value",
 			"type": "string"
 		},
 		"trustStoreFile": {

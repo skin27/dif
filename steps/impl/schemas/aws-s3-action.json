@@ -1,0 +1,126 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:aws-s3-action",
+	"title": "aws-s3 action",
+	"description": "Reads, writes, deletes, or lists objects in Amazon S3 (or an S3-compatible endpoint) using AWS Signature Version 4 over HTTPS.",
+	"type": "object",
+	"properties": {
+		"path": {
+			"title": "Bucket URI path",
+			"description": "Bucket name from the URI (aws-s3:<bucket>) when bucketName is not set",
+			"type": "string",
+			"default": ""
+		},
+		"bucketName": {
+			"title": "Bucket name",
+			"description": "Target S3 bucket; falls back to URI path or header CamelAwsS3BucketName",
+			"type": "string",
+			"default": ""
+		},
+		"key": {
+			"title": "Object key",
+			"description": "Object key (or prefix for listObjects); supports Simple ${...} expressions and falls back to header CamelAwsS3Key or file.name",
+			"type": "string",
+			"default": ""
+		},
+		"operation": {
+			"title": "Operation",
+			"description": "S3 operation to perform",
+			"type": "string",
+			"enum": ["putObject", "getObject", "deleteObject", "listObjects"],
+			"default": "putObject"
+		},
+		"region": {
+			"title": "Region",
+			"description": "AWS region for the S3 endpoint and Signature V4 scope",
+			"type": "string",
+			"default": "us-east-1"
+		},
+		"accessKey": {
+			"title": "Access key",
+			"description": "AWS access key ID; defaults to env AWS_ACCESS_KEY_ID",
+			"type": "string",
+			"default": ""
+		},
+		"secretKey": {
+			"title": "Secret key",
+			"description": "AWS secret access key; defaults to env AWS_SECRET_ACCESS_KEY",
+			"type": "string",
+			"default": ""
+		},
+		"sessionToken": {
+			"title": "Session token",
+			"description": "Optional AWS session token; defaults to env AWS_SESSION_TOKEN",
+			"type": "string",
+			"default": ""
+		},
+		"overrideEndpoint": {
+			"title": "Override endpoint",
+			"description": "Use uriEndpointOverride instead of the default AWS S3 endpoint",
+			"type": "boolean",
+			"default": false
+		},
+		"uriEndpointOverride": {
+			"title": "Endpoint URL",
+			"description": "Custom S3-compatible endpoint URL (http(s)://host[:port]) when overrideEndpoint is true",
+			"type": "string",
+			"default": ""
+		},
+		"forcePathStyle": {
+			"title": "Force path style",
+			"description": "Address buckets via path (/bucket/key) instead of virtual-hosted subdomain",
+			"type": "boolean",
+			"default": false
+		},
+		"autoCreateBucket": {
+			"title": "Auto-create bucket",
+			"description": "Create the bucket and retry putObject when S3 returns NoSuchBucket",
+			"type": "boolean",
+			"default": false
+		},
+		"useDefaultCredentialsProvider": {
+			"title": "Use default credentials provider",
+			"description": "Accepted for compatibility; credentials are read from options or AWS_* environment variables",
+			"type": "boolean",
+			"default": false
+		},
+		"useProfileCredentialsProvider": {
+			"title": "Use profile credentials provider",
+			"description": "Accepted for compatibility; credentials are read from options or AWS_* environment variables",
+			"type": "boolean",
+			"default": false
+		},
+		"useSessionCredentials": {
+			"title": "Use session credentials",
+			"description": "Accepted for compatibility; sessionToken is sent when provided",
+			"type": "boolean",
+			"default": false
+		},
+		"trustStoreFile": {
+			"title": "Trust store",
+			"description": "PKCS#12 keystore with the certificates to trust; \"\" trusts the system's roots",
+			"type": "string",
+			"default": ""
+		},
+		"trustStorePassword": {
+			"title": "Trust store password",
+			"description": "Trust store password; env DIF_TRUSTSTORE_PASSWORD (or its _FILE companion)",
+			"type": "string"
+		},
+		"connectTimeout": {
+			"title": "Connect timeout",
+			"description": "Milliseconds to wait for the TCP connection",
+			"type": "integer",
+			"minimum": 1,
+			"default": 30000
+		},
+		"socketTimeout": {
+			"title": "Socket timeout",
+			"description": "Milliseconds to wait for the S3 response",
+			"type": "integer",
+			"minimum": 1,
+			"default": 30000
+		}
+	},
+	"additionalProperties": false
+}

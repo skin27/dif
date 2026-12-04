@@ -1,0 +1,155 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ae0d965fbde9f0012000005",
+						"name": "FG_548",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "ca9f81f5-ae02-4d71-ad49-c8f09dc2c0fd",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/FG_548",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "a67637b3-0f51-4cd2-b817-b043982088ed",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "a67637b3-0f51-4cd2-b817-b043982088ed",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "<Order>\n    <OrderNumber>12345</OrderNumber>\n    <Customer>\n        <Name>Acme</Name>\n    </Customer>\n</Order>"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "a67637b3-0f51-4cd2-b817-b043982088ed",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "8607f2ee-2107-45a5-87da-464670648027",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "8607f2ee-2107-45a5-87da-464670648027",
+									"type": "action",
+									"uri": "split",
+									"options": {
+										"language": "xtokenize",
+										"expression": "/Order",
+										"streaming": false,
+										"parallelProcessing": false
+									},
+									"links": {
+										"link": [
+											{
+												"id": "8607f2ee-2107-45a5-87da-464670648027",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "e8102df2-dbd3-4685-9dee-9b8960ebe027",
+												"bound": "out",
+												"transport": "sync",
+												"rule": "split",
+												"language": "xtokenize",
+												"expression": "/Order"
+											}
+										]
+									}
+								},
+								{
+									"id": "e8102df2-dbd3-4685-9dee-9b8960ebe027",
+									"type": "action",
+									"uri": "setheaders:message:e8102df2-dbd3-4685-9dee-9b8960ebe027",
+									"options": {
+										"writeAsString": false
+									},
+									"links": {
+										"link": [
+											{
+												"id": "e8102df2-dbd3-4685-9dee-9b8960ebe027",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "7440e7df-a2c2-45f2-8d59-8a1b7070a654",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "7440e7df-a2c2-45f2-8d59-8a1b7070a654",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "7440e7df-a2c2-45f2-8d59-8a1b7070a654",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "b46da2aa-7e20-3956-987c-7fa4f8e24f8b",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 4
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": {
+					"name": "e8102df2-dbd3-4685-9dee-9b8960ebe027",
+					"headers": {
+						"header": {
+							"type": "header",
+							"language": "simple",
+							"name": "Order",
+							"value": "${body}"
+						}
+					}
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,70 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6aa398fff9fdb3001100003c",
+						"name": "CB_RestOpenApi_Inbound",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "cd2ec61d-0e0e-4eeb-87c2-1ae3487bfdf4",
+									"type": "source",
+									"uri": "restopenapi:ref:2b5f3a81-0a73-45d0-8f42-fc85e846ed9f",
+									"links": {
+										"link": {
+											"id": "59ae68dc-538c-44fb-bace-b56590517518",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "59ae68dc-538c-44fb-bace-b56590517518",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": false,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "59ae68dc-538c-44fb-bace-b56590517518",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "9e1f071d-d984-37fb-93cd-6c85427bdcb0",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 1
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"resources": {
+				"resource": {
+					"name": "2b5f3a81-0a73-45d0-8f42-fc85e846ed9f",
+					"content": ""
+				}
+			}
+		}
+	}
+}

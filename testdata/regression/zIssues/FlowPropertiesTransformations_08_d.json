@@ -1,0 +1,115 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ad7896f783010001100046a",
+						"name": "FlowPropertiesTransformations_08_d",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "efc888f3-a26c-402d-8ff9-cbecfdb41312",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/FlowPropertiesTransformations_08_d",
+									"options": {
+										"preserveHttpHeaders": false,
+										"exchangePattern": "InOut",
+										"matchPrefix": false
+									},
+									"links": {
+										"link": {
+											"id": "a82fb508-2a10-4bdc-bf3a-24b3acca161b",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "a82fb508-2a10-4bdc-bf3a-24b3acca161b",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "CUS~John^Doe~1901-01-07~john.doe@example.com"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "a82fb508-2a10-4bdc-bf3a-24b3acca161b",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "67998b50-6684-4377-95d9-affc581f8420",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "67998b50-6684-4377-95d9-affc581f8420",
+									"type": "action",
+									"uri": "editoxml",
+									"options": {
+										"segment": "LB",
+										"field": "~",
+										"component": "^",
+										"subComponent": "!"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "67998b50-6684-4377-95d9-affc581f8420",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "a721270d-ffef-4dce-8917-9bfe4334e380",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "a721270d-ffef-4dce-8917-9bfe4334e380",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": false,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "a721270d-ffef-4dce-8917-9bfe4334e380",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "9067b0dd-816e-4b8f-92c7-a8e8b7e3a6fc",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 2
+						}
+					}
+				}
+			}
+		}
+	}
+}

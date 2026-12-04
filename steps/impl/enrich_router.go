@@ -1,11 +1,14 @@
 package impl
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"dif/message"
 	stepdef "dif/steps/definition"
@@ -18,23 +21,51 @@ import (
 //   - override: the enrich route's outcome (body and headers) replaces the message
 //   - xml: the outcome's root element is appended to the message's root element
 //   - json: the members of the outcome's object are set in the message's object
+//   - zip: the outcome's body is added as a new entry in the message's ZIP archive
+//   - attachment: the outcome's body is attached as attachment.<name> and listed in attachments
 //
-// For xml and json the message keeps its own headers. When the enrich route
-// fails, the message fails with that error (useErrorRoute, so the flow's
-// error route can take it); otherwise it continues unenriched and the error
-// is logged.
+// For xml, json, zip and attachment the message keeps its own headers. When the
+// enrich route fails, the message fails with that error (useErrorRoute, so the
+// flow's error route can take it); otherwise it continues unenriched and the
+// error is logged.
 type enrichRouter struct {
-	id                string
-	enrich, main      int
-	merge             func(m, enrichment message.Message) (message.Message, error)
-	failOnEnrichError bool
-	policy            stepdef.ParallelPolicy
+	id                 string
+	enrich, main       int
+	merge              func(ctx context.Context, m, enrichment message.Message) (message.Message, error)
+	failOnEnrichError  bool
+	policy             stepdef.ParallelPolicy
+	attachmentName     string
+	attachmentNameExpr *expression
+	fileName           string
+	fileNameExpr       *expression
 }
 
 func (r enrichRouter) ParallelPolicy() stepdef.ParallelPolicy { return r.policy }
 
 func newEnrichRouter(id string, p stepdef.Params) (stepdef.Processor, error) {
-	r := enrichRouter{id: id, enrich: -1, main: -1, failOnEnrichError: p["useErrorRoute"].(bool), policy: parallelPolicy(p)}
+	r := enrichRouter{
+		id:                id,
+		enrich:            -1,
+		main:              -1,
+		failOnEnrichError: p["useErrorRoute"].(bool),
+		policy:            parallelPolicy(p),
+		attachmentName:    optString(p, "attachmentName"),
+		fileName:          optString(p, "fileName"),
+	}
+	if strings.Contains(r.attachmentName, "${") {
+		x, err := compileExpressionIn(flowOf(p), "simple", r.attachmentName)
+		if err != nil {
+			return nil, fmt.Errorf("option attachmentName: %w", err)
+		}
+		r.attachmentNameExpr = &x
+	}
+	if strings.Contains(r.fileName, "${") {
+		x, err := compileExpressionIn(flowOf(p), "simple", r.fileName)
+		if err != nil {
+			return nil, fmt.Errorf("option fileName: %w", err)
+		}
+		r.fileNameExpr = &x
+	}
 	for i, l := range p[stepdef.Links].([]stepdef.Link) {
 		target := &r.main
 		if l.Rule == "enrich" {
@@ -56,11 +87,15 @@ func newEnrichRouter(id string, p stepdef.Params) (stepdef.Processor, error) {
 	}
 	switch kind {
 	case "override":
-		r.merge = func(_, e message.Message) (message.Message, error) { return e, nil }
+		r.merge = func(_ context.Context, _, e message.Message) (message.Message, error) { return e, nil }
 	case "xml":
 		r.merge = mergeBody(appendXMLRoot)
 	case "json":
 		r.merge = mergeBody(mergeJSONObjects)
+	case "zip":
+		r.merge = r.mergeZip
+	case "attachment":
+		r.merge = r.mergeAttachment
 	}
 	return r, nil
 }
@@ -78,7 +113,7 @@ func (r enrichRouter) Gather(ctx context.Context, m message.Message, outcomes []
 		stepdef.Logger(ctx).Printf("step %s: enrichment failed, the message continues without it: %v", r.id, o.Err)
 		return []stepdef.Route{{Next: r.main, Message: m}}, nil
 	}
-	merged, err := r.merge(m, o.Message)
+	merged, err := r.merge(ctx, m, o.Message)
 	if err != nil {
 		return nil, fmt.Errorf("enrichment: %w", err)
 	}
@@ -87,8 +122,8 @@ func (r enrichRouter) Gather(ctx context.Context, m message.Message, outcomes []
 
 // mergeBody returns a merge that sets the message's body to merge of its body
 // and the enrichment's.
-func mergeBody(merge func(body, enrichment []byte) (string, error)) func(m, e message.Message) (message.Message, error) {
-	return func(m, e message.Message) (message.Message, error) {
+func mergeBody(merge func(body, enrichment []byte) (string, error)) func(ctx context.Context, m, e message.Message) (message.Message, error) {
+	return func(_ context.Context, m, e message.Message) (message.Message, error) {
 		body, err := merge(bytesOf(m[message.Body]), bytesOf(e[message.Body]))
 		if err != nil {
 			return nil, err
@@ -96,6 +131,127 @@ func mergeBody(merge func(body, enrichment []byte) (string, error)) func(m, e me
 		m[message.Body] = body
 		return m, nil
 	}
+}
+
+func (r enrichRouter) evalName(ctx context.Context, e message.Message, static string, expr *expression) (string, error) {
+	if expr != nil {
+		return expr.eval(e, ctx)
+	}
+	return static, nil
+}
+
+// mergeZip adds the enrichment's body as a new entry in the message's ZIP
+// archive (packaging the original body as the first entry if it is not yet a
+// ZIP archive).
+func (r enrichRouter) mergeZip(ctx context.Context, m, e message.Message) (message.Message, error) {
+	orig := bytesOf(m[message.Body])
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+
+	if zr, err := zip.NewReader(bytes.NewReader(orig), int64(len(orig))); err == nil {
+		for _, f := range zr.File {
+			rc, err := f.Open()
+			if err != nil {
+				return nil, err
+			}
+			w, err := zw.Create(f.Name)
+			if err != nil {
+				rc.Close()
+				return nil, err
+			}
+			_, copyErr := io.Copy(w, rc)
+			rc.Close()
+			if copyErr != nil {
+				return nil, copyErr
+			}
+		}
+	} else {
+		firstName := firstNonEmpty(m[FileName], m["CamelFileName"], m[message.TraceID])
+		if firstName == "" {
+			firstName = "original"
+		}
+		w, err := zw.Create(firstName)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(orig); err != nil {
+			return nil, err
+		}
+	}
+
+	attOpt, err := r.evalName(ctx, e, r.attachmentName, r.attachmentNameExpr)
+	if err != nil {
+		return nil, fmt.Errorf("option attachmentName: %w", err)
+	}
+	fileOpt, err := r.evalName(ctx, e, r.fileName, r.fileNameExpr)
+	if err != nil {
+		return nil, fmt.Errorf("option fileName: %w", err)
+	}
+	// Prefer a file name the enrich branch explicitly set (changed from m).
+	entryName := ""
+	if fn, _ := e[FileName].(string); fn != "" && fn != m[FileName] {
+		entryName = fn
+	} else if cfn, _ := e["CamelFileName"].(string); cfn != "" && cfn != m["CamelFileName"] {
+		entryName = cfn
+	} else {
+		entryName = firstNonEmpty(e[FileName], e["CamelFileName"], attOpt, fileOpt)
+	}
+	if entryName == "" {
+		entryName = "enrichment"
+	}
+	w, err := zw.Create(entryName)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := w.Write(bytesOf(e[message.Body])); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	m[message.Body] = buf.Bytes()
+	m[message.ContentType] = "application/zip"
+	return m, nil
+}
+
+// mergeAttachment stores the enrichment's body as an attachment on m using
+// DIF's mail convention (attachment.<name> and comma-separated attachments).
+func (r enrichRouter) mergeAttachment(ctx context.Context, m, e message.Message) (message.Message, error) {
+	attOpt, err := r.evalName(ctx, e, r.attachmentName, r.attachmentNameExpr)
+	if err != nil {
+		return nil, fmt.Errorf("option attachmentName: %w", err)
+	}
+	fileOpt, err := r.evalName(ctx, e, r.fileName, r.fileNameExpr)
+	if err != nil {
+		return nil, fmt.Errorf("option fileName: %w", err)
+	}
+	name := firstNonEmpty(attOpt, fileOpt, e[FileName], e["CamelFileName"])
+	if name == "" {
+		name = "attachment"
+	}
+	m["attachment."+name] = bytesOf(e[message.Body])
+	var list []string
+	if existing, _ := m["attachments"].(string); existing != "" {
+		for _, item := range strings.Split(existing, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				list = append(list, item)
+			}
+		}
+	}
+	if !slices.Contains(list, name) {
+		list = append(list, name)
+	}
+	m["attachments"] = strings.Join(list, ",")
+	return m, nil
+}
+
+func firstNonEmpty(vals ...any) string {
+	for _, v := range vals {
+		if s, ok := v.(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // appendXMLRoot returns the XML document doc with the root element of the

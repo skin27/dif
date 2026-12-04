@@ -108,6 +108,13 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && path == "/drive/v3/files":
 		d.list(w, q)
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/drive/v3/files/") && strings.HasSuffix(path, "/export"):
+		exportID := strings.TrimSuffix(strings.TrimPrefix(path, "/drive/v3/files/"), "/export")
+		if f := d.files[exportID]; f != nil {
+			io.WriteString(w, "exported:"+q.Get("mimeType")+":"+f.Content)
+		} else {
+			d.fail(w, http.StatusNotFound, "File not found")
+		}
 	case r.Method == http.MethodGet && q.Get("alt") == "media":
 		if f := d.files[id]; f != nil {
 			io.WriteString(w, f.Content)
@@ -544,6 +551,36 @@ func TestDriveExampleOptions(t *testing.T) {
 	mustProcessor(t, stepdef.Action, "googledrive:1HYnwLTICJPLGbPL4AUcUJC-cRuGeTrG3", map[string]any{
 		"accessToken": "@{GoogleDriveAccessToken_Temp}", "flowId": "69319540bb703e0017000103", "tenant": "_new2",
 	})
+}
+
+func TestDriveSourceConvertGSuiteFiles(t *testing.T) {
+	d := newFakeDrive(t)
+	setToken(t, d.token)
+	d.put("F", "1-doc", driveNative+"document", "doc-data")
+	d.put("F", "2-already.docx", driveNative+"document", "doc2-data")
+	d.put("F", "3-sheet", driveNative+"spreadsheet", "sheet-data")
+	d.put("F", "4-slide", driveNative+"presentation", "slide-data")
+	d.put("F", "5-draw", driveNative+"drawing", "draw-data")
+	d.put("F", "6-folder", driveNative+"folder", "")
+	d.put("F", "7-shortcut", driveNative+"shortcut", "")
+
+	got := consumeDrive(t, "F", map[string]any{"gSuiteFiles": "Convert"}, 5)
+	want := []struct{ name, ct, body string }{
+		{"1-doc.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "exported:application/vnd.openxmlformats-officedocument.wordprocessingml.document:doc-data"},
+		{"2-already.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "exported:application/vnd.openxmlformats-officedocument.wordprocessingml.document:doc2-data"},
+		{"3-sheet.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "exported:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:sheet-data"},
+		{"4-slide.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "exported:application/vnd.openxmlformats-officedocument.presentationml.presentation:slide-data"},
+		{"5-draw.png", "image/png", "exported:image/png:draw-data"},
+	}
+	for i, w := range want {
+		if got[i][FileName] != w.name || got[i][message.ContentType] != w.ct || got[i][message.Body] != w.body {
+			t.Errorf("msg %d = name=%v ct=%v body=%v; want %+v", i, got[i][FileName], got[i][message.ContentType], got[i][message.Body], w)
+		}
+	}
+	left := d.children("F")
+	if len(left) != 3 { // 6-folder, 7-shortcut, .done
+		t.Errorf("left in F = %v, want folder, shortcut, and .done", left)
+	}
 }
 
 func TestDriveQuote(t *testing.T) {

@@ -1,0 +1,90 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6acdfc915e89b50011000003",
+						"name": "SimpleInSetBody",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "6e7641eb-1c73-463c-bc9e-0528dbf61096",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/SimpleInSetBody",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "e4cef2bf-0fd5-406a-96b9-fc896f2ee735",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "e4cef2bf-0fd5-406a-96b9-fc896f2ee735",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "constant",
+										"expression": "{\"title\":${header.title}}"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "e4cef2bf-0fd5-406a-96b9-fc896f2ee735",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "08ce1493-8cc3-4ca4-b2cb-919cab064b59",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "08ce1493-8cc3-4ca4-b2cb-919cab064b59",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "08ce1493-8cc3-4ca4-b2cb-919cab064b59",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "12e0a67e-8c1d-3229-b962-d664b9e8268a",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 4
+						}
+					}
+				}
+			}
+		}
+	}
+}

@@ -2,9 +2,15 @@ package impl
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +22,7 @@ import (
 	"time"
 
 	flowdef "dif/flows/definition"
+	"dif/internal/sanitize"
 	"dif/keystore"
 	"dif/message"
 	stepdef "dif/steps/definition"
@@ -613,11 +620,15 @@ func TestHTTPSActionDesignerOptions(t *testing.T) {
 		"trustStoreFile": testTrustStore, "trustStorePassword": testPassword,
 		"maxTotalConnections": 20, "connectionsPerRoute": "2", "connectTimeout": 180000, "socketTimeout": 180000,
 		"authenticationPreemptive": true, "useCustomDateHeader": false, "sslContextParameters": "#sslContext", "mutualTls": false,
+		"certificateStore": `{"name":"","data":""}`,
 	}); err != nil {
 		t.Errorf("designer options: %v", err)
 	}
-	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"mutualTls": true}, "mutual TLS is not supported yet")
-	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"authMethod": "MutualSSL"}, `option authMethod: "MutualSSL" is not one of "None", "Basic"`)
+	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"certificateStore": `{"name":"store.p12","data":""}`}, "option certificateStore: custom certificate stores are not supported yet")
+	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"certificateStore": `{"name":"","data":"abc"}`}, "option certificateStore: custom certificate stores are not supported yet")
+	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"certificateStore": `not-json`}, "option certificateStore: invalid JSON")
+	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"mutualTls": true}, "option clientIdentity: required for mutual TLS")
+	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"authMethod": "MutualSSL"}, "option clientIdentity: required for mutual TLS")
 	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"authMethod": "Basic"}, "option authUsername: required with authMethod Basic")
 	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"excludeHeaders": "(open"}, "option excludeHeaders:")
 	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"connectTimeout": 0}, "option connectTimeout: 0 is less than 1")
@@ -720,4 +731,264 @@ func TestHTTPSActionScopedHeaders(t *testing.T) {
 		t.Errorf("Basic authentication of the step: Authorization = %q", h.Get("Authorization"))
 	}
 	wantInvalid(t, stepdef.Action, srv.URL+"/x", map[string]any{"forwardHeaders": "X-A, bad name"}, "option forwardHeaders")
+}
+
+func TestHTTPSSourceBasicAuth(t *testing.T) {
+	addr, c := freeAddr(t), trustingClient(t)
+	seen := make(chan message.Message, 10)
+	serve(t, "https://"+addr+"/auth", map[string]any{
+		"authUsername": "fruit",
+		"authPassword": "s3cret-password",
+	}, pong(seen))
+	waitServing(t, c, "https://"+addr+"/auth")
+
+	// Missing credentials: 401 + WWW-Authenticate, no message emitted.
+	req, _ := http.NewRequest(http.MethodPost, "https://"+addr+"/auth", strings.NewReader("hello"))
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || !strings.HasPrefix(resp.Header.Get("WWW-Authenticate"), "Basic ") {
+		t.Errorf("missing auth: status=%d WWW-Authenticate=%q, want 401 Basic", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+
+	// Wrong password: 401 + WWW-Authenticate, no message emitted.
+	req, _ = http.NewRequest(http.MethodPost, "https://"+addr+"/auth", strings.NewReader("hello"))
+	req.SetBasicAuth("fruit", "wrong")
+	resp, err = c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || !strings.HasPrefix(resp.Header.Get("WWW-Authenticate"), "Basic ") {
+		t.Errorf("wrong password: status=%d WWW-Authenticate=%q, want 401 Basic", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+
+	// Wrong username: 401.
+	req, _ = http.NewRequest(http.MethodPost, "https://"+addr+"/auth", strings.NewReader("hello"))
+	req.SetBasicAuth("other", "s3cret-password")
+	resp, err = c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("wrong username: status=%d, want 401", resp.StatusCode)
+	}
+
+	select {
+	case m := <-seen:
+		t.Fatalf("unauthenticated request emitted a message: %v", m)
+	default:
+	}
+
+	// Valid credentials: 200 and message emitted.
+	req, _ = http.NewRequest(http.MethodPost, "https://"+addr+"/auth", strings.NewReader("hello"))
+	req.SetBasicAuth("fruit", "s3cret-password")
+	resp, err = c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != "pong hello" {
+		t.Errorf("valid auth: status=%d body=%q, want 200 \"pong hello\"", resp.StatusCode, string(body))
+	}
+	if m := <-seen; m[message.Body] != "hello" {
+		t.Errorf("emitted message body = %v, want hello", m[message.Body])
+	}
+
+	// authPassword without authUsername is rejected.
+	wantInvalid(t, stepdef.Source, "https://localhost:9001/x", map[string]any{
+		"serverIdentityFile":     testIdentity,
+		"serverIdentityPassword": testPassword,
+		"authPassword":           "only-pass",
+	}, "option authUsername: required when authPassword is set")
+}
+
+// selfSignedCert generates an ephemeral self-signed client certificate not in any test trust store.
+func selfSignedCert(t *testing.T) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "untrusted-client"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+func TestHTTPSSourceMutualSSLAndSharedPort(t *testing.T) {
+	addr := freeAddr(t)
+	plainClient := trustingClient(t)
+
+	// Start a plain route FIRST on addr, then register an mTLS route on the SAME addr.
+	serve(t, "https://"+addr+"/plain", nil, pong(nil))
+	waitServing(t, plainClient, "https://"+addr+"/plain")
+
+	seen := make(chan message.Message, 10)
+	serve(t, "https://"+addr+"/secure", map[string]any{
+		"clientTrustStore":         sanitize.DummyKeystoreDataURI(),
+		"clientTrustStorePassword": sanitize.DummyPassword,
+	}, pong(seen))
+
+	// Plain route on the same host:port MUST still succeed without any client cert!
+	freshPlain := trustingClient(t)
+	status, body, _ := call(t, freshPlain, http.MethodPost, "https://"+addr+"/plain", "open")
+	if status != http.StatusOK || body != "pong open" {
+		t.Fatalf("plain route alongside mTLS: status=%d body=%q, want 200 \"pong open\"", status, body)
+	}
+
+	// Missing client cert on mTLS route: 401, no message emitted.
+	status, _, _ = call(t, freshPlain, http.MethodPost, "https://"+addr+"/secure", "nope")
+	if status != http.StatusUnauthorized {
+		t.Errorf("missing client cert: status=%d, want 401", status)
+	}
+
+	// Untrusted client cert on mTLS route: 403, no message emitted.
+	pool, err := keystore.LoadTrustPool(testTrustStore, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	untrustedClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				RootCAs:      pool,
+				Certificates: []tls.Certificate{selfSignedCert(t)},
+			},
+		},
+	}
+	status, _, _ = call(t, untrustedClient, http.MethodPost, "https://"+addr+"/secure", "badcert")
+	if status != http.StatusForbidden {
+		t.Errorf("untrusted client cert: status=%d, want 403", status)
+	}
+
+	select {
+	case m := <-seen:
+		t.Fatalf("rejected mTLS request emitted a message: %v", m)
+	default:
+	}
+
+	// Valid client cert (dummy identity matching DummyKeystoreDataURI): 200 and message emitted.
+	validCert, err := keystore.DecodeIdentity(sanitize.DummyIdentityPKCS12(), sanitize.DummyPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mtlsClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				RootCAs:      pool,
+				Certificates: []tls.Certificate{validCert},
+			},
+		},
+	}
+	status, body, _ = call(t, mtlsClient, http.MethodPost, "https://"+addr+"/secure", "secret")
+	if status != http.StatusOK || body != "pong secret" {
+		t.Errorf("valid client cert: status=%d body=%q, want 200 \"pong secret\"", status, body)
+	}
+	if m := <-seen; m[message.Body] != "secret" {
+		t.Errorf("emitted message body = %v, want secret", m[message.Body])
+	}
+
+	// Invalid clientTrustStore password or data URI is rejected at build time.
+	wantInvalid(t, stepdef.Source, "https://localhost:9001/x", map[string]any{
+		"serverIdentityFile":       testIdentity,
+		"serverIdentityPassword":   testPassword,
+		"clientTrustStore":         sanitize.DummyKeystoreDataURI(),
+		"clientTrustStorePassword": "wrong",
+	}, "client trust store:")
+	wantInvalid(t, stepdef.Source, "https://localhost:9001/x", map[string]any{
+		"serverIdentityFile":     testIdentity,
+		"serverIdentityPassword": testPassword,
+		"clientTrustStore":       "data:application/x-pkcs12;base64,!!!not-base64!!!",
+	}, "client trust store:")
+}
+
+func TestHTTPSActionMutualSSLRoundTrip(t *testing.T) {
+	addr := freeAddr(t)
+	serve(t, "https://"+addr+"/mtls-data", map[string]any{
+		"clientTrustStore":         sanitize.DummyKeystoreDataURI(),
+		"clientTrustStorePassword": sanitize.DummyPassword,
+	}, pong(nil))
+	serve(t, "https://"+addr+"/mtls-file", map[string]any{
+		"clientTrustStore":         testTrustStore,
+		"clientTrustStorePassword": testPassword,
+	}, pong(nil))
+	waitServing(t, trustingClient(t), "https://"+addr+"/mtls-data")
+
+	// Round-trip 1: authMethod MutualSSL with inline data:application/x-pkcs12;base64,... URI.
+	actData := newHTTPSActionT(t, "https://"+addr+"/mtls-data", map[string]any{
+		"httpMethod":             "POST",
+		"authMethod":             "MutualSSL",
+		"clientIdentity":         sanitize.DummyKeystoreDataURI(),
+		"clientIdentityPassword": sanitize.DummyPassword,
+		"useErrorRoute":          true,
+	})
+	out, err := actData.Process(context.Background(), message.New("via-data-uri"))
+	if err != nil {
+		t.Fatalf("MutualSSL data URI round-trip failed: %v", err)
+	}
+	if out["http.status"] != http.StatusOK || out[message.Body] != "pong via-data-uri" {
+		t.Errorf("data URI round-trip: status=%v body=%q", out["http.status"], out[message.Body])
+	}
+
+	// Round-trip 2: mutualTls: true with PKCS#12 file path.
+	actFile := newHTTPSActionT(t, "https://"+addr+"/mtls-file", map[string]any{
+		"httpMethod":             "POST",
+		"mutualTls":              true,
+		"clientIdentity":         testIdentity,
+		"clientIdentityPassword": testPassword,
+		"useErrorRoute":          true,
+	})
+	out, err = actFile.Process(context.Background(), message.New("via-file"))
+	if err != nil {
+		t.Fatalf("mutualTls file round-trip failed: %v", err)
+	}
+	if out["http.status"] != http.StatusOK || out[message.Body] != "pong via-file" {
+		t.Errorf("file round-trip: status=%v body=%q", out["http.status"], out[message.Body])
+	}
+
+	// Mismatched client identity (testIdentity against dummy-identity truststore) -> 403.
+	actMismatch := newHTTPSActionT(t, "https://"+addr+"/mtls-data", map[string]any{
+		"httpMethod":             "POST",
+		"authMethod":             "MutualSSL",
+		"clientIdentity":         testIdentity,
+		"clientIdentityPassword": testPassword,
+	})
+	out, err = actMismatch.Process(context.Background(), message.New("mismatch"))
+	if err != nil {
+		t.Fatalf("mismatched cert unexpected error: %v", err)
+	}
+	if out["http.status"] != http.StatusForbidden {
+		t.Errorf("mismatched client cert: status=%v, want 403", out["http.status"])
+	}
+
+	// Invalid clientIdentity password or keystore without private key is rejected at build time.
+	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{
+		"trustStoreFile":         testTrustStore,
+		"trustStorePassword":     testPassword,
+		"authMethod":             "MutualSSL",
+		"clientIdentity":         sanitize.DummyKeystoreDataURI(),
+		"clientIdentityPassword": "wrong",
+	}, "client identity:")
+	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{
+		"trustStoreFile":         testTrustStore,
+		"trustStorePassword":     testPassword,
+		"authMethod":             "MutualSSL",
+		"clientIdentity":         testTrustStore,
+		"clientIdentityPassword": testPassword,
+	}, "holds 0 private keys")
 }

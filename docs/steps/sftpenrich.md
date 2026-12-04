@@ -24,6 +24,7 @@ Replaces the body with the content of the first file of an SFTP directory that t
 | `autoCreate` | boolean | `true` |  |  | Accepted for compatibility; a missing directory holds no files |
 | `binary` | boolean | `false` |  |  | Keep the content as bytes instead of text |
 | `charset` | string | `utf-8` |  |  | Charset of the files: UTF-8, ISO-8859-1 or US-ASCII |
+| `delay` | integer |  |  | &gt;= 0 | Accepted for compatibility; has no effect on one-shot enrichment |
 | `delete` | boolean | `false` |  |  | Delete the file once it is consumed, instead of moving it |
 | `disconnect` | boolean | `true` |  |  | Close the connection after each use; false keeps it open between uses, until it is idle for 30 seconds |
 | `exclude` | string | `""` |  |  | Regular expression the file name must not match; "" for none |
@@ -38,6 +39,7 @@ Replaces the body with the content of the first file of an SFTP directory that t
 | `path` | string |  | yes |  | From the URI: sftp:[//][user@]host[:port]/directory. The directory is below the login directory; after a double slash (host//dir) it is absolute |
 | `privateKey` | string | `""` |  |  | File with the private key to log in with; instead of or besides the password |
 | `privateKeyPassphrase` | string |  |  |  | Passphrase of an encrypted private key; env DIF_SFTP_PRIVATE_KEY_PASSPHRASE (or its _FILE companion) |
+| `privateKeyUri` | string | `""` |  |  | Private key content (from a DIL resource ref:&lt;name&gt;) or file path to log in with |
 | `readLock` | string | `none` |  | `none`, `changed` | changed: only take a file that has not changed for a second |
 | `recursive` | boolean | `false` |  |  | Also look in subdirectories, except those starting with a dot and the folders move and moveFailed |
 | `socketTimeout` | integer | `30000` |  | &gt;= 1 | Milliseconds to connect and log in |

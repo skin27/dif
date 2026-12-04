@@ -75,6 +75,10 @@ func TestSimpleFunctions(t *testing.T) {
 	if _, err := time.Parse("2006-01-02 15:04", got); err != nil {
 		t.Errorf("date-with-timezone = %q: %v", got, err)
 	}
+	gotCompact := eval("${date-with-timezone:now:Europe/Amsterdam:yyyyMMddHHmmssSSS}")
+	if len(gotCompact) != 17 || strings.Trim(gotCompact, "0123456789") != "" {
+		t.Errorf("date-with-timezone yyyyMMddHHmmssSSS = %q, want 17 digits", gotCompact)
+	}
 
 	for expr, want := range map[string]string{
 		"${random(3,3)}":                        "max 3 must be greater than min 3",

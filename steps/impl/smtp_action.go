@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/smtp"
 	"net/textproto"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -212,7 +213,9 @@ func (a smtpAction) compose(m message.Message) ([]byte, error) {
 	if ct == "" {
 		ct, _ = m[message.ContentType].(string)
 	}
-	if !a.attach && a.emailBody == "" {
+	extra := messageAttachments(m)
+	bodyAsAttachment := a.attach || a.emailBody != ""
+	if !bodyAsAttachment && len(extra) == 0 {
 		if ct == "" {
 			ct = "text/plain; charset=utf-8"
 		}
@@ -226,40 +229,90 @@ func (a smtpAction) compose(m message.Message) ([]byte, error) {
 	w := multipart.NewWriter(&b)
 	header("Content-Type", "multipart/mixed; boundary="+w.Boundary())
 	b.WriteString("\r\n")
-	text, err := w.CreatePart(textproto.MIMEHeader{
-		"Content-Type":              {"text/plain; charset=utf-8"},
-		"Content-Transfer-Encoding": {"quoted-printable"},
-	})
-	if err != nil {
+	if bodyAsAttachment {
+		textPart, err := w.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {"text/plain; charset=utf-8"},
+			"Content-Transfer-Encoding": {"quoted-printable"},
+		})
+		if err != nil {
+			return nil, err
+		}
+		writeQuotedPrintable(textPart, []byte(a.emailBody))
+
+		name, _ := m[FileName].(string)
+		if name == "" {
+			name = "attachment"
+		}
+		attCT := ct
+		if attCT == "" {
+			attCT = "application/octet-stream"
+		}
+		if err := writeAttachmentPart(w, name, attCT, bytesOf(m[message.Body])); err != nil {
+			return nil, err
+		}
+	} else {
+		bodyCT := ct
+		if bodyCT == "" {
+			bodyCT = "text/plain; charset=utf-8"
+		}
+		textPart, err := w.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {bodyCT},
+			"Content-Transfer-Encoding": {"quoted-printable"},
+		})
+		if err != nil {
+			return nil, err
+		}
+		writeQuotedPrintable(textPart, bytesOf(m[message.Body]))
+	}
+	for _, att := range extra {
+		attCT := mime.TypeByExtension(filepath.Ext(att.name))
+		if attCT == "" {
+			attCT = "application/octet-stream"
+		}
+		if err := writeAttachmentPart(w, att.name, attCT, att.data); err != nil {
+			return nil, err
+		}
+	}
+	if err := w.Close(); err != nil {
 		return nil, err
 	}
-	writeQuotedPrintable(text, []byte(a.emailBody))
+	return b.Bytes(), nil
+}
 
-	name, _ := m[FileName].(string)
-	if name == "" {
-		name = "attachment"
+func messageAttachments(m message.Message) []mailAttachment {
+	names, _ := m["attachments"].(string)
+	if names == "" {
+		return nil
 	}
-	if ct == "" {
-		ct = "application/octet-stream"
+	var out []mailAttachment
+	for _, name := range strings.Split(names, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if v, ok := m["attachment."+name]; ok && v != nil {
+			out = append(out, mailAttachment{name: name, data: bytesOf(v)})
+		}
 	}
+	return out
+}
+
+func writeAttachmentPart(w *multipart.Writer, name, contentType string, data []byte) error {
 	att, err := w.CreatePart(textproto.MIMEHeader{
-		"Content-Type":              {ct},
+		"Content-Type":              {contentType},
 		"Content-Disposition":       {mime.FormatMediaType("attachment", map[string]string{"filename": name})},
 		"Content-Transfer-Encoding": {"base64"},
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	enc := base64.StdEncoding.EncodeToString(bytesOf(m[message.Body]))
+	enc := base64.StdEncoding.EncodeToString(data)
 	for len(enc) > 76 {
 		att.Write([]byte(enc[:76] + "\r\n"))
 		enc = enc[76:]
 	}
 	att.Write([]byte(enc + "\r\n"))
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return b.Bytes(), nil
+	return nil
 }
 
 func writeQuotedPrintable(w interface{ Write([]byte) (int, error) }, data []byte) {

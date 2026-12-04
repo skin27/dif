@@ -30,7 +30,7 @@ Writes the body to a file in a Google Drive folder and passes the message on wit
 
 ## googledrive source
 
-Polls a Google Drive folder and produces a message for every file. The body is the file content; the headers are file.name and googledrive.id. Subfolders and Google's own formats (Docs, Sheets, ...) are skipped. A consumed file is moved to the subfolder moveTo of the folder, which is created if needed. A failed poll is logged and tried again.
+Polls a Google Drive folder and produces a message for every file. The body is the file content; the headers are file.name and googledrive.id. Subfolders are skipped; Google's own formats (Docs, Sheets, Slides, Drawings) are skipped when gSuiteFiles is Ignore or exported when Convert. A consumed file is moved to the subfolder moveTo of the folder, which is created if needed. A failed poll is logged and tried again.
 
 | | |
 |---|---|
@@ -47,7 +47,7 @@ Polls a Google Drive folder and produces a message for every file. The body is t
 | `delay` | integer | `5000` |  | &gt;= 1 | Milliseconds between two polls |
 | `filterFiles` | string |  |  |  | Only consume files with exactly this name |
 | `flowId` | string | `""` |  |  | Accepted for compatibility; has no effect |
-| `gSuiteFiles` | string | `Ignore` |  | `Ignore` | What to do with Docs, Sheets and the like; Ignore is the only choice |
+| `gSuiteFiles` | string | `Ignore` |  | `Ignore`, `Convert` | What to do with Docs, Sheets, Slides and Drawings: Ignore skips them; Convert exports them to Office/PNG formats |
 | `initialDelay` | integer | `1000` |  | &gt;= 0 | Milliseconds before the first poll |
 | `moveTo` | string | `.done` |  |  | Subfolder a consumed file is moved to |
 | `path` | string |  | yes |  | Id of the Drive folder, from the URI (googledrive:&lt;folderId&gt;) |

@@ -1,0 +1,65 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:restopenapi-source",
+	"title": "restopenapi source",
+	"description": "Serves HTTP endpoints defined by an OpenAPI 3.x specification (JSON or YAML, from dil.core.resources or specFile) on the shared HTTPS listener, validating methods and extracting path parameters as message headers.",
+	"type": "object",
+	"properties": {
+		"resource": {
+			"title": "OpenAPI specification",
+			"description": "OpenAPI 3.x specification content (JSON or YAML), typically resolved from dil.core.resources via restopenapi:ref:<name>",
+			"type": "string",
+			"default": ""
+		},
+		"specFile": {
+			"title": "Specification file",
+			"description": "Path to an OpenAPI 3.x JSON or YAML file when resource is empty",
+			"type": "string",
+			"default": ""
+		},
+		"path": {
+			"title": "Mount path",
+			"description": "Optional mount path prefix override on the HTTPS listener",
+			"type": "string",
+			"default": ""
+		},
+		"address": {
+			"title": "Listen address",
+			"description": "host:port to listen on",
+			"type": "string",
+			"default": "0.0.0.0:9001"
+		},
+		"exchange": {
+			"title": "Exchange",
+			"description": "request-reply (the default) replies with the flow's outcome; one-way replies at once",
+			"type": "string",
+			"enum": ["request-reply", "one-way"],
+			"default": "request-reply"
+		},
+		"exchangePattern": {
+			"title": "Exchange pattern",
+			"description": "The designer's spelling of exchange: InOut is request-reply, InOnly one-way",
+			"type": "string",
+			"enum": ["InOut", "InOnly"],
+			"default": "InOut"
+		},
+		"exposeErrors": {
+			"title": "Expose errors",
+			"description": "Answer a failed flow with the error's text; false answers 500 with only the Message-Id",
+			"type": "boolean",
+			"default": false
+		},
+		"serverIdentityFile": {
+			"title": "Server identity",
+			"description": "PKCS#12 keystore with the server's private key and certificate",
+			"type": "string",
+			"default": "security/server-identity.p12"
+		},
+		"serverIdentityPassword": {
+			"title": "Server identity password",
+			"description": "Keystore password; env DIF_SERVER_IDENTITY_PASSWORD (or its _FILE companion)",
+			"type": "string"
+		}
+	},
+	"additionalProperties": false
+}

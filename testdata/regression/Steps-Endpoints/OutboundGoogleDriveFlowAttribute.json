@@ -1,0 +1,147 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6acf732c25b1b6000c00001e",
+						"name": "OutboundGoogleDriveFlowAttribute",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "4f4f3f38-cece-473b-bce8-f6bcad3f238c",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/OutboundGoogleDriveFlowAttribute",
+									"options": {
+										"preserveHttpHeaders": false,
+										"exchangePattern": "InOut",
+										"matchPrefix": false
+									},
+									"links": {
+										"link": {
+											"id": "97c3a402-2dea-4bce-b0e8-0f254e32835d",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "97c3a402-2dea-4bce-b0e8-0f254e32835d",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "Test\nhttps://next.dovetail.world\ntest\nRegression Tests\nOutboundGoogleDriveFlowAttribute\n6acf732c25b1b6000c00001e"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "97c3a402-2dea-4bce-b0e8-0f254e32835d",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "d7675b19-7fde-4ce0-abdc-a035bc0b270c",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "d7675b19-7fde-4ce0-abdc-a035bc0b270c",
+									"type": "action",
+									"uri": "setheaders:message:d7675b19-7fde-4ce0-abdc-a035bc0b270c",
+									"links": {
+										"link": [
+											{
+												"id": "d7675b19-7fde-4ce0-abdc-a035bc0b270c",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "66df133a-b661-4a5b-adac-78d5dc0d7324",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "66df133a-b661-4a5b-adac-78d5dc0d7324",
+									"type": "action",
+									"uri": "googledrive:1HYnwLTICJPLGbPL4AUcUJC-cRuGeTrG3",
+									"options": {
+										"accessToken": "ENC(ZGlmLXJlZ3Itc2FsdC0xNg==|ZGlmLXJlZ3ItaXYtMDAxNg==|Q4VTGi7fiR+UFayeEcTiUw==)",
+										"flowId": "6acf732c25b1b6000c00001e",
+										"tenant": "regressiontests"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "66df133a-b661-4a5b-adac-78d5dc0d7324",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "e4bb01be-d462-4f72-a970-99e42a1ae0a4",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "e4bb01be-d462-4f72-a970-99e42a1ae0a4",
+									"type": "sink",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "${headers}"
+									},
+									"links": {
+										"link": {
+											"id": "e4bb01be-d462-4f72-a970-99e42a1ae0a4",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "31789a4f-ae5a-4886-89f2-377fd3e8317f",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 2
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": {
+					"name": "d7675b19-7fde-4ce0-abdc-a035bc0b270c",
+					"headers": {
+						"header": {
+							"type": "header",
+							"language": "simple",
+							"name": "CamelFileName",
+							"value": "OutboundGoogleDriveFlowAttribute.txt"
+						}
+					}
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,322 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6abe5849a6fb9d001600010f",
+						"name": "Enrich_zip_single_sftp",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "d950579c-cd8c-3bcc-bc9b-e7925890b1f8",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/Enrich_zip_single_sftp",
+									"options": {
+										"preserveHttpHeaders": false,
+										"exchangePattern": "InOut",
+										"matchPrefix": false
+									},
+									"links": {
+										"link": {
+											"id": "6a6a482e-85dc-372d-9a46-10a19fa3cb08",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "6a6a482e-85dc-372d-9a46-10a19fa3cb08",
+									"type": "action",
+									"uri": "removeheaders",
+									"options": {
+										"pattern": "*"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "6a6a482e-85dc-372d-9a46-10a19fa3cb08",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "4caec3f7-9f06-3fd5-b2dd-6e6d63cbe19e",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "4caec3f7-9f06-3fd5-b2dd-6e6d63cbe19e",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "constant",
+										"expression": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<bicycle_brands>\n    <brand>\n        <name>Batavus</name>\n        <country>The Netherlands</country>\n        <founded>1888</founded>\n        <website>www.batavus.nl</website>\n    </brand>\n</bicycle_brands>\n"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "4caec3f7-9f06-3fd5-b2dd-6e6d63cbe19e",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "060b5f28-b013-31b1-98b5-851cda56ae59",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "060b5f28-b013-31b1-98b5-851cda56ae59",
+									"type": "action",
+									"uri": "setheaders:message:060b5f28-b013-31b1-98b5-851cda56ae59",
+									"links": {
+										"link": [
+											{
+												"id": "060b5f28-b013-31b1-98b5-851cda56ae59",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "e6e46d53-1430-3076-89a4-756e39343ed7",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "e6e46d53-1430-3076-89a4-756e39343ed7",
+									"type": "action",
+									"uri": "zip",
+									"links": {
+										"link": [
+											{
+												"id": "e6e46d53-1430-3076-89a4-756e39343ed7",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "49a93e32-e220-3846-ba1a-33231c68cafb",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "49a93e32-e220-3846-ba1a-33231c68cafb",
+									"type": "router",
+									"uri": "enrich",
+									"options": {
+										"enrichType": "zip",
+										"useErrorRoute": true
+									},
+									"links": {
+										"link": [
+											{
+												"id": "49a93e32-e220-3846-ba1a-33231c68cafb",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "59bf3375-35cf-37dc-8560-7d5f794b28dd",
+												"bound": "out",
+												"transport": "sync"
+											},
+											{
+												"id": "2249225d-9a0a-43fc-86b4-b09a02c03b4b",
+												"bound": "out",
+												"transport": "sync",
+												"rule": "enrich"
+											}
+										]
+									}
+								},
+								{
+									"id": "59bf3375-35cf-37dc-8560-7d5f794b28dd",
+									"type": "action",
+									"uri": "setheaders:message:59bf3375-35cf-37dc-8560-7d5f794b28dd",
+									"links": {
+										"link": [
+											{
+												"id": "59bf3375-35cf-37dc-8560-7d5f794b28dd",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "6c33ce2f-c03f-3020-9ff8-b09de3808892",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "6c33ce2f-c03f-3020-9ff8-b09de3808892",
+									"type": "action",
+									"uri": "sftp:api-testing.dovetail.world:2022/next/Regression Tests/test/out",
+									"options": {
+										"fileName": "Enrich_zip_single_sftp_${date-with-timezone:now:Europe/Amsterdam:yyyyMMddHHmmssSSS}.zip",
+										"binary": true,
+										"autoCreate": true,
+										"fileExist": "Override",
+										"userName": "dovetail",
+										"password": "ENC(ZGlmLXJlZ3Itc2FsdC0xNg==|ZGlmLXJlZ3ItaXYtMDAxNg==|Q4VTGi7fiR+UFayeEcTiUw==)",
+										"disconnect": true,
+										"passiveMode": true
+									},
+									"links": {
+										"link": [
+											{
+												"id": "6c33ce2f-c03f-3020-9ff8-b09de3808892",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "4495c10b-b92f-3bb9-ac67-815ac563397f",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "4495c10b-b92f-3bb9-ac67-815ac563397f",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": false,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "4495c10b-b92f-3bb9-ac67-815ac563397f",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "2249225d-9a0a-43fc-86b4-b09a02c03b4b",
+									"type": "action",
+									"uri": "sftpenrich:api-testing.dovetail.world:2022/next/Regression Tests/test/in",
+									"options": {
+										"recursive": false,
+										"fileName": "enrich3.txt",
+										"binary": false,
+										"charset": "utf-8",
+										"maxMessagesPerPoll": 1,
+										"delete": false,
+										"move": "RAW(archive)",
+										"moveFailed": "RAW(error)",
+										"autoCreate": true,
+										"readLock": "none",
+										"userName": "dovetail",
+										"password": "ENC(ZGlmLXJlZ3Itc2FsdC0xNg==|ZGlmLXJlZ3ItaXYtMDAxNg==|Q4VTGi7fiR+UFayeEcTiUw==)",
+										"abortMode": false,
+										"disconnect": true,
+										"passiveMode": true
+									},
+									"links": {
+										"link": [
+											{
+												"id": "2249225d-9a0a-43fc-86b4-b09a02c03b4b",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "f951b294-616b-4d2d-9bd6-282690dd06cf",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "f951b294-616b-4d2d-9bd6-282690dd06cf",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": true,
+										"showBody": false,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "f951b294-616b-4d2d-9bd6-282690dd06cf",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "4ee3e38f-3b9d-3565-aeba-c0b1adb3fd48",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 2
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": [
+					{
+						"name": "060b5f28-b013-31b1-98b5-851cda56ae59",
+						"headers": {
+							"header": {
+								"type": "header",
+								"language": "constant",
+								"name": "CamelFileName",
+								"value": "enrich1.txt"
+							}
+						}
+					},
+					{
+						"name": "59bf3375-35cf-37dc-8560-7d5f794b28dd",
+						"headers": {
+							"header": [
+								{
+									"type": "header",
+									"language": "constant",
+									"name": "Position",
+									"value": "After 1st enrich"
+								},
+								{
+									"type": "header",
+									"language": "simple",
+									"name": "Body",
+									"value": "${body}"
+								},
+								{
+									"type": "header",
+									"language": "simple",
+									"name": "CamelFileName",
+									"value": "Enrich_zip_single_sftp.zip"
+								}
+							]
+						}
+					}
+				]
+			}
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -26,11 +27,17 @@ type sshSettings struct {
 	timeout    time.Duration
 }
 
-// loadSigner reads a private key; passphrase may be empty.
-func loadSigner(file, passphrase string) (ssh.Signer, error) {
-	pem, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
+// loadSigner reads a private key from a file path or inline PEM text (such as
+// a DIL resource resolved from privateKeyUri); passphrase may be empty.
+func loadSigner(keyOrFile, passphrase string) (ssh.Signer, error) {
+	var pem []byte
+	if strings.Contains(keyOrFile, "-----BEGIN") {
+		pem = []byte(keyOrFile)
+	} else {
+		var err error
+		if pem, err = os.ReadFile(keyOrFile); err != nil {
+			return nil, err
+		}
 	}
 	if passphrase != "" {
 		return ssh.ParsePrivateKeyWithPassphrase(pem, []byte(passphrase))

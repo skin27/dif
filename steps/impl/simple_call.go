@@ -80,6 +80,8 @@ func (c *compiler) reference(b *block, ref string) (evalFn, error) {
 		return c.named(b, head, rest, headerValue, func(m message.Message) any { return headersOf(m) })
 	case "var", "vars", "variable", "variables":
 		return c.named(b, head, rest, variableValue, func(m message.Message) any { return variablesOf(m) })
+	case "exchangeProperty":
+		return c.exchangeProperty(b, rest)
 	case "exception":
 		return c.exception(b, rest)
 	}
@@ -116,6 +118,38 @@ func (c *compiler) reference(b *block, ref string) (evalFn, error) {
 }
 
 func bodyOf(e *env) (any, error) { return e.bodyValue(), nil }
+
+// exchangeProperty compiles ${exchangeProperty.CamelLoopIndex} and
+// ${exchangeProperty.CamelLoopSize}; any other exchange property is rejected.
+func (c *compiler) exchangeProperty(b *block, rest string) (evalFn, error) {
+	if rest == "" {
+		return nil, unsupported(b, "")
+	}
+	var prop, after string
+	switch rest[0] {
+	case '.', ':':
+		prop, after = splitHeaderName(rest[1:])
+	case '[':
+		inside, tail, ok := matchBracket(rest)
+		if !ok {
+			return nil, unsupported(b, "")
+		}
+		prop, after = strings.TrimSpace(strings.NewReplacer("'", "", `"`, "").Replace(inside)), tail
+	default:
+		return nil, unsupported(b, "")
+	}
+	var key string
+	switch prop {
+	case "CamelLoopIndex":
+		key = loopIndex
+	case "CamelLoopSize":
+		key = loopSize
+	default:
+		return nil, unsupported(b, "")
+	}
+	c.recordRead(key)
+	return c.ognl(b, func(e *env) (any, error) { return e.m[key], nil }, after)
+}
 
 // splitHead cuts the name a reference starts with from its rest: the letters,
 // digits and dashes, and the dots between names such as in.header.

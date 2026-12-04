@@ -52,6 +52,15 @@
 			"type": "boolean",
 			"default": false
 		},
+		"fileType": {
+			"title": "File type",
+			"description": "Accepted for compatibility; binary controls text or binary transfer",
+			"type": "string",
+			"enum": [
+				"text",
+				"binary"
+			]
+		},
 		"charset": {
 			"title": "Charset",
 			"description": "Charset of the file: UTF-8, ISO-8859-1 or US-ASCII",

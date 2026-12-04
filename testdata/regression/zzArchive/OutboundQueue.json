@@ -1,0 +1,112 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ad79109783010000c0004ea",
+						"name": "OutboundQueue",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "9b372e96-f933-43b1-935c-4dfc06043b5e",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/OutboundQueue",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "5ffc6661-7f22-4b10-b944-0b1dcc383abe",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "5ffc6661-7f22-4b10-b944-0b1dcc383abe",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "5ffc6661-7f22-4b10-b944-0b1dcc383abe",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "2c361c1d-1f11-46c7-9298-778dc965bc2f",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "2c361c1d-1f11-46c7-9298-778dc965bc2f",
+									"type": "sink",
+									"uri": "queue",
+									"options": {
+										"transport": "activemq",
+										"targetQueueId": "6ad790eb783010000c0004bc",
+										"exchangePattern": "InOnly",
+										"requestTimeout": 20000
+									},
+									"blocks": {
+										"block": {
+											"id": "activemq-connection",
+											"type": "connection"
+										}
+									},
+									"links": {
+										"link": {
+											"id": "2c361c1d-1f11-46c7-9298-778dc965bc2f",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "20fb7117-88d0-357a-b4d6-f2eef682de36",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 1
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"connections": {
+				"connection": {
+					"id": "activemq-connection",
+					"name": "activemq",
+					"type": "activemq",
+					"keys": {
+						"jmsprovider": "classic",
+						"pooled": "true",
+						"url": "tcp://assimbly-broker-test:61616",
+						"username": "admin",
+						"password": "dummy-password-20"
+					}
+				}
+			}
+		}
+	}
+}

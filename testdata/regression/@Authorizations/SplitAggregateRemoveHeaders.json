@@ -1,0 +1,253 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6acca9deb26b9d000c000001",
+						"name": "SplitAggregateRemoveHeaders",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "b9d2c579-249e-444d-ab80-c747b0c495b7",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/SplitAggregateRemoveHeaders",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false,
+										"exchangePattern": "InOut"
+									},
+									"links": {
+										"link": {
+											"id": "13726653-09cb-48ce-a288-fb0af382bd14",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "13726653-09cb-48ce-a288-fb0af382bd14",
+									"type": "action",
+									"uri": "setheaders:message:13726653-09cb-48ce-a288-fb0af382bd14",
+									"options": {
+										"writeAsString": false
+									},
+									"links": {
+										"link": [
+											{
+												"id": "13726653-09cb-48ce-a288-fb0af382bd14",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "3c26207c-9c77-4fbe-91be-197458d8fdb1",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "3c26207c-9c77-4fbe-91be-197458d8fdb1",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "constant",
+										"expression": "<persons>\n\t  <person>\n\t\t<name>Pedro Doe</name>\n\t  </person>\n\t  <person>\n\t\t<name>Jane Doe</name>\n\t  </person>\n</persons>"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "3c26207c-9c77-4fbe-91be-197458d8fdb1",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "012263d0-713a-4bef-9148-7baca34b5e48",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "012263d0-713a-4bef-9148-7baca34b5e48",
+									"type": "router",
+									"uri": "splitandaggregate",
+									"options": {
+										"language": "xpath",
+										"aggregateType": "xml",
+										"streaming": false,
+										"parallelProcessing": false
+									},
+									"links": {
+										"link": [
+											{
+												"id": "012263d0-713a-4bef-9148-7baca34b5e48",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "f44f73cf-a7cb-4968-800f-7ee5abed4d01",
+												"bound": "out",
+												"transport": "sync"
+											},
+											{
+												"id": "d9d35b35-229d-4a98-a1d0-fbcb9efdc233",
+												"bound": "out",
+												"transport": "sync",
+												"rule": "split",
+												"expression": "/persons/person"
+											}
+										]
+									}
+								},
+								{
+									"id": "f44f73cf-a7cb-4968-800f-7ee5abed4d01",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": false,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "f44f73cf-a7cb-4968-800f-7ee5abed4d01",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "d9d35b35-229d-4a98-a1d0-fbcb9efdc233",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "${bodyAs(String)}"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "d9d35b35-229d-4a98-a1d0-fbcb9efdc233",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "69a11bdb-7f02-4955-844d-858c3b7ac915",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "69a11bdb-7f02-4955-844d-858c3b7ac915",
+									"type": "action",
+									"uri": "removeheaders",
+									"options": {
+										"pattern": "*",
+										"excludePattern": "header_1"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "69a11bdb-7f02-4955-844d-858c3b7ac915",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "9a096370-aa2a-4fda-8963-725e465eda51",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "9a096370-aa2a-4fda-8963-725e465eda51",
+									"type": "action",
+									"uri": "setheaders:message:9a096370-aa2a-4fda-8963-725e465eda51",
+									"options": {
+										"writeAsString": false
+									},
+									"links": {
+										"link": [
+											{
+												"id": "9a096370-aa2a-4fda-8963-725e465eda51",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "b9ba3583-d3a6-441a-8ffe-2b5bef38e1bc",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "b9ba3583-d3a6-441a-8ffe-2b5bef38e1bc",
+									"type": "sink",
+									"uri": "setbodyasstring",
+									"links": {
+										"link": {
+											"id": "b9ba3583-d3a6-441a-8ffe-2b5bef38e1bc",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "cb00423f-af93-413c-9ae2-91e70ccbba48",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 6
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": [
+					{
+						"name": "13726653-09cb-48ce-a288-fb0af382bd14",
+						"headers": {
+							"header": {
+								"type": "header",
+								"language": "constant",
+								"name": "header_1",
+								"value": "value_1"
+							}
+						}
+					},
+					{
+						"name": "9a096370-aa2a-4fda-8963-725e465eda51",
+						"headers": {
+							"header": {
+								"type": "header",
+								"language": "xpath",
+								"name": "header_2",
+								"value": "//name/text()"
+							}
+						}
+					}
+				]
+			}
+		}
+	}
+}

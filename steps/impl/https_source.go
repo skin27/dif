@@ -2,7 +2,10 @@ package impl
 
 import (
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +45,10 @@ type httpsSource struct {
 	produces            string // Content-Type of a reply that sets none; "" for text
 	identity            string // absolute path of the keystore
 	cert                tls.Certificate
+	basicAuth           bool
+	authUsername        string
+	authPassword        string
+	clientRoots         *x509.CertPool
 }
 
 func newHTTPSSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
@@ -53,6 +60,19 @@ func newHTTPSSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if err != nil {
 		return nil, err
 	}
+	authUser, _ := p["authUsername"].(string)
+	authPass, _ := p["authPassword"].(string)
+	if authPass != "" && authUser == "" {
+		return nil, fmt.Errorf("option authUsername: required when authPassword is set")
+	}
+	var clientRoots *x509.CertPool
+	if trustSrc := strings.TrimSpace(optString(p, "clientTrustStore")); trustSrc != "" {
+		trustPass, _ := p["clientTrustStorePassword"].(string)
+		clientRoots, err = loadTrustPoolSource(trustSrc, trustPass)
+		if err != nil {
+			return nil, fmt.Errorf("client trust store: %w", err)
+		}
+	}
 	return httpsSource{
 		addr:                addr,
 		path:                path,
@@ -62,6 +82,10 @@ func newHTTPSSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 		exposeErrors:        p["exposeErrors"].(bool),
 		identity:            abs,
 		cert:                cert,
+		basicAuth:           authUser != "",
+		authUsername:        authUser,
+		authPassword:        authPass,
+		clientRoots:         clientRoots,
 	}, nil
 }
 
@@ -91,7 +115,7 @@ func (s httpsSource) RunReady(ctx context.Context, emit stepdef.Emit, ready func
 	if err := stepdef.Permit(ctx, stepdef.NetListen, listenTarget(s.addr)); err != nil {
 		return err
 	}
-	unregister, server, err := serveHTTPS(s.addr, s.identity, s.cert, s.path, s.matchPrefix, s.handler(emit))
+	unregister, server, err := serveHTTPS(s.addr, s.identity, s.cert, s.path, s.matchPrefix, s.clientRoots != nil, s.handler(emit))
 	if err != nil {
 		return err
 	}
@@ -124,6 +148,26 @@ func (s httpsSource) handler(emit stepdef.Emit) http.HandlerFunc {
 		err error
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
+		if s.clientRoots != nil {
+			if err := s.verifyClientCert(r.TLS); err != nil {
+				if errors.Is(err, errNoClientCert) {
+					http.Error(w, "client certificate required", http.StatusUnauthorized)
+				} else {
+					http.Error(w, "untrusted client certificate", http.StatusForbidden)
+				}
+				return
+			}
+		}
+		if s.basicAuth {
+			user, pass, ok := r.BasicAuth()
+			userMatch := subtle.ConstantTimeCompare([]byte(user), []byte(s.authUsername)) == 1
+			passMatch := subtle.ConstantTimeCompare([]byte(pass), []byte(s.authPassword)) == 1
+			if !ok || !userMatch || !passMatch {
+				w.Header().Set("WWW-Authenticate", `Basic realm="dif"`)
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+		}
 		if s.method != "" && r.Method != s.method {
 			w.Header().Set("Allow", s.method)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -337,4 +381,72 @@ func (k keystorePassword) explain(what string, err error, given bool) error {
 		return fmt.Errorf("%s: %w; no password was given: set the %s option or the %s environment variable", what, err, k.option, k.env)
 	}
 	return fmt.Errorf("%s: %w", what, err)
+}
+
+var errNoClientCert = errors.New("no client certificate presented")
+
+func (s httpsSource) verifyClientCert(state *tls.ConnectionState) error {
+	if state == nil || len(state.PeerCertificates) == 0 {
+		return errNoClientCert
+	}
+	opts := x509.VerifyOptions{
+		Roots:     s.clientRoots,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	if len(state.PeerCertificates) > 1 {
+		opts.Intermediates = x509.NewCertPool()
+		for _, ic := range state.PeerCertificates[1:] {
+			opts.Intermediates.AddCert(ic)
+		}
+	}
+	_, err := state.PeerCertificates[0].Verify(opts)
+	return err
+}
+
+// decodePKCS12DataURI decodes a data:application/x-pkcs12;base64,... URI.
+// isData is false when src is not a data URI (so it should be read as a file).
+func decodePKCS12DataURI(src string) (data []byte, isData bool, err error) {
+	if !strings.HasPrefix(src, "data:") {
+		return nil, false, nil
+	}
+	meta, payload, found := strings.Cut(src, ",")
+	if !found {
+		return nil, true, fmt.Errorf("invalid data URI: missing comma")
+	}
+	if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(meta)), ";base64") {
+		return nil, true, fmt.Errorf("invalid data URI: expected base64 encoding")
+	}
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, payload)
+	raw, err := base64.StdEncoding.DecodeString(cleaned)
+	if err != nil {
+		return nil, true, fmt.Errorf("invalid base64 in data URI: %w", err)
+	}
+	return raw, true, nil
+}
+
+// loadIdentitySource loads a PKCS#12 identity from either a data:... URI or a file path.
+func loadIdentitySource(src, pw string) (tls.Certificate, error) {
+	if raw, isData, err := decodePKCS12DataURI(src); isData {
+		if err != nil {
+			return tls.Certificate{}, err
+		}
+		return keystore.DecodeIdentity(raw, pw)
+	}
+	return keystore.LoadIdentity(src, pw)
+}
+
+// loadTrustPoolSource loads a PKCS#12 trust pool from either a data:... URI or a file path.
+func loadTrustPoolSource(src, pw string) (*x509.CertPool, error) {
+	if raw, isData, err := decodePKCS12DataURI(src); isData {
+		if err != nil {
+			return nil, err
+		}
+		return keystore.DecodeTrustPool(raw, pw)
+	}
+	return keystore.LoadTrustPool(src, pw)
 }

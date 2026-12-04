@@ -6,13 +6,13 @@ Kinds: action (extended tier). [All steps](index.md)
 
 ## jsonvalidator action
 
-Validates a JSON body against a JSON Schema, a DIL resource (jsonvalidator:ref:&lt;name&gt;); an invalid message fails with every problem found.
+Validates a JSON body against a JSON Schema, a DIL resource (jsonvalidator:ref:&lt;name&gt;); a valid message passes on unchanged, while an invalid one gets JsonValidationException and the problems as its body.
 
 | | |
 |---|---|
 | Tier | extended |
 | Capabilities | none (it touches nothing outside the process) |
-| Effect | needs a json body; keeps the body; keeps the other headers |
+| Effect | needs a json body (another gives a useless result); keeps the other headers |
 
 ### Options
 

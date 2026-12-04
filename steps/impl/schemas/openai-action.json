@@ -1,0 +1,58 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:openai-action",
+	"title": "openai action",
+	"description": "Sends the message body to an OpenAI-compatible Chat Completions endpoint and replaces the body with the assistant reply.",
+	"type": "object",
+	"properties": {
+		"apiKey": {
+			"title": "API key",
+			"description": "OpenAI API key (supports ENC(...)); defaults to env OPENAI_API_KEY",
+			"type": "string",
+			"default": ""
+		},
+		"model": {
+			"title": "Model",
+			"description": "OpenAI model name, such as gpt-4o-mini",
+			"type": "string",
+			"default": "gpt-4o-mini"
+		},
+		"systemMessage": {
+			"title": "System message",
+			"description": "Optional system prompt; supports Simple ${...} expressions",
+			"type": "string",
+			"default": ""
+		},
+		"temperature": {
+			"title": "Temperature",
+			"description": "Sampling temperature (0 or greater)",
+			"type": "number",
+			"minimum": 0
+		},
+		"baseUrl": {
+			"title": "Base URL",
+			"description": "Custom OpenAI-compatible API base URL; defaults to https://api.openai.com",
+			"type": "string",
+			"default": ""
+		},
+		"timeout": {
+			"title": "Timeout",
+			"description": "Seconds to wait for the model response",
+			"type": "integer",
+			"minimum": 1,
+			"default": 60
+		},
+		"trustStoreFile": {
+			"title": "Trust store",
+			"description": "PKCS#12 keystore with the certificates to trust; \"\" trusts the system's roots",
+			"type": "string",
+			"default": ""
+		},
+		"trustStorePassword": {
+			"title": "Trust store password",
+			"description": "Trust store password; env DIF_TRUSTSTORE_PASSWORD (or its _FILE companion)",
+			"type": "string"
+		}
+	},
+	"additionalProperties": false
+}

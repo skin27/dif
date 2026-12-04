@@ -1,0 +1,77 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:restopenapi-action",
+	"title": "restopenapi action",
+	"description": "Invokes an operation defined in an OpenAPI 3.x specification (JSON or YAML, from dil.core.resources or specFile), substituting {param} path templates from message headers and replacing the body with the response.",
+	"type": "object",
+	"properties": {
+		"resource": {
+			"title": "OpenAPI specification",
+			"description": "OpenAPI 3.x specification content (JSON or YAML), typically resolved from dil.core.resources via restopenapi:ref:<name>",
+			"type": "string",
+			"default": ""
+		},
+		"specFile": {
+			"title": "Specification file",
+			"description": "Path to an OpenAPI 3.x JSON or YAML file when resource is empty",
+			"type": "string",
+			"default": ""
+		},
+		"path": {
+			"title": "Operation path",
+			"description": "Optional operationId from the URI when operationId is not set",
+			"type": "string",
+			"default": ""
+		},
+		"operationId": {
+			"title": "Operation ID",
+			"description": "OpenAPI operationId to invoke; defaults to the first operation in the specification",
+			"type": "string",
+			"default": ""
+		},
+		"host": {
+			"title": "Host",
+			"description": "Base URL override (http(s)://host[:port]); defaults to servers[0].url in the specification",
+			"type": "string",
+			"default": ""
+		},
+		"trustStoreFile": {
+			"title": "Trust store",
+			"description": "PKCS#12 keystore with the certificates to trust; \"\" trusts the system's roots",
+			"type": "string",
+			"default": ""
+		},
+		"trustStorePassword": {
+			"title": "Trust store password",
+			"description": "Trust store password; env DIF_TRUSTSTORE_PASSWORD (or its _FILE companion)",
+			"type": "string"
+		},
+		"connectTimeout": {
+			"title": "Connect timeout",
+			"description": "Milliseconds to wait for the TCP connection",
+			"type": "integer",
+			"minimum": 1,
+			"default": 30000
+		},
+		"socketTimeout": {
+			"title": "Timeout",
+			"description": "Milliseconds to wait for the response",
+			"type": "integer",
+			"minimum": 1,
+			"default": 30000
+		},
+		"forwardHeaders": {
+			"title": "Forward headers",
+			"description": "In a flow with headers: \"scoped\", the request headers to send on unchanged",
+			"type": "string",
+			"default": ""
+		},
+		"throwExceptionOnFailure": {
+			"title": "Fail on error status",
+			"description": "Fail the message when the response status is 400 or more",
+			"type": "boolean",
+			"default": true
+		}
+	},
+	"additionalProperties": false
+}

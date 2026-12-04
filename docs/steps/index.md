@@ -65,6 +65,7 @@ Every other step: more protocols, formats and patterns.
 | Message Translator | [base64totext](base64totext.md) | action | Decodes a base64 body to text |
 | Message Translator | [csvtoxml](csvtoxml.md) | action | Converts a CSV body to XML: &lt;rows&gt;&lt;row&gt;&lt;field&gt;…&lt;/field&gt;…&lt;/row&gt;…&lt;/rows&gt; |
 | Message Translator | [docconverter](docconverter.md) | action | Converts the body between CSV, XML, JSON and YAML |
+| Message Translator | [edifacttoxml](edifacttoxml.md) | action | Converts an EDIFACT interchange into structural Smooks-style XML |
 | Message Translator | [editoxml](editoxml.md) | action | Converts a delimited EDI body into XML: &lt;edi-message&gt; with a &lt;delimiters&gt; element and an element per segment, named after its first field, holding &lt;field.N&gt;, &lt;component.N&gt; and &lt;sub-component.N&gt; |
 | Message Translator | [encoder](encoder.md) | action | Converts the body from one charset to another: UTF-8, ISO-8859-1, US-ASCII or windows-1252 |
 | Message Translator | [exceltoxml](exceltoxml.md) | action | Converts an xlsx workbook (not the older xls) into XML: &lt;workbook&gt; holds an element per rule, named after the rule's name, else its worksheet, with a &lt;row&gt; per row of the rule's cells and an element per cell (field1, field2, . |
@@ -103,11 +104,14 @@ Every other step: more protocols, formats and patterns.
 | Request-Reply | [reply](reply.md) | source | Matches responses and emits results or timeouts |
 | Request-Reply | [request](request.md) | action | Submits a process-local asynchronous request and returns a receipt |
 | Request-Reply | [rest](rest.md) | action | Calls a REST endpoint, host/path, with the message, as the https action does, and replaces the body with the response |
+| Request-Reply | [restopenapi](restopenapi.md) | action | Invokes an operation defined in an OpenAPI 3.x specification (JSON or YAML, from dil.core.resources or specFile), substituting {param} path templates from message headers and replacing the body with the response |
+| Request-Reply | [restopenapi](restopenapi.md) | source | Serves HTTP endpoints defined by an OpenAPI 3.x specification (JSON or YAML, from dil.core.resources or specFile) on the shared HTTPS listener, validating methods and extracting path parameters as message headers |
 | Request-Reply | [service](service.md) | action | Invokes a named dil.core service contract: service:&lt;name&gt; or service:&lt;namespace&gt;:&lt;name&gt; |
 | Request-Reply | [service](service.md) | source | Exposes an internal provider flow for a named dil.core service contract: service:&lt;name&gt; or service:&lt;namespace&gt;:&lt;name&gt; |
 | Request-Reply | [setrequestreply](setrequestreply.md) | action | Kept for compatibility: the exchange belongs to the endpoint; request-reply is the default of a source that has the choice, so this step can be removed |
 | Request-Reply | [soap](soap.md) | action | Calls a SOAP 1.1 web service: the body, the payload of the operation, goes in a SOAP envelope in a POST to the address of the step, and the response replaces the body (with extract, only the first element of the SOAP body) |
 | Splitter | [splitwithnamespace](splitwithnamespace.md) | router | Like split, with an xpath that may use the namespace prefix nsprefix: splits the body into parts and sends each part along the outbound link with rule split; the message itself continues on the other link |
+| - | [aws-s3](aws-s3.md) | action | Reads, writes, deletes, or lists objects in Amazon S3 (or an S3-compatible endpoint) using AWS Signature Version 4 over HTTPS |
 | - | [counter](counter.md) | source | Produces a message every period with a counter as body (start, start+1, ...) and Content-Type text/plain |
 | - | [delay](delay.md) | action | Holds the message for a while, then passes it on |
 | - | [dowhile](dowhile.md) | router | Sends the message along the link with rule dowhile as long as the link's condition holds for it, checked before every round, with header loop.index; then along the other link, if any |
@@ -116,10 +120,13 @@ Every other step: more protocols, formats and patterns.
 | - | [gettenantvariable](gettenantvariable.md) | action | Sets a header to the value of a tenant variable, or to "" when it is not set |
 | - | [googledrive](googledrive.md) | action | Writes the body to a file in a Google Drive folder and passes the message on with the header googledrive.id set to the file's id |
 | - | [guard](guard.md) | action | Evaluates a condition in simple, xpath or jsonpath and passes the message on if it holds, or fails with a GuardError |
-| - | [jsonvalidator](jsonvalidator.md) | action | Validates a JSON body against a JSON Schema, a DIL resource (jsonvalidator:ref:&lt;name&gt;); an invalid message fails with every problem found |
+| - | [jsonvalidator](jsonvalidator.md) | action | Validates a JSON body against a JSON Schema, a DIL resource (jsonvalidator:ref:&lt;name&gt;); a valid message passes on unchanged, while an invalid one gets JsonValidationException and the problems as its body |
+| - | [langchain4jagent](langchain4jagent.md) | action | Runs an LLM agent call (Google Gemini or OpenAI-compatible, resolved from dil.core.connections via agent or set directly) with optional bounded per-memoryId conversation memory, replacing the body with the reply |
+| - | [langchain4jchat](langchain4jchat.md) | action | Sends the message body to a configured LLM chat model (Google Gemini or OpenAI-compatible, resolved from dil.core.connections via chatModel or set directly) and replaces the body with the reply |
 | - | [logger](logger.md) | action | Writes an expression, such as ${body}, to the flow's log at a level, and passes the message on |
 | - | [loop](loop.md) | router | Sends the message along the link with rule loop a number of times (the link's expression), each round with the message the round before produced, and headers loop.index and loop.size; then along the other link, if any |
 | - | [oauth2token](oauth2token.md) | sink | Fetches an OAuth2 access token from a token endpoint and keeps it in tenant variables, renewing it when it expires within expiryDelay |
+| - | [openai](openai.md) | action | Sends the message body to an OpenAI-compatible Chat Completions endpoint and replaces the body with the assistant reply |
 | - | [quartz](quartz.md) | source | Produces a message, without a body, at every time a Quartz cron expression matches, with header quartz.firetime |
 | - | [removecookie](removecookie.md) | action | Removes the cookies with a name and domain from the cookie store |
 | - | [removetenantvariable](removetenantvariable.md) | action | Removes a tenant variable |
@@ -137,6 +144,7 @@ Every other step: more protocols, formats and patterns.
 | - | [smb](smb.md) | sink | Writes the message body to a file in a directory of an SMB server |
 | - | [smtp](smtp.md) | action | Sends the message as an email over TLS (smtp: STARTTLS, required; smtps: TLS from the start) and passes it on unchanged |
 | - | [smtps](smtps.md) | action | Sends the message as an email over TLS (smtp: STARTTLS, required; smtps: TLS from the start) and passes it on unchanged |
+| - | [springaichat](springaichat.md) | action | Sends the message body to a Spring AI chat model (Google Gemini or OpenAI-compatible, resolved from dil.core.connections via chatModel or set directly) and replaces the body with the reply |
 | - | [sql](sql.md) | action | Runs an SQL statement on a database |
 | - | [sql2](sql2.md) | action | Runs an SQL statement with parameters on a database that dil.core.connections defines |
 | - | [store](store.md) | action | Gets, puts or removes an entry of a store that dil.core.stores declares (store:&lt;name&gt;) |

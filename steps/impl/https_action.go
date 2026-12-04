@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -75,8 +76,22 @@ func newHTTPSAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	} else if a.url, err = httpsURL(target); err != nil {
 		return nil, fmt.Errorf("uri: %w", err)
 	}
-	if p["mutualTls"].(bool) {
-		return nil, fmt.Errorf("option mutualTls: mutual TLS is not supported yet")
+	if p["mutualTls"].(bool) || p["authMethod"] == "MutualSSL" {
+		if strings.TrimSpace(optString(p, "clientIdentity")) == "" {
+			return nil, fmt.Errorf("option clientIdentity: required for mutual TLS")
+		}
+	}
+	if raw := strings.TrimSpace(optString(p, "certificateStore")); raw != "" {
+		var cs struct {
+			Name string `json:"name"`
+			Data string `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(raw), &cs); err != nil {
+			return nil, fmt.Errorf("option certificateStore: invalid JSON: %w", err)
+		}
+		if strings.TrimSpace(cs.Name) != "" || strings.TrimSpace(cs.Data) != "" {
+			return nil, fmt.Errorf("option certificateStore: custom certificate stores are not supported yet; use trustStoreFile")
+		}
 	}
 	if p["authMethod"] == "Basic" {
 		if a.user, _ = p["authUsername"].(string); a.user == "" {
@@ -125,11 +140,20 @@ func httpsClient(p stepdef.Params) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	var clientCerts []tls.Certificate
+	if src := strings.TrimSpace(optString(p, "clientIdentity")); src != "" {
+		pw, _ := p["clientIdentityPassword"].(string)
+		cert, err := loadIdentitySource(src, pw)
+		if err != nil {
+			return nil, fmt.Errorf("client identity: %w", err)
+		}
+		clientCerts = []tls.Certificate{cert}
+	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if ms, ok := p["connectTimeout"].(int); ok {
 		transport.DialContext = (&net.Dialer{Timeout: time.Duration(ms) * time.Millisecond, KeepAlive: 30 * time.Second}).DialContext
 	}
-	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	transport.TLSClientConfig = &tls.Config{RootCAs: pool, Certificates: clientCerts, MinVersion: tls.VersionTLS12}
 	return &http.Client{Transport: guardedTransport{transport}, Timeout: time.Duration(p["socketTimeout"].(int)) * time.Millisecond}, nil
 }
 

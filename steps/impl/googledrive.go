@@ -27,8 +27,20 @@ import (
 var googleDriveAPI = "https://www.googleapis.com"
 
 // driveNative is the MIME type prefix of Google's own formats (Docs, Sheets,
-// folders, ...), which have no content to download.
+// folders, ...), which have no content to download directly.
 const driveNative = "application/vnd.google-apps."
+
+// driveExports maps Google's native document MIME types to the MIME type and
+// file extension they are exported to when gSuiteFiles is "Convert".
+var driveExports = map[string]struct {
+	mime string
+	ext  string
+}{
+	driveNative + "document":     {"application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"},
+	driveNative + "spreadsheet":  {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"},
+	driveNative + "presentation": {"application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"},
+	driveNative + "drawing":      {"image/png", ".png"},
+}
 
 // DriveID is the header the googledrive steps set to the id of the file.
 const DriveID = "googledrive.id"
@@ -165,6 +177,11 @@ func (f driveFolder) download(ctx context.Context, id string) ([]byte, error) {
 	return f.call(ctx, http.MethodGet, "/drive/v3/files/"+url.PathEscape(id), url.Values{"alt": {"media"}}, "", nil)
 }
 
+// export exports a native Google Workspace file to mimeType.
+func (f driveFolder) export(ctx context.Context, id, mimeType string) ([]byte, error) {
+	return f.call(ctx, http.MethodGet, "/drive/v3/files/"+url.PathEscape(id)+"/export", url.Values{"mimeType": {mimeType}}, "", nil)
+}
+
 // subfolder returns the id of the subfolder called name, creating it if needed.
 func (f driveFolder) subfolder(ctx context.Context, name string) (string, error) {
 	found, err := f.list(ctx, f.inFolder(name)+" and mimeType = "+driveQuote(driveNative+"folder"))
@@ -239,10 +256,11 @@ func idOf(data []byte, err error) (string, error) {
 // logged and tried again; if moving a file fails, it is consumed again.
 type driveSource struct {
 	driveFolder
-	fileName     string // consume only files with this name; "" for all
-	moveTo       string
-	initialDelay time.Duration
-	delay        time.Duration
+	fileName      string // consume only files with this name; "" for all
+	moveTo        string
+	convertGSuite bool
+	initialDelay  time.Duration
+	delay         time.Duration
 }
 
 func newDriveSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
@@ -251,10 +269,11 @@ func newDriveSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 		return nil, err
 	}
 	s := driveSource{
-		driveFolder:  f,
-		moveTo:       p["moveTo"].(string),
-		initialDelay: time.Duration(p["initialDelay"].(int)) * time.Millisecond,
-		delay:        time.Duration(p["delay"].(int)) * time.Millisecond,
+		driveFolder:   f,
+		moveTo:        p["moveTo"].(string),
+		convertGSuite: p["gSuiteFiles"] == "Convert",
+		initialDelay:  time.Duration(p["initialDelay"].(int)) * time.Millisecond,
+		delay:         time.Duration(p["delay"].(int)) * time.Millisecond,
 	}
 	s.fileName, _ = p["filterFiles"].(string)
 	return s, nil
@@ -290,17 +309,39 @@ func (s driveSource) poll(ctx context.Context, emit stepdef.Emit) (stopping bool
 	}
 	var done string // the id of the moveTo folder, once needed
 	for _, file := range files {
+		var (
+			data        []byte
+			name        = file.Name
+			contentType string
+		)
 		if strings.HasPrefix(file.MimeType, driveNative) {
-			continue
-		}
-		data, err := s.download(ctx, file.ID)
-		if err != nil {
-			return false, err
+			if !s.convertGSuite {
+				continue
+			}
+			exp, ok := driveExports[file.MimeType]
+			if !ok {
+				continue // skip folders, shortcuts, and unsupported native types
+			}
+			if data, err = s.export(ctx, file.ID, exp.mime); err != nil {
+				return false, err
+			}
+			if !strings.HasSuffix(strings.ToLower(name), exp.ext) {
+				name += exp.ext
+			}
+			contentType = exp.mime
+		} else {
+			if data, err = s.download(ctx, file.ID); err != nil {
+				return false, err
+			}
 		}
 		m := message.New(string(data))
-		m[FileName] = file.Name
+		m[FileName] = name
 		m[DriveID] = file.ID
-		setContentType(m, file.Name)
+		if contentType != "" {
+			m[message.ContentType] = contentType
+		} else {
+			setContentType(m, name)
+		}
 		if emit(m, nil) != nil {
 			return true, nil // the file stays for the next run
 		}

@@ -1,0 +1,80 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6b043cbc47b8b0d7eb8a79b2",
+						"name": "ExportFlowVersion_v2",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "fc96108f-710b-468d-8b4f-7a8ec7608db2",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/ExportFlowVersion_v2",
+									"options": {
+										"preserveHttpHeaders": false,
+										"exchangePattern": "InOut",
+										"matchPrefix": false
+									},
+									"links": {
+										"link": {
+											"id": "8fd7841a-c7ea-4e9e-b6c1-345b81b56b07",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "8fd7841a-c7ea-4e9e-b6c1-345b81b56b07",
+									"type": "sink",
+									"uri": "setheaders:message:8fd7841a-c7ea-4e9e-b6c1-345b81b56b07",
+									"options": {
+										"writeAsString": false
+									},
+									"links": {
+										"link": {
+											"id": "8fd7841a-c7ea-4e9e-b6c1-345b81b56b07",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "0efda1a9-9b0c-4d66-9db4-480bc6267b97",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 1
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": {
+					"name": "8fd7841a-c7ea-4e9e-b6c1-345b81b56b07",
+					"headers": {
+						"header": {
+							"type": "header",
+							"language": "simple",
+							"name": "Version",
+							"value": "2 with setheaders"
+						}
+					}
+				}
+			}
+		}
+	}
+}

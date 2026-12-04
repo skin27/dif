@@ -1,0 +1,112 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ad9b3b6da26fc000c000036",
+						"name": "CreateMysqlTableTransactions",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "2b9eaf48-44df-480a-940e-ea324980e1c0",
+									"type": "source",
+									"uri": "repeater",
+									"options": {
+										"repeatCount": 1,
+										"period": 10000
+									},
+									"links": {
+										"link": {
+											"id": "38d842e3-9732-418e-8572-add33c121540",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "38d842e3-9732-418e-8572-add33c121540",
+									"type": "action",
+									"uri": "sql2",
+									"options": {
+										"query": "CREATE TABLE transactions_next-app_sql2 (\n    id SERIAL PRIMARY KEY,\n    timestamp TIMESTAMP,\n    breadcrumb_id TEXT,\n    server TEXT,\n    tenant TEXT,\n    environment TEXT,\n    flow_id TEXT,\n    flow_name TEXT,\n    name TEXT,\n    value TEXT\n); ",
+										"dataSource": "38d842e3-9732-418e-8572-add33c121540_connection"
+									},
+									"blocks": {
+										"block": {
+											"id": "38d842e3-9732-418e-8572-add33c121540_connection",
+											"type": "connection"
+										}
+									},
+									"links": {
+										"link": [
+											{
+												"id": "38d842e3-9732-418e-8572-add33c121540",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "2a04dc88-e4fb-451a-9cbe-43ec221d58e6",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "2a04dc88-e4fb-451a-9cbe-43ec221d58e6",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": false,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "2a04dc88-e4fb-451a-9cbe-43ec221d58e6",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "d60c6ca6-b9c9-45fe-afdc-c28618239ae0",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 7
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"connections": {
+				"connection": {
+					"type": "jdbc",
+					"keys": {
+						"dbtype": "mysql",
+						"dbname": "dovetail",
+						"host": "api-testing.dovetail.world",
+						"port": "3306",
+						"username": "root",
+						"password": "ENC(ZGlmLXJlZ3Itc2FsdC0xNg==|ZGlmLXJlZ3ItaXYtMDAxNg==|Q4VTGi7fiR+UFayeEcTiUw==)"
+					},
+					"id": "38d842e3-9732-418e-8572-add33c121540_connection",
+					"name": "mysql"
+				}
+			}
+		}
+	}
+}

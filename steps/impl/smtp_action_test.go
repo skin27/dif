@@ -208,6 +208,50 @@ func TestSMTPAttachment(t *testing.T) {
 	}
 }
 
+func TestSMTPMessageAttachments(t *testing.T) {
+	addr, mails := fakeSMTP(t, true)
+	p := mustProcessor(t, stepdef.Action, "smtp:"+addr, smtpOpts(addr, map[string]any{"exchangeBodyAs": "body"})).(stepdef.ActionProcessor)
+	m := message.New("New body")
+	m["attachments"] = "attachment.pdf,notes.txt"
+	m["attachment.attachment.pdf"] = []byte("%PDF-1.4")
+	m["attachment.notes.txt"] = []byte("hello notes")
+	if _, err := p.Process(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	got := <-mails
+	msg, err := mail.ReadMessage(strings.NewReader(got.data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt, params, err := mime.ParseMediaType(msg.Header.Get("Content-Type"))
+	if err != nil || mt != "multipart/mixed" {
+		t.Fatalf("Content-Type = %q, err = %v", msg.Header.Get("Content-Type"), err)
+	}
+	r := multipart.NewReader(msg.Body, params["boundary"])
+	var parts []string
+	for {
+		part, err := r.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(part)
+		switch part.Header.Get("Content-Transfer-Encoding") {
+		case "base64":
+			data, _ = base64.StdEncoding.DecodeString(strings.ReplaceAll(string(data), "\r\n", ""))
+		case "quoted-printable":
+			data = []byte(qpDecode(t, string(data)))
+		}
+		parts = append(parts, part.FileName()+"|"+strings.TrimSpace(string(data)))
+	}
+	want := []string{"|New body", "attachment.pdf|%PDF-1.4", "notes.txt|hello notes"}
+	if strings.Join(parts, "\n") != strings.Join(want, "\n") {
+		t.Errorf("parts =\n%s\nwant:\n%s", strings.Join(parts, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestSMTPFailures(t *testing.T) {
 	addr, _ := fakeSMTP(t, false)
 	p := mustProcessor(t, stepdef.Action, "smtp:"+addr, smtpOpts(addr, nil)).(stepdef.ActionProcessor)

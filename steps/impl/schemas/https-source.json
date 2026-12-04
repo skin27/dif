@@ -65,6 +65,26 @@
 			"title": "Server identity password",
 			"description": "Keystore password; env DIF_SERVER_IDENTITY_PASSWORD (or its _FILE companion)",
 			"type": "string"
+		},
+		"authUsername": {
+			"title": "Username",
+			"description": "User name for inbound Basic authentication; when set, requests must send matching credentials",
+			"type": "string"
+		},
+		"authPassword": {
+			"title": "Password",
+			"description": "Password for inbound Basic authentication; may be an ENC(...) value",
+			"type": "string"
+		},
+		"clientTrustStore": {
+			"title": "Client trust store",
+			"description": "PKCS#12 keystore (file path or data:application/x-pkcs12;base64,... URI) with trusted client certificates for mutual TLS",
+			"type": "string"
+		},
+		"clientTrustStorePassword": {
+			"title": "Client trust store password",
+			"description": "Password for clientTrustStore; may be an ENC(...) value",
+			"type": "string"
 		}
 	},
 	"required": ["path"],

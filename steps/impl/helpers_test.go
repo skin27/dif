@@ -103,13 +103,15 @@ func TestEverySchemaIsRegistered(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range files {
-		name, kind, _ := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(f, "schemas/"), ".json"), "-")
+		base := strings.TrimSuffix(strings.TrimPrefix(f, "schemas/"), ".json")
+		idx := strings.LastIndex(base, "-")
+		name, kind := base[:idx], base[idx+1:]
 		if _, err := newProcessor(kind, name+":x", map[string]any{"path": "x", "name": "x"}); err != nil &&
 			strings.Contains(err.Error(), "no processor") {
 			t.Errorf("%s: %v", f, err)
 		}
 	}
-	if len(files) != 124 {
-		t.Errorf("found %d schemas, want 124", len(files))
+	if len(files) != 132 {
+		t.Errorf("found %d schemas, want 132", len(files))
 	}
 }

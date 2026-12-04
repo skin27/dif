@@ -193,3 +193,204 @@ func TestProcessorConnection(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestHTTPSSourceHandlerConnections(t *testing.T) {
+	doc := `{
+		"dil": {
+			"integrations": {"integration": {"flows": {"flow": {
+				"id": "f",
+				"steps": {"step": [
+					{
+						"id": "src",
+						"type": "source",
+						"uri": "https://0.0.0.0:9001/in",
+						"options": {"handlers": "c_basic, c_mtls"},
+						"blocks": {"block": [{"id": "c_basic", "type": "connection"}, {"id": "c_mtls", "type": "connection"}]},
+						"links": {"link": {"id": "l1", "bound": "out"}}
+					},
+					{
+						"id": "sink",
+						"type": "sink",
+						"uri": "log",
+						"links": {"link": {"id": "l1", "bound": "in"}}
+					}
+				]}
+			}}}},
+			"core": {"connections": {"connection": [
+				{"id": "c_basic", "name": "basic", "type": "basic", "keys": {"path": "/in", "username": "tester", "password": "ENC(AA|BB|CC)"}},
+				{"id": "c_mtls", "name": "mutualssl", "type": "mutualssl", "keys": {"certificate": "data:application/x-pkcs12;base64,QQ==", "password": "ENC(DD|EE|FF)"}}
+			]}}
+		}
+	}`
+	nodes, err := parseNodes(t, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := nodes["src"]
+	if _, has := src.Options["handlers"]; has {
+		t.Errorf("handlers option should be removed after resolution, got %v", src.Options)
+	}
+	want := map[string]any{
+		"authUsername":             "tester",
+		"authPassword":             "ENC(AA|BB|CC)",
+		"clientTrustStore":         "data:application/x-pkcs12;base64,QQ==",
+		"clientTrustStorePassword": "ENC(DD|EE|FF)",
+	}
+	for k, v := range want {
+		if src.Options[k] != v {
+			t.Errorf("option %s = %#v, want %#v", k, src.Options[k], v)
+		}
+	}
+}
+
+func TestHTTPSActionMutualSSLConnection(t *testing.T) {
+	conn := `{"connection":{"id":"s1_mutualssl","name":"mutualssl","type":"mutualssl","keys":{"certificate":"data:application/x-pkcs12;base64,QQ==","password":"ENC(AA|BB|CC)"}}}`
+	for _, tc := range []struct {
+		name    string
+		stepTyp string
+		opts    string
+	}{
+		{"action MutualSSL", "action", `{"authMethod":"MutualSSL","sslContextParameters":"#s1_mutualssl"}`},
+		{"action mutualTls", "action", `{"mutualTls":true,"sslContextParameters":"#s1_mutualssl"}`},
+		{"sink MutualSSL", "sink", `{"authMethod":"MutualSSL","sslContextParameters":"#s1_mutualssl"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc string
+			if tc.stepTyp == "sink" {
+				doc = `{"dil":{"integrations":{"integration":{"flows":{"flow":{"id":"f","steps":{"step":[` +
+					`{"id":"a","type":"source","links":{"link":{"id":"b","bound":"out"}}},` +
+					`{"id":"b","type":"sink","uri":"https:https://example.com/x","options":` + tc.opts + `,"blocks":{"block":{"id":"s1_mutualssl","type":"connection"}},"links":{"link":{"id":"b","bound":"in"}}}]}}}}},` +
+					`"core":{"connections":` + conn + `}}}`
+			} else {
+				doc = connectionDoc("https:${header.url}", tc.opts, conn)
+			}
+			nodes, err := parseNodes(t, doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := nodes["b"]
+			if _, has := b.Options["sslContextParameters"]; has {
+				t.Errorf("sslContextParameters should be removed after resolution, got %v", b.Options)
+			}
+			if b.Options["clientIdentity"] != "data:application/x-pkcs12;base64,QQ==" || b.Options["clientIdentityPassword"] != "ENC(AA|BB|CC)" {
+				t.Errorf("resolved options = %v", b.Options)
+			}
+		})
+	}
+
+	// Non-MutualSSL https action with legacy #sslContext without a core connection still parses.
+	nodes, err := parseNodes(t, connectionDoc("https://example.com/x", `{"authMethod":"None","sslContextParameters":"#sslContext"}`, `{}`))
+	if err != nil {
+		t.Fatalf("legacy #sslContext with authMethod None failed: %v", err)
+	}
+	if nodes["b"].Options["sslContextParameters"] != "#sslContext" {
+		t.Errorf("legacy #sslContext was modified: %v", nodes["b"].Options)
+	}
+}
+
+func TestHTTPSConnectionErrors(t *testing.T) {
+	sourceDoc := func(opts, conns string) string {
+		return `{"dil":{"integrations":{"integration":{"flows":{"flow":{"id":"f","steps":{"step":[` +
+			`{"id":"a","type":"source","uri":"https://0.0.0.0:9001/x","options":` + opts + `,"links":{"link":{"id":"b","bound":"out"}}},` +
+			`{"id":"b","type":"sink","uri":"log","links":{"link":{"id":"b","bound":"in"}}}]}}}}},` +
+			`"core":{"connections":` + conns + `}}}`
+	}
+	for _, tc := range []struct {
+		name, doc, want string
+	}{
+		{"missing source handler", sourceDoc(`{"handlers":"missing"}`, `{}`), `connection "missing" not found`},
+		{"typed conn as source handler", sourceDoc(`{"handlers":"partner"}`, partnerSftp), `https source handler takes a basic or mutualssl connection`},
+		{"wrong legacy type as source handler", sourceDoc(`{"handlers":"db"}`, `{"connection":{"id":"db","type":"jdbc","keys":{}}}`), `https source handler takes basic or mutualssl`},
+		{"basic without username", sourceDoc(`{"handlers":"b1"}`, `{"connection":{"id":"b1","type":"basic","keys":{"password":"pw"}}}`), `basic connection requires keys.username`},
+		{"mutualssl without cert", sourceDoc(`{"handlers":"m1"}`, `{"connection":{"id":"m1","type":"mutualssl","keys":{"password":"pw"}}}`), `mutualssl connection requires keys.certificate`},
+		{"missing outbound mutualssl", connectionDoc("https://example.com/x", `{"authMethod":"MutualSSL","sslContextParameters":"#missing"}`, `{}`), `connection "missing" not found`},
+		{"wrong type outbound mutualssl", connectionDoc("https://example.com/x", `{"authMethod":"MutualSSL","sslContextParameters":"#b1"}`, `{"connection":{"id":"b1","type":"basic","keys":{"username":"u","password":"p"}}}`), `MutualSSL requires a mutualssl connection`},
+		{"outbound mutualssl without cert", connectionDoc("https://example.com/x", `{"authMethod":"MutualSSL","sslContextParameters":"#m1"}`, `{"connection":{"id":"m1","type":"mutualssl","keys":{"password":"p"}}}`), `mutualssl connection requires keys.certificate`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := parseNodes(t, tc.doc); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAIConnections(t *testing.T) {
+	t.Run("langchain4jchat", func(t *testing.T) {
+		conn := `{"connection":{"id":"c1","name":"langchain4jchat","type":"langchain4jchat","keys":{"apikey":"ENC(AA|BB|CC)","modelname":"gemini-3-flash-preview","timeout":"10"}}}`
+		doc := connectionDoc("langchain4jchat", `{"chatModel":"c1"}`, conn)
+		nodes, err := parseNodes(t, doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := nodes["b"]
+		if _, has := b.Options["chatModel"]; has {
+			t.Errorf("chatModel should be removed after resolution, got %v", b.Options)
+		}
+		if b.Options["apiKey"] != "ENC(AA|BB|CC)" || b.Options["model"] != "gemini-3-flash-preview" || b.Options["timeout"] != "10" {
+			t.Errorf("resolved options = %v", b.Options)
+		}
+		d, err := DecodeDocument([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		plans, err := d.Plans(nil)
+		if err != nil || len(plans) != 1 {
+			t.Fatalf("plans = %v, err = %v", plans, err)
+		}
+		foundRef := false
+		for _, ref := range plans[0].References {
+			if ref.Step == "b" && ref.Kind == "connection" && ref.Name == "c1" {
+				foundRef = true
+			}
+		}
+		if !foundRef {
+			t.Errorf("expected connection reference for c1 in %+v", plans[0].References)
+		}
+	})
+
+	t.Run("langchain4jagent", func(t *testing.T) {
+		conn := `{"connection":{"id":"a1","name":"langchain4jagent","type":"langchain4jagent","keys":{"apikey":"ENC(AA|BB|CC)","websearchapikey":"ENC(DD|EE|FF)","modelname":"gemini-3-flash-preview","timeout":"10"}}}`
+		doc := connectionDoc("langchain4jagent", `{"agent":"a1","memoryId":"${header.UUID}","websearchapikey":"ENC(STEP|KEY|VAL)"}`, conn)
+		nodes, err := parseNodes(t, doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := nodes["b"]
+		if _, has := b.Options["agent"]; has {
+			t.Errorf("agent should be removed after resolution, got %v", b.Options)
+		}
+		// Step-level websearchapikey wins over connection default; apiKey/model/timeout come from connection.
+		if b.Options["apiKey"] != "ENC(AA|BB|CC)" || b.Options["websearchapikey"] != "ENC(STEP|KEY|VAL)" || b.Options["model"] != "gemini-3-flash-preview" {
+			t.Errorf("resolved options = %v", b.Options)
+		}
+	})
+
+	t.Run("springaichat", func(t *testing.T) {
+		conn := `{"connection":{"id":"s1","name":"springai","type":"springai","keys":{"apikey":"ENC(AA|BB|CC)","modelname":"gemini-3-flash-preview","temperature":"0.7"}}}`
+		doc := connectionDoc("springaichat", `{"chatModel":"s1","systemMessage":"json only"}`, conn)
+		nodes, err := parseNodes(t, doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := nodes["b"]
+		if _, has := b.Options["chatModel"]; has {
+			t.Errorf("chatModel should be removed after resolution, got %v", b.Options)
+		}
+		if b.Options["apiKey"] != "ENC(AA|BB|CC)" || b.Options["model"] != "gemini-3-flash-preview" || b.Options["temperature"] != "0.7" || b.Options["systemMessage"] != "json only" {
+			t.Errorf("resolved options = %v", b.Options)
+		}
+	})
+
+	t.Run("errors", func(t *testing.T) {
+		for _, tc := range []struct{ uri, opts, conns, want string }{
+			{"langchain4jchat", `{"chatModel":"missing"}`, `{}`, `connection "missing" not found`},
+			{"langchain4jagent", `{"agent":"wrong"}`, `{"connection":{"id":"wrong","type":"springai","keys":{}}}`, `requires a langchain4jagent connection`},
+			{"springaichat", `{"chatModel":"partner"}`, partnerSftp, `requires a springai connection`},
+		} {
+			if _, err := parseNodes(t, connectionDoc(tc.uri, tc.opts, tc.conns)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s %s: err = %v, want containing %q", tc.uri, tc.opts, err, tc.want)
+			}
+		}
+	})
+}

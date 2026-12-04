@@ -24,6 +24,7 @@ Writes the message body to a file in a directory of an FTP server.
 | `disconnect` | boolean | `true` |  |  | Close the connection after each use; false keeps it open between uses, until it is idle for 30 seconds |
 | `fileExist` | string | `Override` |  | `Override`, `Append`, `Fail`, `Ignore` | Override, Append, Fail (fail the message) or Ignore (write nothing) |
 | `fileName` | string | `""` |  |  | Name of the file; the header file.name or CamelFileName, else the trace id, if empty |
+| `fileType` | string |  |  | `text`, `binary` | Accepted for compatibility; binary controls text or binary transfer |
 | `implicit` | boolean | `false` |  |  | ftp is plain text; true is rejected (use ftps) |
 | `passiveMode` | boolean | `true` |  |  | Passive mode is the only one supported; false is rejected |
 | `password` | string |  |  |  | Password; env DIF_FTP_PASSWORD (or its _FILE companion) |

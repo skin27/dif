@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$id": "dif:step:jsonvalidator-action",
 	"title": "jsonvalidator action",
-	"description": "Validates a JSON body against a JSON Schema, a DIL resource (jsonvalidator:ref:<name>); an invalid message fails with every problem found.",
+	"description": "Validates a JSON body against a JSON Schema, a DIL resource (jsonvalidator:ref:<name>); a valid message passes on unchanged, while an invalid one gets JsonValidationException and the problems as its body.",
 	"type": "object",
 	"properties": {
 		"resource": {

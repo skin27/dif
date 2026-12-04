@@ -39,9 +39,10 @@ var stepExchanges = map[string][]string{
 	// AS2 always answers with an MDN, after the flow.
 	"as2/source": requestReplyOnly,
 	// A choice of the flow (option exchange): request-reply by default.
-	"https/source":    requestReplyFirst,
-	"rest/source":     requestReplyFirst,
-	"flowlink/source": requestReplyFirst,
+	"https/source":       requestReplyFirst,
+	"rest/source":        requestReplyFirst,
+	"restopenapi/source": requestReplyFirst,
+	"flowlink/source":    requestReplyFirst,
 	// The sender's choice: a sender that waits gets the reply.
 	"queue/source":   requestReplyFirst,
 	"message/source": requestReplyFirst, // send or request, by hand

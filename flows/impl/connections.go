@@ -8,13 +8,15 @@ import (
 	"strconv"
 	"strings"
 
+	flowdef "dif/flows/definition"
 	stepdef "dif/steps/definition"
 )
 
 // A connection in dil.core.connections has one of two forms:
 //
-//   - the legacy form has keys, a bag of values that only the option
-//     dataSource of sql2 reads, as the Java platform exports it;
+//   - the legacy form has keys, a bag of values used by sql2 (dataSource) and
+//     by https (source handlers of type basic/mutualssl, and outbound MutualSSL
+//     sslContextParameters of type mutualssl), as the Java platform exports it;
 //   - the typed form has no keys: its type is one of connectionKinds and its
 //     fields are those of connectionFields that the type allows. Steps refer
 //     to it with the option connection, by its id or, through a direct
@@ -209,10 +211,29 @@ func (c dilConnection) resolved(name string) *stepdef.Connection {
 // legacy one becomes its option connection, the keys as a JSON object, as
 // before; for a typed one, that JSON object is made from its address and
 // authentication, and the rest of it (tls, timeouts) is returned.
-func resolveConnection(uri string, opts map[string]any, core coreRefs) (map[string]any, *stepdef.Connection, error) {
+//
+// An https source refers to inbound authentication handlers (type basic or
+// mutualssl) via options.handlers; an outbound https action or sink with
+// authMethod MutualSSL (or mutualTls: true) refers to a mutualssl client
+// identity connection via options.sslContextParameters.
+func resolveConnection(kind, uri string, opts map[string]any, core coreRefs) (map[string]any, *stepdef.Connection, error) {
 	scheme, _, _ := strings.Cut(uri, ":")
 	if scheme == "sql2" {
 		return resolveDataSource(opts, core)
+	}
+	if scheme == "https" {
+		var err error
+		opts, err = resolveHTTPSConnection(kind, opts, core)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if scheme == "langchain4jchat" || scheme == "langchain4jagent" || scheme == "springaichat" {
+		var err error
+		opts, err = resolveAIConnection(scheme, opts, core)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	name, ok := opts["connection"].(string)
 	if !ok {
@@ -231,6 +252,182 @@ func resolveConnection(uri string, opts map[string]any, core coreRefs) (map[stri
 	out := maps.Clone(opts)
 	delete(out, "connection")
 	return out, c.resolved(name), nil
+}
+
+func isTrueOption(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case string:
+		return strings.EqualFold(strings.TrimSpace(x), "true")
+	}
+	return false
+}
+
+// resolveHTTPSConnection resolves DIL core.connections references on https steps:
+//   - https source: options.handlers (one or comma-separated connection IDs of
+//     type "basic" or "mutualssl") into authUsername/authPassword and
+//     clientTrustStore/clientTrustStorePassword;
+//   - https action/sink: options.sslContextParameters (when authMethod is
+//     "MutualSSL" or mutualTls is true) into clientIdentity/clientIdentityPassword.
+func resolveHTTPSConnection(kind string, opts map[string]any, core coreRefs) (map[string]any, error) {
+	if kind == flowdef.Source {
+		raw, has := opts["handlers"]
+		if !has {
+			return opts, nil
+		}
+		handlers, ok := raw.(string)
+		if !ok {
+			return nil, fmt.Errorf("option handlers must be a string")
+		}
+		out := maps.Clone(opts)
+		delete(out, "handlers")
+		for _, part := range strings.Split(handlers, ",") {
+			id := strings.TrimSpace(part)
+			if id == "" {
+				continue
+			}
+			c, found := core.connections[id]
+			if !found {
+				return nil, fmt.Errorf("connection %q not found in dil.core.connections", id)
+			}
+			if c.typed() {
+				return nil, fmt.Errorf("connection %q is %s; https source handler takes a basic or mutualssl connection", id, c.Type)
+			}
+			switch strings.ToLower(strings.TrimSpace(c.Type)) {
+			case "basic":
+				user, _ := c.Keys["username"].(string)
+				if user == "" {
+					return nil, fmt.Errorf("connection %q: basic connection requires keys.username", id)
+				}
+				pass, _ := c.Keys["password"].(string)
+				out["authUsername"] = user
+				out["authPassword"] = pass
+			case "mutualssl":
+				cert, _ := c.Keys["certificate"].(string)
+				if strings.TrimSpace(cert) == "" {
+					return nil, fmt.Errorf("connection %q: mutualssl connection requires keys.certificate", id)
+				}
+				out["clientTrustStore"] = cert
+				if pw, ok := c.Keys["password"].(string); ok {
+					out["clientTrustStorePassword"] = pw
+				}
+			default:
+				return nil, fmt.Errorf("connection %q is %s; https source handler takes basic or mutualssl", id, c.Type)
+			}
+		}
+		return out, nil
+	}
+
+	authMethod, _ := opts["authMethod"].(string)
+	wantsMTLS := strings.EqualFold(strings.TrimSpace(authMethod), "MutualSSL") || isTrueOption(opts["mutualTls"])
+	if !wantsMTLS {
+		return opts, nil
+	}
+	raw, has := opts["sslContextParameters"]
+	if !has {
+		return opts, nil
+	}
+	sslRef, ok := raw.(string)
+	if !ok {
+		return nil, fmt.Errorf("option sslContextParameters must be a string")
+	}
+	id := strings.TrimPrefix(strings.TrimSpace(sslRef), "#")
+	if id == "" {
+		return opts, nil
+	}
+	c, found := core.connections[id]
+	if !found {
+		return nil, fmt.Errorf("connection %q not found in dil.core.connections", id)
+	}
+	if c.typed() || !strings.EqualFold(strings.TrimSpace(c.Type), "mutualssl") {
+		return nil, fmt.Errorf("connection %q is %s; MutualSSL requires a mutualssl connection", id, c.Type)
+	}
+	cert, _ := c.Keys["certificate"].(string)
+	if strings.TrimSpace(cert) == "" {
+		return nil, fmt.Errorf("connection %q: mutualssl connection requires keys.certificate", id)
+	}
+	out := maps.Clone(opts)
+	delete(out, "sslContextParameters")
+	if _, set := out["clientIdentity"]; !set {
+		out["clientIdentity"] = cert
+	}
+	if _, set := out["clientIdentityPassword"]; !set {
+		if pw, ok := c.Keys["password"].(string); ok {
+			out["clientIdentityPassword"] = pw
+		}
+	}
+	return out, nil
+}
+
+// aiConnectionSpec returns the option name and legacy dil.core.connections type
+// for an AI step scheme.
+func aiConnectionSpec(scheme string) (optName, connType string, ok bool) {
+	switch scheme {
+	case "langchain4jchat":
+		return "chatModel", "langchain4jchat", true
+	case "langchain4jagent":
+		return "agent", "langchain4jagent", true
+	case "springaichat":
+		return "chatModel", "springai", true
+	}
+	return "", "", false
+}
+
+// resolveAIConnection resolves legacy dil.core.connections entries of type
+// langchain4jchat, langchain4jagent, and springai referenced by options.chatModel
+// or options.agent into plain step options, preserving ENC(...) values for the
+// step registry to decrypt.
+func resolveAIConnection(scheme string, opts map[string]any, core coreRefs) (map[string]any, error) {
+	refOpt, wantType, ok := aiConnectionSpec(scheme)
+	if !ok {
+		return opts, nil
+	}
+	raw, has := opts[refOpt]
+	if !has {
+		return opts, nil
+	}
+	ref, ok := raw.(string)
+	if !ok {
+		return nil, fmt.Errorf("option %s must be a string", refOpt)
+	}
+	id := strings.TrimPrefix(strings.TrimSpace(ref), "#")
+	out := maps.Clone(opts)
+	delete(out, refOpt)
+	if id == "" {
+		return out, nil
+	}
+	c, found := core.connections[id]
+	if !found {
+		return nil, fmt.Errorf("connection %q not found in dil.core.connections", id)
+	}
+	if c.typed() || !strings.EqualFold(strings.TrimSpace(c.Type), wantType) {
+		return nil, fmt.Errorf("connection %q is %s; %s requires a %s connection", id, c.Type, scheme, wantType)
+	}
+	setIfUnset := func(opt string, v any) {
+		if _, exists := out[opt]; !exists && v != nil {
+			out[opt] = v
+		}
+	}
+	for k, v := range c.Keys {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "apikey":
+			setIfUnset("apiKey", v)
+		case "modelname", "model":
+			setIfUnset("model", v)
+		case "temperature":
+			setIfUnset("temperature", v)
+		case "timeout":
+			setIfUnset("timeout", v)
+		case "baseurl":
+			setIfUnset("baseUrl", v)
+		case "websearchapikey":
+			if scheme == "langchain4jagent" {
+				setIfUnset("websearchapikey", v)
+			}
+		}
+	}
+	return out, nil
 }
 
 // sqlKeys are the fields of a typed sql connection that make the option
@@ -253,7 +450,7 @@ func resolveDataSource(opts map[string]any, core coreRefs) (map[string]any, *ste
 			return opts, nil, nil
 		}
 		if c, ok := core.connections[ref]; !ok || !c.typed() {
-			return resolveConnection("", opts, core) // the same errors as other steps
+			return resolveConnection("", "", opts, core) // the same errors as other steps
 		}
 		id = ref
 	}

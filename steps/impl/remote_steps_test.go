@@ -721,3 +721,85 @@ func TestRemoteFilePath(t *testing.T) {
 		}
 	})
 }
+
+func TestRemoteDynamicURIAndOptions(t *testing.T) {
+	forEachProtocol(t, func(t *testing.T, e remoteEnv) {
+		ctx := context.Background()
+		hostPort, sharePrefix, hasShare := strings.Cut(strings.TrimPrefix(e.host, "//"), "/")
+		host, port, _ := strings.Cut(hostPort, ":")
+		// Polling sources still reject ${...} in the URI.
+		wantInvalid(t, stepdef.Source, e.scheme+":${header.host}:${header.port}/in", e.opts(nil), "not supported")
+
+		// Dynamic sink URI, userName, fileName, and charset.
+		extra := map[string]any{
+			"userName": "${header.user}",
+			"fileName": "${header.fname}",
+			"charset":  "${header.cs}",
+		}
+		if e.scheme != "smb" {
+			extra["fileType"] = "text"
+		}
+		sinkOpts := e.opts(extra)
+		sink := mustProcessor(t, stepdef.Sink, e.scheme+"://${header.host}:${header.port}/${header.dir}", sinkOpts).(stepdef.SinkProcessor)
+		dir := "dyn/out"
+		if hasShare {
+			dir = sharePrefix + `\dyn\out` // also exercise Windows backslash normalization on SMB
+		}
+		m := message.New("café")
+		m["host"] = host
+		m["port"] = port
+		m["dir"] = dir
+		m["user"] = e.opts(nil)["userName"]
+		m["fname"] = "written.txt"
+		m["cs"] = "ISO-8859-1"
+		if err := sink.Consume(ctx, m); err != nil {
+			t.Fatalf("dynamic sink: %v", err)
+		}
+		if got := read(t, e.local("dyn/out/written.txt")); got != "caf\xe9" {
+			t.Errorf("written = %q, want latin-1 café", got)
+		}
+
+		// Capability guard refuses an ungranted dynamic remote host before dialing.
+		deniedCtx := guarded(t, map[string][]string{stepdef.NetConnect: {"allowed.example.com:22"}})
+		var ce *stepdef.CapabilityError
+		if err := sink.Consume(deniedCtx, m); !errors.As(err, &ce) || ce.Kind != stepdef.NetConnect || ce.Target != hostPort {
+			t.Errorf("guard: err = %v, want *CapabilityError for %s", err, hostPort)
+		}
+
+		// Dynamic enrich URI, fileName, charset, and compatibility delay option.
+		enrichOpts := e.opts(map[string]any{
+			"fileName": "${header.fname}",
+			"charset":  "${header.cs}",
+			"move":     "",
+			"delay":    "1000",
+		})
+		enricher := mustProcessor(t, stepdef.Action, e.scheme+"enrich://${header.host}:${header.port}/${header.dir}", enrichOpts).(stepdef.ActionProcessor)
+		out, err := enricher.Process(ctx, m.Copy())
+		if err != nil {
+			t.Fatalf("dynamic enrich: %v", err)
+		}
+		if out[message.Body] != "café" || out[FileName] != "written.txt" {
+			t.Errorf("dynamic enrich: body=%q file=%v", out[message.Body], out[FileName])
+		}
+	})
+}
+
+func TestSFTPPrivateKeyURIInlinePEM(t *testing.T) {
+	s := newFakeSFTP(t)
+	keyPath := s.clientKeyFile(t, "")
+	pemBytes, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, s.root+"/in/k.txt", "key-ok")
+	p := mustProcessor(t, stepdef.Action, "sftpenrich:"+s.addr+"/in", map[string]any{
+		"userName":              s.user,
+		"privateKeyUri":         string(pemBytes),
+		"strictHostKeyChecking": false,
+		"move":                  "",
+	}).(stepdef.ActionProcessor)
+	out, err := p.Process(context.Background(), message.New("req"))
+	if err != nil || out[message.Body] != "key-ok" {
+		t.Fatalf("inline privateKeyUri: body=%v err=%v", out[message.Body], err)
+	}
+}

@@ -3,6 +3,7 @@ package impl
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -45,43 +46,42 @@ func rawOpt(p stepdef.Params, name string) string {
 	return unRaw(s)
 }
 
-// remoteTarget is the server and directory a step works on.
+// remoteTarget is the server and directory a step works on. When dynamic is
+// non-nil (only on non-source steps whose path or userName holds ${...}), each
+// message resolves its own address and dials a transient connection.
 type remoteTarget struct {
 	scheme, host string
 	dir          string
 	conn         *remoteConn
+	dynamic      *remoteDynamic
 }
 
-func newRemoteTarget(proto remoteProtocol, p stepdef.Params) (*remoteTarget, error) {
+type remoteDynamic struct {
+	proto        remoteProtocol
+	port         string
+	rawURI       string
+	pathExpr     *expression
+	userName     string
+	userNameExpr *expression
+	password     string
+	timeout      time.Duration
+	roots        *x509.CertPool
+	implicit     bool
+	domain       string
+	ssh          sshSettings
+}
+
+func newRemoteTarget(proto remoteProtocol, p stepdef.Params, allowDynamic bool) (*remoteTarget, error) {
 	port := proto.port
 	if proto.scheme == "ftps" && p["implicit"] == true {
 		port = "990"
 	}
-	uri := p["path"].(string)
-	if proto.scheme == "smb" {
-		uri = strings.ReplaceAll(uri, `\`, "/") // Windows paths
-	}
-	if strings.Contains(uri, "${") {
-		return nil, fmt.Errorf("uri: %q: ${...} in the address is not supported; the address of a step is fixed when the flow is built", uri)
-	}
-	u, err := parseRemoteURI(uri, port)
-	if err != nil {
-		return nil, fmt.Errorf("uri: %w", err)
-	}
-	share := ""
-	if proto.scheme == "smb" {
-		// The first part of the path is the share; the rest is below it.
-		share, u.dir, _ = strings.Cut(strings.Trim(u.dir, "/"), "/")
-		if share == "" || share == "." { // no directory is "."
-			share = ""
-			return nil, fmt.Errorf("uri: want smb://[user@]host[:port]/<share>[/<directory>]; the first part of the path is the share")
-		}
-	}
-	user := rawOpt(p, "userName")
-	if user == "" {
-		user = u.user
+	rawURI := p["path"].(string)
+	if !allowDynamic && strings.Contains(rawURI, "${") {
+		return nil, fmt.Errorf("uri: %q: ${...} in the address is not supported; the address of a step is fixed when the flow is built", rawURI)
 	}
 	password := rawOpt(p, "password")
+	var err error
 	if _, given := p["password"]; !given {
 		if password, _, err = environmentSecret("DIF_" + strings.ToUpper(proto.scheme) + "_PASSWORD"); err != nil {
 			return nil, err
@@ -89,51 +89,30 @@ func newRemoteTarget(proto remoteProtocol, p stepdef.Params) (*remoteTarget, err
 	}
 	timeout := time.Duration(p["socketTimeout"].(int)) * time.Millisecond
 
-	t := &remoteTarget{scheme: proto.scheme, host: u.host, dir: u.dir}
-	var dial func(ctx context.Context) (remoteFS, error)
+	var (
+		roots    *x509.CertPool
+		implicit bool
+		domain   string
+		sshCfg   sshSettings
+	)
 	switch proto.scheme {
 	case "ftp", "ftps":
 		if p["passiveMode"] == false {
 			return nil, fmt.Errorf("option passiveMode: active mode is not supported")
 		}
-		var secure *ftpTLS
 		if proto.scheme == "ftps" {
-			roots, err := outboundRoots(p)
-			if err != nil {
+			if roots, err = outboundRoots(p); err != nil {
 				return nil, err
 			}
-			secure = &ftpTLS{
-				config: &tls.Config{
-					RootCAs: roots, MinVersion: tls.VersionTLS12, ServerName: u.host,
-					ClientSessionCache: tls.NewLRUClientSessionCache(4),
-				},
-				implicit: p["implicit"] == true,
-			}
+			implicit = p["implicit"] == true
 		} else if p["implicit"] == true {
 			return nil, fmt.Errorf("option implicit: ftp is plain text; use ftps")
 		}
-		dial = func(ctx context.Context) (remoteFS, error) {
-			c, err := dialFTP(ctx, u.addr(), user, password, timeout, secure)
-			if err != nil {
-				return nil, err
-			}
-			return c, nil
-		}
 	case "smb":
-		login := smbLogin{user: user, password: password}
-		if domain, name, ok := strings.Cut(user, `\`); ok { // DOMAIN\user
-			login.domain, login.user = domain, name
-		}
-		if d := rawOpt(p, "domain"); d != "" {
-			login.domain = d
-		}
-		if login.user == "" {
-			return nil, fmt.Errorf("option userName: required for smb; or give it in the URI: smb://user@host/share")
-		}
-		dial = func(ctx context.Context) (remoteFS, error) { return smbDial(ctx, u.addr(), share, login, timeout) }
+		domain = rawOpt(p, "domain")
 	case "sftp":
-		s := sshSettings{
-			user: user, password: password, timeout: timeout,
+		sshCfg = sshSettings{
+			password: password, timeout: timeout,
 			knownHosts: rawOpt(p, "knownHostsFile"), strict: p["strictHostKeyChecking"].(bool),
 		}
 		if key := rawOpt(p, "privateKey"); key != "" {
@@ -141,23 +120,68 @@ func newRemoteTarget(proto remoteProtocol, p stepdef.Params) (*remoteTarget, err
 			if err != nil {
 				return nil, err
 			}
-			if s.signer, err = loadSigner(key, passphrase); err != nil {
+			if sshCfg.signer, err = loadSigner(key, passphrase); err != nil {
 				return nil, fmt.Errorf("option privateKey: %w", err)
 			}
-		}
-		if user == "" {
-			return nil, fmt.Errorf("option userName: required for sftp")
-		}
-		if password == "" && s.signer == nil {
-			return nil, fmt.Errorf("option password or privateKey: sftp needs one; or set DIF_SFTP_PASSWORD")
-		}
-		dial = func(ctx context.Context) (remoteFS, error) {
-			c, err := dialSFTP(ctx, u.addr(), s)
+		} else if keyURI := rawOpt(p, "privateKeyUri"); keyURI != "" {
+			passphrase, err := optionOrEnv(p, "privateKeyPassphrase", "DIF_SFTP_PRIVATE_KEY_PASSPHRASE")
 			if err != nil {
 				return nil, err
 			}
-			return c, nil
+			if sshCfg.signer, err = loadSigner(keyURI, passphrase); err != nil {
+				return nil, fmt.Errorf("option privateKeyUri: %w", err)
+			}
 		}
+		if password == "" && sshCfg.signer == nil {
+			return nil, fmt.Errorf("option password or privateKey: sftp needs one; or set DIF_SFTP_PASSWORD")
+		}
+	}
+
+	userOpt := rawOpt(p, "userName")
+	var pathExpr, userNameExpr *expression
+	if allowDynamic && strings.Contains(rawURI, "${") {
+		x, err := compileExpressionIn(flowOf(p), "simple", rawURI)
+		if err != nil {
+			return nil, fmt.Errorf("uri: %w", err)
+		}
+		pathExpr = &x
+	}
+	if allowDynamic && strings.Contains(userOpt, "${") {
+		x, err := compileExpressionIn(flowOf(p), "simple", userOpt)
+		if err != nil {
+			return nil, fmt.Errorf("option userName: %w", err)
+		}
+		userNameExpr = &x
+	}
+
+	if pathExpr != nil || userNameExpr != nil {
+		if pathExpr == nil {
+			if _, _, err := parseRemoteTargetURI(proto, rawURI, port); err != nil {
+				return nil, err
+			}
+		}
+		return &remoteTarget{
+			scheme: proto.scheme,
+			dynamic: &remoteDynamic{
+				proto: proto, port: port, rawURI: rawURI, pathExpr: pathExpr,
+				userName: userOpt, userNameExpr: userNameExpr, password: password,
+				timeout: timeout, roots: roots, implicit: implicit, domain: domain, ssh: sshCfg,
+			},
+		}, nil
+	}
+
+	u, share, err := parseRemoteTargetURI(proto, rawURI, port)
+	if err != nil {
+		return nil, err
+	}
+	user := userOpt
+	if user == "" {
+		user = u.user
+	}
+	t := &remoteTarget{scheme: proto.scheme, host: u.host, dir: u.dir}
+	dial, err := makeRemoteDialer(proto, u, share, user, password, timeout, roots, implicit, domain, sshCfg)
+	if err != nil {
+		return nil, err
 	}
 	t.conn = &remoteConn{keep: !p["disconnect"].(bool), dial: func(ctx context.Context) (remoteFS, error) {
 		if err := stepdef.Permit(ctx, stepdef.NetConnect, u.addr()); err != nil {
@@ -172,18 +196,125 @@ func newRemoteTarget(proto remoteProtocol, p stepdef.Params) (*remoteTarget, err
 	return t, nil
 }
 
-// remoteFiles are the options that select files and read them.
-type remoteFiles struct {
-	sel        remoteSelect
-	binary     bool
-	cs         charset
-	del        bool
-	move       string
-	changed    bool // readLock changed
-	autoCreate bool
+func parseRemoteTargetURI(proto remoteProtocol, rawURI, port string) (remoteURI, string, error) {
+	uri := rawURI
+	if proto.scheme == "smb" {
+		uri = strings.ReplaceAll(uri, `\`, "/") // Windows paths
+	}
+	u, err := parseRemoteURI(uri, port)
+	if err != nil {
+		return u, "", fmt.Errorf("uri: %w", err)
+	}
+	share := ""
+	if proto.scheme == "smb" {
+		// The first part of the path is the share; the rest is below it.
+		share, u.dir, _ = strings.Cut(strings.Trim(u.dir, "/"), "/")
+		if share == "" || share == "." { // no directory is "."
+			return u, "", fmt.Errorf("uri: want smb://[user@]host[:port]/<share>[/<directory>]; the first part of the path is the share")
+		}
+	}
+	return u, share, nil
 }
 
-func newRemoteFiles(t *remoteTarget, p stepdef.Params) (remoteFiles, error) {
+func makeRemoteDialer(proto remoteProtocol, u remoteURI, share, user, password string, timeout time.Duration, roots *x509.CertPool, implicit bool, domain string, sshCfg sshSettings) (func(context.Context) (remoteFS, error), error) {
+	switch proto.scheme {
+	case "ftp", "ftps":
+		var secure *ftpTLS
+		if proto.scheme == "ftps" {
+			secure = &ftpTLS{
+				config: &tls.Config{
+					RootCAs: roots, MinVersion: tls.VersionTLS12, ServerName: u.host,
+					ClientSessionCache: tls.NewLRUClientSessionCache(4),
+				},
+				implicit: implicit,
+			}
+		}
+		return func(ctx context.Context) (remoteFS, error) {
+			return dialFTP(ctx, u.addr(), user, password, timeout, secure)
+		}, nil
+	case "smb":
+		login := smbLogin{user: user, password: password}
+		if d, name, ok := strings.Cut(user, `\`); ok { // DOMAIN\user
+			login.domain, login.user = d, name
+		}
+		if domain != "" {
+			login.domain = domain
+		}
+		if login.user == "" {
+			return nil, fmt.Errorf("option userName: required for smb; or give it in the URI: smb://user@host/share")
+		}
+		return func(ctx context.Context) (remoteFS, error) { return smbDial(ctx, u.addr(), share, login, timeout) }, nil
+	case "sftp":
+		s := sshCfg
+		s.user = user
+		if s.user == "" {
+			return nil, fmt.Errorf("option userName: required for sftp")
+		}
+		return func(ctx context.Context) (remoteFS, error) {
+			return dialSFTP(ctx, u.addr(), s)
+		}, nil
+	}
+	return nil, fmt.Errorf("unsupported scheme %q", proto.scheme)
+}
+
+// with runs f on a connection for m. For a static target it uses the step's
+// remoteConn; for a dynamic target it resolves the URI and user from m, checks
+// the capability guard before dialing, and closes the transient connection.
+func (t *remoteTarget) with(ctx context.Context, m message.Message, f func(host, dir string, rfs remoteFS) error) error {
+	if t.dynamic == nil {
+		return t.conn.with(ctx, func(rfs remoteFS) error { return f(t.host, t.dir, rfs) })
+	}
+	d := t.dynamic
+	uri := d.rawURI
+	if d.pathExpr != nil {
+		var err error
+		if uri, err = d.pathExpr.eval(m, ctx); err != nil {
+			return fmt.Errorf("uri: %w", err)
+		}
+	}
+	u, share, err := parseRemoteTargetURI(d.proto, uri, d.port)
+	if err != nil {
+		return err
+	}
+	user := d.userName
+	if d.userNameExpr != nil {
+		if user, err = d.userNameExpr.eval(m, ctx); err != nil {
+			return fmt.Errorf("option userName: %w", err)
+		}
+	}
+	if user == "" {
+		user = u.user
+	}
+	dial, err := makeRemoteDialer(d.proto, u, share, user, d.password, d.timeout, d.roots, d.implicit, d.domain, d.ssh)
+	if err != nil {
+		return err
+	}
+	if err := stepdef.Permit(ctx, stepdef.NetConnect, u.addr()); err != nil {
+		return err
+	}
+	rfs, err := dial(ctx)
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", d.proto.scheme, u.host, err)
+	}
+	stop := context.AfterFunc(ctx, func() { rfs.close() })
+	defer func() { stop(); rfs.close() }()
+	return f(u.host, u.dir, rfs)
+}
+
+// remoteFiles are the options that select files and read them.
+type remoteFiles struct {
+	sel          remoteSelect
+	fileNameExpr *expression
+	binary       bool
+	cs           charset
+	csExpr       *expression
+	del          bool
+	move         string
+	changed      bool // readLock changed
+	autoCreate   bool
+}
+
+func newRemoteFiles(t *remoteTarget, p stepdef.Params, allowDynamic bool) (remoteFiles, error) {
 	f := remoteFiles{
 		sel: remoteSelect{
 			dir: t.dir, fileName: rawOpt(p, "fileName"), recursive: p["recursive"].(bool), sortBy: p["sortBy"].(string),
@@ -196,7 +327,13 @@ func newRemoteFiles(t *remoteTarget, p stepdef.Params) (remoteFiles, error) {
 		autoCreate: p["autoCreate"].(bool),
 	}
 	var err error
-	if f.cs, err = parseCharset(p["charset"].(string)); err != nil {
+	if csStr := p["charset"].(string); allowDynamic && strings.Contains(csStr, "${") {
+		x, err := compileExpressionIn(flowOf(p), "simple", csStr)
+		if err != nil {
+			return f, fmt.Errorf("option charset: %w", err)
+		}
+		f.csExpr = &x
+	} else if f.cs, err = parseCharset(csStr); err != nil {
 		return f, fmt.Errorf("option charset: %w", err)
 	}
 	for opt, re := range map[string]**regexp.Regexp{"include": &f.sel.include, "exclude": &f.sel.exclude} {
@@ -209,6 +346,13 @@ func newRemoteFiles(t *remoteTarget, p stepdef.Params) (remoteFiles, error) {
 	if f.sel.fileName != "" && (f.sel.include != nil || f.sel.exclude != nil) {
 		return f, fmt.Errorf("option fileName: cannot be used with include or exclude")
 	}
+	if allowDynamic && strings.Contains(f.sel.fileName, "${") {
+		x, err := compileExpressionIn(flowOf(p), "simple", f.sel.fileName)
+		if err != nil {
+			return f, fmt.Errorf("option fileName: %w", err)
+		}
+		f.fileNameExpr = &x
+	}
 	return f, nil
 }
 
@@ -219,16 +363,20 @@ func (f remoteFiles) skipFolder(folder string) {
 	}
 }
 
-func (f remoteFiles) body(data []byte) any {
+func (f remoteFiles) bodyWith(data []byte, cs charset) any {
 	if f.binary {
 		return data
 	}
-	return f.cs.text(data)
+	return cs.text(data)
 }
 
 // fill sets the body of m to the content of a file, and its name.
 func (f remoteFiles) fill(m message.Message, e remoteEntry, data []byte) {
-	m[message.Body] = f.body(data)
+	f.fillWith(m, e, data, f.cs)
+}
+
+func (f remoteFiles) fillWith(m message.Message, e remoteEntry, data []byte, cs charset) {
+	m[message.Body] = f.bodyWith(data, cs)
 	m[FileName] = e.rel
 	setContentType(m, e.rel)
 }
@@ -254,11 +402,11 @@ type remoteSource struct {
 
 func newRemoteSource(proto remoteProtocol) func(string, stepdef.Params) (stepdef.Processor, error) {
 	return func(_ string, p stepdef.Params) (stepdef.Processor, error) {
-		t, err := newRemoteTarget(proto, p)
+		t, err := newRemoteTarget(proto, p, false)
 		if err != nil {
 			return nil, err
 		}
-		files, err := newRemoteFiles(t, p)
+		files, err := newRemoteFiles(t, p, false)
 		if err != nil {
 			return nil, err
 		}
@@ -421,17 +569,19 @@ func (s *remoteSource) finish(ctx context.Context, e remoteEntry, outcome error)
 
 // remoteSink writes the body to a file.
 type remoteSink struct {
-	t          *remoteTarget
-	fileName   string
-	binary     bool
-	cs         charset
-	autoCreate bool
-	fileExist  string // Override, Append, Fail or Ignore
+	t            *remoteTarget
+	fileName     string
+	fileNameExpr *expression
+	binary       bool
+	cs           charset
+	csExpr       *expression
+	autoCreate   bool
+	fileExist    string // Override, Append, Fail or Ignore
 }
 
 func newRemoteSink(proto remoteProtocol) func(string, stepdef.Params) (stepdef.Processor, error) {
 	return func(_ string, p stepdef.Params) (stepdef.Processor, error) {
-		t, err := newRemoteTarget(proto, p)
+		t, err := newRemoteTarget(proto, p, true)
 		if err != nil {
 			return nil, err
 		}
@@ -439,10 +589,22 @@ func newRemoteSink(proto remoteProtocol) func(string, stepdef.Params) (stepdef.P
 			t: t, fileName: rawOpt(p, "fileName"), binary: p["binary"].(bool),
 			autoCreate: p["autoCreate"].(bool), fileExist: p["fileExist"].(string),
 		}
-		if s.fileName != "" && !validRemoteName(s.fileName) {
+		if strings.Contains(s.fileName, "${") {
+			x, err := compileExpressionIn(flowOf(p), "simple", s.fileName)
+			if err != nil {
+				return nil, fmt.Errorf("option fileName: %w", err)
+			}
+			s.fileNameExpr = &x
+		} else if s.fileName != "" && !validRemoteName(s.fileName) {
 			return nil, fmt.Errorf("option fileName: %q is not a name below the directory", s.fileName)
 		}
-		if s.cs, err = parseCharset(p["charset"].(string)); err != nil {
+		if csStr := p["charset"].(string); strings.Contains(csStr, "${") {
+			x, err := compileExpressionIn(flowOf(p), "simple", csStr)
+			if err != nil {
+				return nil, fmt.Errorf("option charset: %w", err)
+			}
+			s.csExpr = &x
+		} else if s.cs, err = parseCharset(csStr); err != nil {
 			return nil, fmt.Errorf("option charset: %w", err)
 		}
 		return s, nil
@@ -453,6 +615,12 @@ func newRemoteSink(proto remoteProtocol) func(string, stepdef.Params) (stepdef.P
 // file.name (or CamelFileName), else the trace id.
 func (s *remoteSink) Consume(ctx context.Context, m message.Message) error {
 	name := s.fileName
+	if s.fileNameExpr != nil {
+		var err error
+		if name, err = s.fileNameExpr.eval(m, ctx); err != nil {
+			return fmt.Errorf("%s: option fileName: %w", s.t.scheme, err)
+		}
+	}
 	for _, h := range []string{FileName, "CamelFileName", message.TraceID} {
 		if v, _ := m[h].(string); name == "" {
 			name = v
@@ -465,12 +633,23 @@ func (s *remoteSink) Consume(ctx context.Context, m message.Message) error {
 		return fmt.Errorf("%s: file name %q is not a name below the directory", s.t.scheme, name)
 	}
 
-	data := bytesOf(m[message.Body])
-	if _, isText := m[message.Body].(string); isText && !s.binary && s.cs != utf8Charset {
-		data = s.cs.encode(string(data))
+	cs := s.cs
+	if s.csExpr != nil {
+		csStr, err := s.csExpr.eval(m, ctx)
+		if err != nil {
+			return fmt.Errorf("%s: option charset: %w", s.t.scheme, err)
+		}
+		if cs, err = parseCharset(csStr); err != nil {
+			return fmt.Errorf("%s: option charset: %w", s.t.scheme, err)
+		}
 	}
-	file := path.Join(s.t.dir, name)
-	return s.t.conn.with(ctx, func(rfs remoteFS) error {
+
+	data := bytesOf(m[message.Body])
+	if _, isText := m[message.Body].(string); isText && !s.binary && cs != utf8Charset {
+		data = cs.encode(string(data))
+	}
+	return s.t.with(ctx, m, func(_ string, dir string, rfs remoteFS) error {
+		file := path.Join(dir, name)
 		if s.fileExist == "Fail" || s.fileExist == "Ignore" {
 			exists, err := rfs.exists(file)
 			if err != nil {
@@ -517,11 +696,11 @@ type remoteEnrich struct {
 
 func newRemoteEnrich(proto remoteProtocol) func(string, stepdef.Params) (stepdef.Processor, error) {
 	return func(_ string, p stepdef.Params) (stepdef.Processor, error) {
-		t, err := newRemoteTarget(proto, p)
+		t, err := newRemoteTarget(proto, p, true)
 		if err != nil {
 			return nil, err
 		}
-		files, err := newRemoteFiles(t, p)
+		files, err := newRemoteFiles(t, p, true)
 		if err != nil {
 			return nil, err
 		}
@@ -531,12 +710,34 @@ func newRemoteEnrich(proto remoteProtocol) func(string, stepdef.Params) (stepdef
 }
 
 func (a *remoteEnrich) Process(ctx context.Context, m message.Message) (message.Message, error) {
+	cs := a.cs
+	if a.csExpr != nil {
+		csStr, err := a.csExpr.eval(m, ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%s: option charset: %w", a.t.scheme, err)
+		}
+		if cs, err = parseCharset(csStr); err != nil {
+			return nil, fmt.Errorf("%s: option charset: %w", a.t.scheme, err)
+		}
+	}
+	sel := a.sel
+	if a.fileNameExpr != nil {
+		var err error
+		if sel.fileName, err = a.fileNameExpr.eval(m, ctx); err != nil {
+			return nil, fmt.Errorf("%s: option fileName: %w", a.t.scheme, err)
+		}
+	}
+
 	var (
-		picked *remoteEntry
-		data   []byte
+		picked   *remoteEntry
+		data     []byte
+		usedHost string
+		usedDir  string
 	)
-	err := a.t.conn.with(ctx, func(rfs remoteFS) error {
-		files, err := a.sel.candidates(rfs)
+	err := a.t.with(ctx, m, func(host, dir string, rfs remoteFS) error {
+		usedHost, usedDir = host, dir
+		sel.dir = dir
+		files, err := sel.candidates(rfs)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil // no directory holds no files
 		}
@@ -545,13 +746,13 @@ func (a *remoteEnrich) Process(ctx context.Context, m message.Message) (message.
 		}
 		for _, e := range files {
 			if a.changed {
-				if stable, err := a.stable(ctx, rfs, e); err != nil {
+				if stable, err := a.stable(ctx, rfs, sel, e); err != nil {
 					return err
 				} else if !stable {
 					continue
 				}
 			}
-			file := path.Join(a.sel.dir, e.rel)
+			file := path.Join(sel.dir, e.rel)
 			if data, err = rfs.read(file); err != nil {
 				return fmt.Errorf("%s: %w", e.rel, err)
 			}
@@ -560,7 +761,7 @@ func (a *remoteEnrich) Process(ctx context.Context, m message.Message) (message.
 			case a.del:
 				return rfs.remove(file)
 			case a.move != "":
-				return archive(rfs, file, moveTarget(a.sel.dir, a.move, e.rel))
+				return archive(rfs, file, moveTarget(sel.dir, a.move, e.rel))
 			}
 			return nil
 		}
@@ -571,22 +772,22 @@ func (a *remoteEnrich) Process(ctx context.Context, m message.Message) (message.
 	}
 	if picked == nil {
 		if a.abort {
-			return nil, fmt.Errorf("%s %s: no file found in %s", a.t.scheme, a.t.host, a.sel.dir)
+			return nil, fmt.Errorf("%s %s: no file found in %s", a.t.scheme, usedHost, usedDir)
 		}
 		return m, nil
 	}
-	a.fill(m, *picked, data)
+	a.fillWith(m, *picked, data, cs)
 	return m, nil
 }
 
 // stable reports whether the file is unchanged after remoteLockWait.
-func (a *remoteEnrich) stable(ctx context.Context, rfs remoteFS, e remoteEntry) (bool, error) {
+func (a *remoteEnrich) stable(ctx context.Context, rfs remoteFS, sel remoteSelect, e remoteEntry) (bool, error) {
 	select {
 	case <-ctx.Done():
 		return false, ctx.Err()
 	case <-time.After(remoteLockWait):
 	}
-	files, err := a.sel.candidates(rfs)
+	files, err := sel.candidates(rfs)
 	if err != nil {
 		return false, err
 	}

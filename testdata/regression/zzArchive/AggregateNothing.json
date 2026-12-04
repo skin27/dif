@@ -1,0 +1,112 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6ad7924e7830100011000491",
+						"name": "AggregateNothing",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "3fd7c2e9-5c3c-444c-8cfb-bf7af7de68bf",
+									"type": "source",
+									"uri": "repeater",
+									"options": {
+										"repeatCount": 1,
+										"period": 10000
+									},
+									"links": {
+										"link": {
+											"id": "965c8db1-54ff-463b-935b-dbdb5667c7f1",
+											"bound": "out",
+											"transport": "async"
+										}
+									}
+								},
+								{
+									"id": "965c8db1-54ff-463b-935b-dbdb5667c7f1",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "965c8db1-54ff-463b-935b-dbdb5667c7f1",
+												"bound": "in",
+												"transport": "async"
+											},
+											{
+												"id": "840eafb3-b7e2-4592-83fc-10b31405edd8",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "840eafb3-b7e2-4592-83fc-10b31405edd8",
+									"type": "action",
+									"uri": "aggregate",
+									"options": {
+										"aggregateType": "xml",
+										"completionSize": 2,
+										"completionTimeout": 25000
+									},
+									"links": {
+										"link": [
+											{
+												"id": "840eafb3-b7e2-4592-83fc-10b31405edd8",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "aacebb6a-05b2-411c-b840-e1be1094cf89",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "aacebb6a-05b2-411c-b840-e1be1094cf89",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "aacebb6a-05b2-411c-b840-e1be1094cf89",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "cd689b28-7ded-313b-9377-c9ad2da75b12",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 2
+						}
+					}
+				}
+			}
+		}
+	}
+}

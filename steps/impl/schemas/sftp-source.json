@@ -39,6 +39,12 @@
 			"type": "string",
 			"default": ""
 		},
+		"privateKeyUri": {
+			"title": "Private key URI",
+			"description": "Private key content (from a DIL resource ref:<name>) or file path to log in with",
+			"type": "string",
+			"default": ""
+		},
 		"privateKeyPassphrase": {
 			"title": "Key passphrase",
 			"description": "Passphrase of an encrypted private key; env DIF_SFTP_PRIVATE_KEY_PASSPHRASE (or its _FILE companion)",

@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/mail"
+	"net/netip"
+	"net/url"
 	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -34,11 +38,13 @@ type Schema struct {
 	minimum, maximum, exclusiveMinimum, exclusiveMaximum *float64
 	minLength, maxLength, minItems, maxItems             *int
 	pattern                                              *regexp.Regexp
+	format                                               string
 }
 
 var (
 	schemaIgnored = []string{"$schema", "$id", "$comment", "title", "description", "default", "examples"}
 	jsonTypes     = []string{"object", "array", "string", "number", "integer", "boolean", "null"}
+	jsonFormats   = []string{"date-time", "date", "time", "email", "uri", "uuid", "ipv4", "ipv6", "hostname"}
 )
 
 // Compile parses a JSON Schema document.
@@ -160,6 +166,15 @@ func (s *Schema) compileKeyword(k string, v any, at string) error {
 		if s.pattern, err = regexp.Compile(p); err != nil {
 			return fmt.Errorf("pattern: %w", err)
 		}
+	case "format":
+		f, ok := v.(string)
+		if !ok {
+			return fmt.Errorf("format must be a string")
+		}
+		if !slices.Contains(jsonFormats, f) {
+			return fmt.Errorf("format %q is not one of %s", f, strings.Join(jsonFormats, ", "))
+		}
+		s.format = f
 	default:
 		return fmt.Errorf("unsupported keyword %q", k)
 	}
@@ -235,6 +250,9 @@ func (s *Schema) Validate(v any, at string, problems *[]string) {
 		if s.pattern != nil && !s.pattern.MatchString(x) {
 			add("%s does not match %s", strconv.Quote(x), s.pattern)
 		}
+		if s.format != "" && !validFormat(s.format, x) {
+			add("%s is not a valid %s", strconv.Quote(x), s.format)
+		}
 	case []any:
 		if s.minItems != nil && len(x) < *s.minItems {
 			add("%d items, want at least %d", len(x), *s.minItems)
@@ -309,4 +327,127 @@ func pointer(at string) string {
 
 func escapePointer(name string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(name, "~", "~0"), "/", "~1")
+}
+
+// validFormat reports whether s satisfies the JSON Schema string format name.
+func validFormat(name, s string) bool {
+	switch name {
+	case "date-time":
+		return validDateTime(s)
+	case "date":
+		if len(s) != 10 {
+			return false
+		}
+		_, err := time.Parse("2006-01-02", s)
+		return err == nil
+	case "time":
+		return validTime(s)
+	case "email":
+		return validEmail(s)
+	case "uri":
+		return validURI(s)
+	case "uuid":
+		return validUUID(s)
+	case "ipv4":
+		a, err := netip.ParseAddr(s)
+		return err == nil && a.Is4()
+	case "ipv6":
+		a, err := netip.ParseAddr(s)
+		return err == nil && a.Is6() && a.Zone() == ""
+	case "hostname":
+		return validHostname(s)
+	}
+	return false
+}
+
+func validDateTime(s string) bool {
+	if len(s) < 20 {
+		return false
+	}
+	// RFC 3339 allows lowercase 't' and 'z'; Go's RFC3339Nano expects uppercase.
+	b := []byte(s)
+	if b[10] == 't' {
+		b[10] = 'T'
+	}
+	if b[len(b)-1] == 'z' {
+		b[len(b)-1] = 'Z'
+	}
+	_, err := time.Parse(time.RFC3339Nano, string(b))
+	return err == nil
+}
+
+func validTime(s string) bool {
+	if len(s) < 9 {
+		return false
+	}
+	b := []byte(s)
+	if b[len(b)-1] == 'z' {
+		b[len(b)-1] = 'Z'
+	}
+	_, err := time.Parse("15:04:05.999999999Z07:00", string(b))
+	return err == nil
+}
+
+func validEmail(s string) bool {
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return false
+	}
+	addr, err := mail.ParseAddress(s)
+	if err != nil || addr.Name != "" || addr.Address != s {
+		return false
+	}
+	local, domain, ok := strings.Cut(s, "@")
+	return ok && local != "" && domain != "" && !strings.Contains(domain, "@")
+}
+
+func validURI(s string) bool {
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return false
+	}
+	u, err := url.ParseRequestURI(s)
+	return err == nil && u.Scheme != ""
+}
+
+func validUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < 36; i++ {
+		c := s[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+			continue
+		}
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func validHostname(s string) bool {
+	if len(s) == 0 || len(s) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		if !isASCIIAlnum(label[0]) || !isASCIIAlnum(label[len(label)-1]) {
+			return false
+		}
+		for i := 1; i < len(label)-1; i++ {
+			c := label[i]
+			if !isASCIIAlnum(c) && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isASCIIAlnum(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }

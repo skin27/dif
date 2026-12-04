@@ -1,0 +1,135 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6b094ea0ccfcc189fef3916b",
+						"name": "Enrich_CDATA",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "e938f609-e334-4cc0-99c7-98e08051af15",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/Enrich_CDATA",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "21d636f7-d8c3-441f-bd9c-c905953ad80f",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "21d636f7-d8c3-441f-bd9c-c905953ad80f",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "<product>\n  <id>F002</id>\n  <naam>Mountainbike XTR</naam>\n  <prijs>1299.00</prijs>\n  <beschrijving><![CDATA[Robuuste mountainbike met full suspension, geschikt voor ruig terrein & <offroad> avonturen.]]></beschrijving>\n</product>"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "21d636f7-d8c3-441f-bd9c-c905953ad80f",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "8cd2f321-c5be-4e34-a90a-0a680b78b62d",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "8cd2f321-c5be-4e34-a90a-0a680b78b62d",
+									"type": "router",
+									"uri": "enrich",
+									"options": {
+										"enrichType": "xml",
+										"useErrorRoute": true
+									},
+									"links": {
+										"link": [
+											{
+												"id": "8cd2f321-c5be-4e34-a90a-0a680b78b62d",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "fab81989-1f71-434d-8393-1589ecee4474",
+												"bound": "out",
+												"transport": "sync"
+											},
+											{
+												"id": "83cf0a31-384a-4ec8-8c1b-05a97e395292",
+												"bound": "out",
+												"transport": "sync",
+												"rule": "enrich"
+											}
+										]
+									}
+								},
+								{
+									"id": "fab81989-1f71-434d-8393-1589ecee4474",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "fab81989-1f71-434d-8393-1589ecee4474",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "83cf0a31-384a-4ec8-8c1b-05a97e395292",
+									"type": "sink",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "<product>\n  <id>F002</id>\n  <naam>Mountainbike XTR</naam>\n  <prijs>1299.00</prijs>\n  <beschrijving><![CDATA[Robuuste mountainbike met full suspension, geschikt voor ruig terrein & <offroad> avonturen.]]></beschrijving>\n</product>"
+									},
+									"links": {
+										"link": {
+											"id": "83cf0a31-384a-4ec8-8c1b-05a97e395292",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "096bba43-d569-4fd2-9b59-3b96f998ad48",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 4
+						}
+					}
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,90 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6af73a98ddfa610016000371",
+						"name": "CB_SpringAI_Chat_draft",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "f60f5a65-b6c1-43f0-8887-a8e4b82e0459",
+									"type": "source",
+									"uri": "googledrive:1B2CExlqAfMJM2EhVXfpNDd675w-EmsQM",
+									"options": {
+										"accessToken": "ENC(ZGlmLXJlZ3Itc2FsdC0xNg==|ZGlmLXJlZ3ItaXYtMDAxNg==|Q4VTGi7fiR+UFayeEcTiUw==)",
+										"moveTo": "announced",
+										"initialDelay": 1000,
+										"delay": 1000,
+										"gSuiteFiles": "Ignore",
+										"flowId": "6af73a98ddfa610016000371",
+										"tenant": "regressiontests"
+									},
+									"links": {
+										"link": {
+											"id": "e614c247-d58f-4323-be23-f0fcd2dd007f",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "e614c247-d58f-4323-be23-f0fcd2dd007f",
+									"type": "action",
+									"uri": "setuuid",
+									"links": {
+										"link": [
+											{
+												"id": "e614c247-d58f-4323-be23-f0fcd2dd007f",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "5b1c0e41-4221-40ef-8ca2-546cddbe014c",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "5b1c0e41-4221-40ef-8ca2-546cddbe014c",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "5b1c0e41-4221-40ef-8ca2-546cddbe014c",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "514c6809-b816-4870-bf41-ebac04879077",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 3
+						}
+					}
+				}
+			}
+		}
+	}
+}

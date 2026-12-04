@@ -32,49 +32,50 @@ var (
 
 func init() {
 	simpleFuncs = map[string]funcDef{
-		"function":            namedFunction,
-		"capitalize":          unary(func(s string) any { return capitalizeAll(s) }),
-		"uppercase":           unary(func(s string) any { return strings.ToUpper(s) }),
-		"lowercase":           unary(func(s string) any { return strings.ToLower(s) }),
-		"trim":                unary(func(s string) any { return javaTrim(s) }),
-		"normalizeWhitespace": unary(func(s string) any { return strings.Join(strings.Fields(s), " ") }),
-		"quote":               unary(func(s string) any { return quoteText(s) }),
-		"unquote":             unary(func(s string) any { return stripQuotes(s) }),
-		"safeQuote":           safeQuote,
-		"length":              sizeOf(true),
-		"size":                sizeOf(false),
-		"val":                 val,
-		"pad":                 pad,
-		"concat":              concat,
-		"replace":             replace,
-		"substring":           substring,
-		"substringBefore":     substringAround("before"),
-		"substringAfter":      substringAround("after"),
-		"substringBetween":    substringBetween,
-		"contains":            containsFunc,
-		"sum":                 mathReduce("sum"),
-		"min":                 mathReduce("min"),
-		"max":                 mathReduce("max"),
-		"average":             mathReduce("average"),
-		"abs":                 mathUnary("abs"),
-		"ceil":                mathUnary("ceil"),
-		"floor":               mathUnary("floor"),
-		"join":                join,
-		"split":               split,
-		"distinct":            collection("distinct"),
-		"reverse":             collection("reverse"),
-		"sort":                sortFunc,
-		"range":               rangeFunc,
-		"hash":                hashFunc,
-		"empty":               emptyFunc,
-		"newEmpty":            emptyFunc,
-		"iif":                 iif,
-		"not":                 notFunc,
-		"isEmpty":             isEmptyFunc,
-		"isNumeric":           isNumericFunc,
-		"jsonpath":            jsonpathFunc,
-		"xpath":               xpathFunc,
-		"jq":                  jqFunc,
+		"function":                namedFunction,
+		"capitalize":              unary(func(s string) any { return capitalizeAll(s) }),
+		"uppercase":               unary(func(s string) any { return strings.ToUpper(s) }),
+		"lowercase":               unary(func(s string) any { return strings.ToLower(s) }),
+		"trim":                    unary(func(s string) any { return javaTrim(s) }),
+		"normalizeWhitespace":     unary(func(s string) any { return strings.Join(strings.Fields(s), " ") }),
+		"quote":                   unary(func(s string) any { return quoteText(s) }),
+		"unquote":                 unary(func(s string) any { return stripQuotes(s) }),
+		"safeQuote":               safeQuote,
+		"length":                  sizeOf(true),
+		"size":                    sizeOf(false),
+		"val":                     val,
+		"pad":                     pad,
+		"concat":                  concat,
+		"replace":                 replace,
+		"substring":               substring,
+		"substringBefore":         substringAround("before"),
+		"substringAfter":          substringAround("after"),
+		"substringBetween":        substringBetween,
+		"contains":                containsFunc,
+		"sum":                     mathReduce("sum"),
+		"min":                     mathReduce("min"),
+		"max":                     mathReduce("max"),
+		"average":                 mathReduce("average"),
+		"abs":                     mathUnary("abs"),
+		"ceil":                    mathUnary("ceil"),
+		"floor":                   mathUnary("floor"),
+		"join":                    join,
+		"split":                   split,
+		"distinct":                collection("distinct"),
+		"reverse":                 collection("reverse"),
+		"sort":                    sortFunc,
+		"range":                   rangeFunc,
+		"hash":                    hashFunc,
+		"empty":                   emptyFunc,
+		"newEmpty":                emptyFunc,
+		"iif":                     iif,
+		"not":                     notFunc,
+		"isEmpty":                 isEmptyFunc,
+		"isNumeric":               isNumericFunc,
+		"jsonpath":                jsonpathFunc,
+		"xpath":                   xpathFunc,
+		"jq":                      jqFunc,
+		"attachmentContentAsText": attachmentContentAsText,
 	}
 	simpleRefs = map[string]refDef{
 		"uuid": func(*compiler, *block) (evalFn, error) {
@@ -979,5 +980,29 @@ func xpathFunc(c *compiler, b *block, args string) (evalFn, error) {
 			return toBoolValue(v), nil
 		}
 		return nil, fmt.Errorf("xpath result type %q is not supported", typ)
+	}, nil
+}
+
+// attachmentContentAsText is ${attachmentContentAsText(name)}: returns the
+// content of the attachment named name (header attachment.<name>) as UTF-8
+// text, or nothing when that attachment is absent.
+func attachmentContentAsText(c *compiler, b *block, args string) (evalFn, error) {
+	if strings.TrimSpace(args) == "" {
+		return nil, fmt.Errorf("valid syntax: ${attachmentContentAsText(name)}")
+	}
+	name, err := c.template(b, removeQuotes(strings.TrimSpace(args)))
+	if err != nil {
+		return nil, err
+	}
+	return func(e *env) (any, error) {
+		n, ok, err := str(e, name)
+		if err != nil || !ok {
+			return nil, err
+		}
+		v, exists := e.m["attachment."+n]
+		if !exists || v == nil {
+			return nil, nil
+		}
+		return string(bytesOf(v)), nil
 	}, nil
 }

@@ -1,0 +1,67 @@
+{
+  "dil": {
+    "core": {
+      "messages": {
+        "message": {
+          "body": "Hello from DIF",
+          "name": "hello"
+        }
+      }
+    },
+    "integrations": {
+      "integration": {
+        "flows": {
+          "flow": {
+            "id": "hello",
+            "name": "hello",
+            "options": {
+              "tenant": "",
+              "environment": "",
+              "version": null
+            },
+            "steps": {
+              "step": [
+                {
+                  "id": "hello-source",
+                  "type": "source",
+                  "uri": "message:hello",
+                  "options": null,
+                  "links": {
+                    "link": [
+                      {
+                        "id": "hello-link",
+                        "bound": "out",
+                        "rule": "",
+                        "language": "",
+                        "expression": ""
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "hello-sink",
+                  "type": "sink",
+                  "uri": "log",
+                  "options": {
+                    "showBody": true
+                  },
+                  "links": {
+                    "link": [
+                      {
+                        "id": "hello-link",
+                        "bound": "in",
+                        "rule": "",
+                        "language": "",
+                        "expression": ""
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

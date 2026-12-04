@@ -1,0 +1,155 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6acf731625b1b6000c000002",
+						"name": "OutboundGoogleDriveDirectoryHeader",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "e45fa1b0-ed52-4a77-8ee7-0843261329d9",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/OutboundGoogleDriveDirectoryHeader",
+									"options": {
+										"preserveHttpHeaders": false,
+										"exchangePattern": "InOut",
+										"matchPrefix": false
+									},
+									"links": {
+										"link": {
+											"id": "b0d58b59-a752-474c-b2fc-788bc02d40a9",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "b0d58b59-a752-474c-b2fc-788bc02d40a9",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "Test\nhttps://next.dovetail.world\ntest\nRegression Tests\nOutboundGoogleDriveDirectoryHeader\n6acf731625b1b6000c000002"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "b0d58b59-a752-474c-b2fc-788bc02d40a9",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "c594347b-7079-4e65-aee3-72f8cb1bcf8e",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "c594347b-7079-4e65-aee3-72f8cb1bcf8e",
+									"type": "action",
+									"uri": "setheaders:message:c594347b-7079-4e65-aee3-72f8cb1bcf8e",
+									"links": {
+										"link": [
+											{
+												"id": "c594347b-7079-4e65-aee3-72f8cb1bcf8e",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "e9f12802-0409-4171-92c0-7fe6d3b19bba",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "e9f12802-0409-4171-92c0-7fe6d3b19bba",
+									"type": "action",
+									"uri": "googledrive:${header.DirectoryId}",
+									"options": {
+										"accessToken": "ENC(ZGlmLXJlZ3Itc2FsdC0xNg==|ZGlmLXJlZ3ItaXYtMDAxNg==|Q4VTGi7fiR+UFayeEcTiUw==)",
+										"flowId": "6acf731625b1b6000c000002",
+										"tenant": "regressiontests"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "e9f12802-0409-4171-92c0-7fe6d3b19bba",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "26da5680-9c45-45fd-98c7-ae2b90531541",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "26da5680-9c45-45fd-98c7-ae2b90531541",
+									"type": "sink",
+									"uri": "setbody",
+									"options": {
+										"language": "simple",
+										"expression": "${headers}"
+									},
+									"links": {
+										"link": {
+											"id": "26da5680-9c45-45fd-98c7-ae2b90531541",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "f21ace5d-48e2-4327-9b60-177a94d2d82f",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 4
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"messages": {
+				"message": {
+					"name": "c594347b-7079-4e65-aee3-72f8cb1bcf8e",
+					"headers": {
+						"header": [
+							{
+								"type": "header",
+								"language": "simple",
+								"name": "CamelFileName",
+								"value": "OutboundGoogleDriveDirectoryHeader.txt"
+							},
+							{
+								"type": "header",
+								"language": "simple",
+								"name": "DirectoryId",
+								"value": "1HYnwLTICJPLGbPL4AUcUJC-cRuGeTrG3"
+							}
+						]
+					}
+				}
+			}
+		}
+	}
+}

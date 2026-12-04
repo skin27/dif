@@ -1,9 +1,11 @@
 package impl
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log"
 	"strings"
 	"testing"
@@ -70,8 +72,8 @@ func TestEnrichOlderNames(t *testing.T) {
 	if out[message.Body] != "<a><b/></a>" {
 		t.Errorf("enrichMethod xml: body = %v", out[message.Body])
 	}
-	if _, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichMethod": "attachment"}, enrichLinks...); err == nil || !strings.Contains(err.Error(), `option enrichMethod: "attachment" is not one of`) {
-		t.Errorf("attachment: err = %v", err)
+	if _, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichMethod": "unknown"}, enrichLinks...); err == nil || !strings.Contains(err.Error(), `option enrichMethod: "unknown" is not one of`) {
+		t.Errorf("unknown: err = %v", err)
 	}
 }
 
@@ -95,6 +97,100 @@ func TestEnrichJSON(t *testing.T) {
 	out := enrich(t, map[string]any{"enrichType": "json"}, `{"a":1,"b":{"c":2}}`, stepdef.Outcome{Message: message.New(`{"b":[3],"d":"<x>"}`)})
 	if want := `{"a":1,"b":[3],"d":"<x>"}`; out[message.Body] != want {
 		t.Errorf("body = %v, want %s", out[message.Body], want)
+	}
+}
+
+func readZipEntries(t *testing.T, raw []byte) map[string]string {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("zip.NewReader: %v", err)
+	}
+	got := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[f.Name] = string(data)
+	}
+	return got
+}
+
+func TestEnrichZip(t *testing.T) {
+	// Starting from a non-zip body packages the original body as the first entry.
+	r, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichType": "zip"}, enrichLinks...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := message.New("first-content")
+	m[FileName] = "first.txt"
+	e1 := message.New("second-content")
+	e1["CamelFileName"] = "second.txt"
+	next, err := r.(stepdef.Gatherer).Gather(context.Background(), m, []stepdef.Outcome{{Message: e1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := next[0].Message
+	if out[message.ContentType] != "application/zip" {
+		t.Errorf("Content-Type = %v, want application/zip", out[message.ContentType])
+	}
+	entries := readZipEntries(t, out[message.Body].([]byte))
+	if len(entries) != 2 || entries["first.txt"] != "first-content" || entries["second.txt"] != "second-content" {
+		t.Errorf("entries after 1st zip enrich = %v", entries)
+	}
+
+	// Second zip enrich appends to the existing ZIP archive.
+	e2 := message.New("third-content")
+	e2[FileName] = "third.txt"
+	next, err = r.(stepdef.Gatherer).Gather(context.Background(), out, []stepdef.Outcome{{Message: e2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries = readZipEntries(t, next[0].Message[message.Body].([]byte))
+	if len(entries) != 3 || entries["first.txt"] != "first-content" || entries["second.txt"] != "second-content" || entries["third.txt"] != "third-content" {
+		t.Errorf("entries after 2nd zip enrich = %v", entries)
+	}
+}
+
+func TestEnrichAttachment(t *testing.T) {
+	// Named via attachmentName option.
+	e1 := message.New("<parts/>")
+	out := enrich(t, map[string]any{"enrichType": "attachment", "attachmentName": "parts.xml"}, "<brands/>", stepdef.Outcome{Message: e1})
+	if out[message.Body] != "<brands/>" {
+		t.Errorf("body changed: %v", out[message.Body])
+	}
+	if out["attachments"] != "parts.xml" || string(out["attachment.parts.xml"].([]byte)) != "<parts/>" {
+		t.Errorf("attachment headers = attachments:%v data:%q", out["attachments"], out["attachment.parts.xml"])
+	}
+
+	// Appending a second attachment preserves existing attachments; falls back to CamelFileName.
+	r, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichMethod": "attachment"}, enrichLinks...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e2 := message.New([]byte("%PDF-1.4"))
+	e2["CamelFileName"] = "doc.pdf"
+	next, err := r.(stepdef.Gatherer).Gather(context.Background(), out, []stepdef.Outcome{{Message: e2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out2 := next[0].Message
+	if out2["attachments"] != "parts.xml,doc.pdf" || string(out2["attachment.doc.pdf"].([]byte)) != "%PDF-1.4" {
+		t.Errorf("second attachment: attachments=%v doc.pdf=%q", out2["attachments"], out2["attachment.doc.pdf"])
+	}
+
+	// Dynamic attachmentName via ${...}.
+	e3 := message.New("dyn-body")
+	e3["docName"] = "report.txt"
+	out3 := enrich(t, map[string]any{"enrichType": "attachment", "attachmentName": "${header.docName}"}, "orig", stepdef.Outcome{Message: e3})
+	if out3["attachments"] != "report.txt" || string(out3["attachment.report.txt"].([]byte)) != "dyn-body" {
+		t.Errorf("dynamic attachment: %v", out3)
 	}
 }
 
@@ -143,7 +239,7 @@ func TestEnrichInvalid(t *testing.T) {
 			t.Errorf("links %v: err = %v", links, err)
 		}
 	}
-	if _, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichType": "attachment"}, enrichLinks...); err == nil || !strings.Contains(err.Error(), `option enrichType: "attachment" is not one of`) {
+	if _, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichType": "bogus"}, enrichLinks...); err == nil || !strings.Contains(err.Error(), `option enrichType: "bogus" is not one of`) {
 		t.Errorf("err = %v", err)
 	}
 }
