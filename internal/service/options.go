@@ -35,6 +35,10 @@ const Usage = `Usage: dif run [options]
   --install-dir PATH       Gateway mode: keep the installed flows in this
                            directory and install them again at startup; without
                            it installs live in memory only (run only)
+  --gateway-users PATH     Gateway mode: users file of GET /api/db/authenticate;
+                           without it that login always fails (run only)
+  --gateway-public PATTERN Gateway mode: a request that needs no token, as
+                           "METHOD /api/path" (repeatable; run only)
   --startup-timeout 30s    Total input loading and startup budget
   --shutdown-timeout 25s   Total drain and shutdown budget
   --fetch-timeout 10s      Per-document HTTP timeout
@@ -58,7 +62,11 @@ With --watch a change is validated first: a program that is not valid, not
 permitted or cannot be built is rejected and the running flows stay as they are;
 a valid one replaces all running flows in the same process. URLs are fetched once.
 With DIF_REPLAY_TOKEN (or DIF_REPLAY_TOKEN_FILE) in the environment the monitoring
-listener also takes POST /replay, with that token as a bearer token: dif replay.`
+listener also takes POST /replay, with that token as a bearer token: dif replay.
+The gateway login POST /api/authenticate takes DIF_GATEWAY_USERNAME (default
+admin) and DIF_GATEWAY_PASSWORD (without it that login always fails); tokens are
+signed with DIF_GATEWAY_SECRET (at least 32 bytes; without it a random key per
+process). Each also as a _FILE variable.`
 
 type Options struct {
 	MappingLimits   api.MappingLimits  `json:"mappingLimits,omitempty"`
@@ -90,6 +98,14 @@ type Options struct {
 	// file per flow; at startup they are installed and started again. Only
 	// with GatewayAddress; without it installs live in memory only.
 	InstallDir string `json:"installDir"`
+
+	// GatewayUsers is the users file of the database login of a gateway
+	// (GET /api/db/authenticate); without it that login always fails.
+	// GatewayPublic are the requests of the gateway that need no token, as
+	// http.ServeMux patterns with a method and a path under /api/. Both only
+	// with GatewayAddress.
+	GatewayUsers  string   `json:"gatewayUsers"`
+	GatewayPublic []string `json:"gatewayPublic"`
 
 	// Permissions are the capabilities granted to the program, by kind; when
 	// present (even empty), or with Sandbox, everything else is denied.
@@ -213,7 +229,11 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		}
 		o.Configured = true
 	}
-	for name, dst := range map[string]*[]string{"DIF_FILES": &o.Files, "DIF_DIRS": &o.Dirs, "DIF_URLS": &o.URLs} {
+	lists := map[string]*[]string{"DIF_FILES": &o.Files, "DIF_DIRS": &o.Dirs, "DIF_URLS": &o.URLs}
+	if !validation {
+		lists["DIF_GATEWAY_PUBLIC"] = &o.GatewayPublic
+	}
+	for name, dst := range lists {
 		if value := getenv(name); value != "" {
 			if err := json.Unmarshal([]byte(value), dst); err != nil {
 				return o, fmt.Errorf("%s must be a JSON string array", name)
@@ -249,9 +269,12 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		if value := getenv("DIF_INSTALL_DIR"); value != "" {
 			o.InstallDir = value
 		}
+		if value := getenv("DIF_GATEWAY_USERS"); value != "" {
+			o.GatewayUsers = value
+		}
 	} else {
 		// validate has no gateway mode, whatever a shared configuration says.
-		o.GatewayAddress, o.InstallDir = "", ""
+		o.GatewayAddress, o.InstallDir, o.GatewayUsers, o.GatewayPublic = "", "", "", nil
 	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -273,6 +296,8 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		fs.StringVar(&o.WatchInterval, "watch-interval", o.WatchInterval, "duration")
 		fs.StringVar(&o.GatewayAddress, "gateway-address", o.GatewayAddress, "address")
 		fs.StringVar(&o.InstallDir, "install-dir", o.InstallDir, "directory")
+		fs.StringVar(&o.GatewayUsers, "gateway-users", o.GatewayUsers, "file")
+		fs.Var(&listFlag{values: &o.GatewayPublic}, "gateway-public", "pattern")
 	}
 	fs.BoolVar(&o.Sandbox, "sandbox", o.Sandbox, "sandbox")
 	for name, kind := range allowFlags {
@@ -332,6 +357,17 @@ func (o Options) Validate() error {
 		}
 		if o.GatewayAddress == "" {
 			return errors.New("install-dir requires gateway-address: only a gateway installs flows")
+		}
+	}
+	if o.GatewayUsers != "" || len(o.GatewayPublic) > 0 {
+		if o.GatewayAddress == "" {
+			return errors.New("gateway-users and gateway-public require gateway-address: only a gateway has logins")
+		}
+		if o.GatewayUsers != "" && strings.TrimSpace(o.GatewayUsers) == "" {
+			return errors.New("gateway-users must not be blank")
+		}
+		if _, err := gatewayPublicMux(o.GatewayPublic); err != nil {
+			return err
 		}
 	}
 	if o.GatewayAddress != "" {
