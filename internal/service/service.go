@@ -81,18 +81,25 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		return stompErr
 	}
 	gateway := s.options.GatewayAddress != ""
+	var store InstallStore
+	if gateway && s.options.InstallDir != "" {
+		var storeErr error
+		if store, storeErr = OpenInstallDir(s.options.InstallDir); storeErr != nil {
+			return storeErr
+		}
+	}
 	s.mu.Lock()
 	s.runtime = runtime
 	s.stomp = stompServer
 	s.policy = policy
 	s.replayToken = token
 	if gateway {
-		s.flows = newFlows(s, runtime, policy)
+		s.flows = newFlows(s, runtime, policy, store)
 	}
 	s.mu.Unlock()
 	if gateway {
 		defer s.flows.end()
-		s.logger.Info("gateway mode: the service starts without flows and takes them only from installs", "gateway_address", s.options.GatewayAddress)
+		s.logger.Info("gateway mode: the service starts without flows and takes them only from installs", "gateway_address", s.options.GatewayAddress, "install_dir", s.options.InstallDir)
 	}
 	if token != "" {
 		switch {
@@ -172,6 +179,12 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		err = startup.Err()
 	}
 	cancel()
+	if err == nil && gateway {
+		// The stored flows come back before the service is ready and clients
+		// connect, as the flows of a program start; each within a startup
+		// budget of its own, so that one does not keep the others out.
+		err = s.flows.restore(ctx)
+	}
 	if err == nil && stompServer != nil {
 		err = s.startSTOMP(stompServer)
 	}

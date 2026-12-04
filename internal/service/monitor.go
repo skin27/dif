@@ -95,7 +95,8 @@ func (s *Service) Handler() http.Handler {
 			Flows         []engine.FlowStatus      `json:"flows"`
 			Groups        []engine.GroupStatus     `json:"groups,omitempty"`
 			Reload        *reloadStatus            `json:"reload,omitempty"`
-		}{s.channelStatus(), s.historyStatus(), s.subscriptionsStatus(), s.viewsStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows), s.reloadStatus()})
+			Restore       []RestoreFailure         `json:"restoreFailures,omitempty"`
+		}{s.channelStatus(), s.historyStatus(), s.subscriptionsStatus(), s.viewsStatus(), s.stompStatus(), ready, started, stopping, active, queued, flows, engine.SummarizeGroups(flows), s.reloadStatus(), s.installed().RestoreFailures()})
 	})
 	mux.HandleFunc("GET /history", s.serveHistory)
 	mux.HandleFunc("GET /analytics", s.serveAnalytics)
