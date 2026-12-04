@@ -28,6 +28,7 @@ var ErrStopping = errors.New("service is stopping")
 const (
 	stageStart = "start"
 	stageStop  = "stop"
+	stageStore = "store" // the install store did not keep the flow
 )
 
 // minStopTimeout is the least time a flow gets to stop gracefully before what
@@ -53,6 +54,19 @@ type flows struct {
 	ops     sync.WaitGroup // operations in flight
 	entries map[string]*entry
 	closing bool
+
+	// store keeps the installed flows across restarts: what it holds is what
+	// is installed. nil: they live in memory only.
+	store    InstallStore
+	failures map[string]RestoreFailure // the stored flows that did not come back at startup; guarded by mu
+}
+
+// RestoreFailure is a stored flow that did not come back at startup. It stays
+// stored; an install or an uninstall of its id clears it.
+type RestoreFailure struct {
+	ID    string `json:"id"`
+	Stage string `json:"stage"` // resolve, policy, load or start
+	Error string `json:"error"`
 }
 
 // entry is a flow id of the registry. Until its first install succeeds it has
@@ -103,9 +117,11 @@ func (r *InstallReport) fail(stage string, err error, ds []api.Diagnostic) error
 	return err
 }
 
-func newFlows(s *Service, runtime *api.Runtime, policy *api.Policy) *flows {
+// newFlows returns the registry of a gateway; store, if not nil, keeps what
+// is installed across restarts.
+func newFlows(s *Service, runtime *api.Runtime, policy *api.Policy, store InstallStore) *flows {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &flows{svc: s, runtime: runtime, policy: policy, ctx: ctx, cancel: cancel, entries: map[string]*entry{}}
+	return &flows{svc: s, runtime: runtime, policy: policy, ctx: ctx, cancel: cancel, entries: map[string]*entry{}, store: store, failures: map[string]RestoreFailure{}}
 }
 
 // end ends the lifetime of the registry: what is in flight fails fast.
@@ -178,6 +194,9 @@ func (f *flows) interrupt(id string) {
 // timeout bounds stopping the flow it replaces. Until that flow is stopped,
 // nothing touches it: when the document cannot be built it keeps running.
 // When the new flow does not start, nothing stays installed under id.
+//
+// With a store, a flow is installed only once the store keeps it, and a
+// failed start removes the version the store kept, unless the service stops.
 func (f *flows) Install(id string, dil []byte, timeout time.Duration) *InstallReport {
 	rep := &InstallReport{}
 	if strings.TrimSpace(id) == "" {
@@ -193,7 +212,7 @@ func (f *flows) Install(id string, dil []byte, timeout time.Duration) *InstallRe
 	began := time.Now()
 	ctx, cancel := context.WithTimeout(f.ctx, duration(f.svc.options.StartupTimeout))
 	defer cancel()
-	r, views, input, err := f.build(ctx, e, dil, rep)
+	r, views, input, err := f.build(ctx, e, dil, rep, nil)
 	if err != nil {
 		f.svc.logger.Warn("install rejected", "flow_id", id, "stage", rep.Stage, "error", err.Error())
 		return rep
@@ -210,8 +229,37 @@ func (f *flows) Install(id string, dil []byte, timeout time.Duration) *InstallRe
 			return rep
 		}
 	}
+	if err := f.launch(ctx, f.ctx, e, r, views, rep); err != nil {
+		f.svc.logger.Error("install failed", "flow_id", id, "stage", stageStart, "error", err.Error())
+		f.unstore(id, rep)
+		return rep
+	}
+	if f.store != nil {
+		if err := f.store.Put(StoredFlow{ID: id, Document: dil}); err != nil {
+			stopRunner(r, timeout)
+			f.discard(e)
+			rep.fail(stageStore, fmt.Errorf("flow %q could not be stored, so it is not installed: %w", id, err), []api.Diagnostic{})
+			f.svc.logger.Error("install failed", "flow_id", id, "stage", stageStore, "error", err.Error())
+			f.unstore(id, rep)
+			return rep
+		}
+	}
+	f.publish(e, r, dil, rep.Flow, input)
+	for _, w := range rep.Warnings {
+		f.svc.logger.Warn("install warning", "flow_id", id, "warning", w)
+	}
+	f.svc.logger.Info("flow installed", "flow_id", id, "replaced", old != nil, "duration_ms", time.Since(began).Milliseconds())
+	return rep
+}
+
+// launch makes r, built for e, run in place of the runner of e, which is
+// stopped: it syncs the views with those r declares and starts r, ctx
+// bounding the views and parent the start. When that fails, nothing stays
+// installed under the id of e, and the report says so at stage start. r is
+// not published: see publish. e.op must be held.
+func (f *flows) launch(ctx, parent context.Context, e *entry, r *engine.Runner, views []api.ViewSpec, rep *InstallReport) error {
 	f.viewsMu.Lock()
-	err = f.conflictingViews(e, views)
+	err := f.conflictingViews(e, views)
 	if err == nil {
 		f.mu.Lock()
 		e.views = views
@@ -220,41 +268,78 @@ func (f *flows) Install(id string, dil []byte, timeout time.Duration) *InstallRe
 	}
 	f.viewsMu.Unlock()
 	if err == nil {
-		if err = f.start(e, r); err != nil {
+		if err = f.start(parent, e, r); err != nil {
 			rep.Step = rep.Flow.Source
 		}
 	}
 	if err != nil {
 		awaitStopped([]*engine.Runner{r}, stopWait)
-		f.viewsMu.Lock()
-		f.mu.Lock()
-		e.removed = true
-		delete(f.entries, id)
-		f.mu.Unlock()
-		if syncErr := f.runtime.SyncViews(f.ctx, f.viewUnion()); syncErr != nil {
-			f.svc.logger.Warn("views not restored after a failed install", "error", syncErr.Error())
-		}
-		f.viewsMu.Unlock()
-		rep.fail(stageStart, fmt.Errorf("flow %q did not start, and nothing is installed under its id: %w", id, err), []api.Diagnostic{})
-		f.svc.logger.Error("install failed", "flow_id", id, "stage", stageStart, "error", err.Error())
-		return rep
+		f.discard(e)
+		return rep.fail(stageStart, fmt.Errorf("flow %q did not start, and nothing is installed under its id: %w", e.id, err), []api.Diagnostic{})
 	}
+	return nil
+}
+
+// discard forgets e, whose runners are stopped, and the views only it
+// declared. e.op must be held.
+func (f *flows) discard(e *entry) {
+	f.viewsMu.Lock()
+	defer f.viewsMu.Unlock()
 	f.mu.Lock()
-	e.runner, e.dil, e.info, e.input, e.failure = r, slices.Clone(dil), rep.Flow, input, ""
+	e.removed = true
+	delete(f.entries, e.id)
+	f.mu.Unlock()
+	if err := f.runtime.SyncViews(f.ctx, f.viewUnion()); err != nil {
+		f.svc.logger.Warn("views not restored after a failed install", "error", err.Error())
+	}
+}
+
+// publish makes r, started, the runner of e, installed from dil, and watches
+// its source. e.op must be held.
+func (f *flows) publish(e *entry, r *engine.Runner, dil []byte, info *api.FlowInfo, input string) {
+	f.mu.Lock()
+	e.runner, e.dil, e.info, e.input, e.failure = r, slices.Clone(dil), info, input, ""
 	e.run++
 	run := e.run
+	delete(f.failures, e.id)
 	f.mu.Unlock()
 	f.watch(e, r, run)
-	for _, w := range rep.Warnings {
-		f.svc.logger.Warn("install warning", "flow_id", id, "warning", w)
+}
+
+// unstore deletes the stored version of id after an install that left
+// nothing installed under it, unless the service stops: a shutdown never
+// removes a stored flow. A delete that fails is a warning of rep. e.op must
+// be held.
+func (f *flows) unstore(id string, rep *InstallReport) {
+	if f.ctx.Err() != nil {
+		return
 	}
-	f.svc.logger.Info("flow installed", "flow_id", id, "replaced", old != nil, "duration_ms", time.Since(began).Milliseconds())
-	return rep
+	if err := f.forget(id); err != nil {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("nothing is installed under %q, but its stored version could not be deleted: it returns at the next restart: %v", id, err))
+		f.svc.logger.Error("stored flow not deleted; it returns at the next restart", "flow_id", id, "error", err.Error())
+	}
+}
+
+// forget deletes the stored version of id, and the failure of its restore.
+// e.op must be held.
+func (f *flows) forget(id string) error {
+	if f.store == nil {
+		return nil
+	}
+	if err := f.store.Delete(id); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	delete(f.failures, id)
+	f.mu.Unlock()
+	return nil
 }
 
 // build prepares, checks and loads the flow of an install without touching
 // what runs: the stopped runner, its views and the local channel it consumes.
-func (f *flows) build(ctx context.Context, e *entry, dil []byte, rep *InstallReport) (*engine.Runner, []api.ViewSpec, string, error) {
+// pending are runners built but not started yet, as at a restore: they count
+// as installed.
+func (f *flows) build(ctx context.Context, e *entry, dil []byte, rep *InstallReport, pending []*engine.Runner) (*engine.Runner, []api.ViewSpec, string, error) {
 	id, o := e.id, f.svc.options
 	// An anonymous source: no path, so it cannot import a file.
 	prepared, err := api.PrepareProgram(ctx, []api.ProgramSource{{Name: "flow " + id, Data: dil}}, api.ProgramLimits{MaxBytes: o.MaxBytes, Mapping: o.MappingLimits})
@@ -273,12 +358,18 @@ func (f *flows) build(ctx context.Context, e *entry, dil []byte, rep *InstallRep
 		return nil, nil, "", rep.fail(stagePolicy, fmt.Errorf("flow %q: the policy does not permit what it can do: %s", id, ds[0].String()), ds)
 	}
 	others := f.others(e)
-	runners := make([]*engine.Runner, 0, len(others))
+	runners := make([]*engine.Runner, 0, len(others)+len(pending))
 	consumers := map[string]bool{}
 	for _, other := range others {
 		runners = append(runners, other.runner)
 		if other.input != "" {
 			consumers[other.input] = true
+		}
+	}
+	for _, r := range pending {
+		runners = append(runners, r)
+		if input, _ := r.LocalChannels(); input != "" {
+			consumers[input] = true
 		}
 	}
 	// Flows are installed one at a time, in any order: a flowlink to a flow
@@ -385,10 +476,10 @@ func (f *flows) viewUnion() []api.ViewSpec {
 	return union
 }
 
-// start starts the stopped runner of e within the startup budget, as the
-// service starts its flows; interrupt cancels it.
-func (f *flows) start(e *entry, r *engine.Runner) error {
-	ctx, cancel := context.WithTimeout(f.ctx, duration(f.svc.options.StartupTimeout))
+// start starts the stopped runner of e within the startup budget and parent,
+// as the service starts its flows; interrupt cancels it.
+func (f *flows) start(parent context.Context, e *entry, r *engine.Runner) error {
+	ctx, cancel := context.WithTimeout(parent, duration(f.svc.options.StartupTimeout))
 	f.mu.Lock()
 	e.cancel = cancel
 	f.mu.Unlock()
@@ -477,15 +568,24 @@ func (f *flows) sourceFailed(e *entry, r *engine.Runner, run int, detached <-cha
 }
 
 // Uninstall stops the flow installed under id within timeout, gracefully and
-// then by cancelling what it still does, and forgets it.
+// then by cancelling what it still does, and forgets it, and so does the
+// store. With a store an id that is not installed is deleted from it too,
+// still with ErrNotInstalled: a stored flow that did not come back at startup
+// does not come back at the next one either.
 func (f *flows) Uninstall(id string, timeout time.Duration) error {
 	f.interrupt(id)
-	e, err := f.acquire(id, false)
+	// With a store the id is locked even when nothing is installed under it,
+	// so that the delete does not cross an install of the id.
+	e, err := f.acquire(id, f.store != nil)
 	if err != nil {
 		return err
 	}
 	defer f.release(e)
 	if e.runner == nil {
+		if err := f.forget(id); err != nil {
+			f.svc.logger.Error("stored flow not deleted; it returns at the next restart", "flow_id", id, "error", err.Error())
+			return fmt.Errorf("%w, but its stored version could not be deleted: it returns at the next restart: %w", ErrNotInstalled, err)
+		}
 		return ErrNotInstalled
 	}
 	e.stopWatch()
@@ -500,10 +600,15 @@ func (f *flows) Uninstall(id string, timeout time.Duration) error {
 	err = f.runtime.SyncViews(f.ctx, f.viewUnion())
 	f.viewsMu.Unlock()
 	f.svc.logger.Info("flow uninstalled", "flow_id", id)
+	var errs []error
 	if err != nil {
-		return fmt.Errorf("flow %q is uninstalled, but its views did not stop: %w", id, err)
+		errs = append(errs, fmt.Errorf("flow %q is uninstalled, but its views did not stop: %w", id, err))
 	}
-	return nil
+	if err := f.forget(id); err != nil {
+		f.svc.logger.Error("stored flow not deleted; it returns at the next restart", "flow_id", id, "error", err.Error())
+		errs = append(errs, fmt.Errorf("flow %q is uninstalled now, but it could not be deleted from the install store: it returns at the next restart: %w", id, err))
+	}
+	return errors.Join(errs...)
 }
 
 // Start starts the stopped flow installed under id, and resumes it when it
@@ -524,7 +629,7 @@ func (f *flows) Start(id string) error {
 	case engine.Paused:
 		return r.Resume()
 	}
-	if err := f.start(e, r); err != nil {
+	if err := f.start(f.ctx, e, r); err != nil {
 		f.mu.Lock()
 		e.failure = "start failed: " + err.Error()
 		f.mu.Unlock()
@@ -688,6 +793,148 @@ func (f *flows) close(ctx context.Context) []*engine.Runner {
 		}
 	}
 	return runners
+}
+
+// restored is a stored flow that restore built and has yet to start.
+type restored struct {
+	stored StoredFlow
+	runner *engine.Runner
+	views  []api.ViewSpec
+	input  string
+	rep    *InstallReport
+}
+
+// restore installs the flows of the store again, at startup and before the
+// service is ready, without storing them again. Each comes back started, also
+// one that was stopped before the restart: the store keeps what is installed,
+// not its state.
+//
+// All are built before any starts, and the consumers of local channels start
+// first, as a group does: a flowlink target or a consumer in the store is not
+// reported missing. A flow can need another one built before it, such as a
+// service provider, so a flow that fails to load or warns is built again
+// after the others, until a round builds none more.
+//
+// A stored flow that does not come back is logged, kept in the store and
+// reported by RestoreFailures; the others are restored. When ctx ends,
+// restoring stops with its error and nothing is deleted.
+func (f *flows) restore(ctx context.Context) error {
+	if f.store == nil {
+		return nil
+	}
+	stored, err := f.store.List()
+	unreadable := 0
+	if err != nil {
+		errs := []error{err}
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			errs = joined.Unwrap()
+		}
+		unreadable = len(errs)
+		for _, err := range errs {
+			f.svc.logger.Error("stored flow not read", "error", err.Error())
+		}
+	}
+	budget := duration(f.svc.options.StartupTimeout)
+	var built []*restored
+	var pending []*engine.Runner
+	for todo, last := stored, false; len(todo) > 0; {
+		var again []StoredFlow
+		for _, sf := range todo {
+			rep := &InstallReport{}
+			bctx, cancel := context.WithTimeout(ctx, budget)
+			r, views, input, err := f.build(bctx, &entry{id: sf.ID}, sf.Document, rep, pending)
+			cancel()
+			if ctx.Err() != nil {
+				return f.restoreEnded(ctx)
+			}
+			if !last && (err != nil && rep.Stage == stageLoad || err == nil && len(rep.Warnings) > 0) {
+				again = append(again, sf)
+				continue
+			}
+			if err != nil {
+				f.restoreFailed(sf.ID, rep.Stage, err)
+				continue
+			}
+			built = append(built, &restored{sf, r, views, input, rep})
+			pending = append(pending, r)
+		}
+		last = len(again) == len(todo) // no progress: the next round is the last
+		todo = again
+	}
+	started := 0
+	for _, consumer := range []bool{true, false} {
+		for _, b := range built {
+			if (b.input != "") != consumer {
+				continue
+			}
+			ok, err := f.restoreOne(ctx, b)
+			if ctx.Err() != nil {
+				return f.restoreEnded(ctx)
+			}
+			if err != nil {
+				f.restoreFailed(b.stored.ID, stageStart, err)
+			} else if ok {
+				started++
+			}
+		}
+	}
+	f.svc.logger.Info("installed flows restored", "restored", started, "failed", len(f.RestoreFailures()), "unreadable", unreadable)
+	return nil
+}
+
+// restoreOne starts a flow restore built and installs it, unless an install
+// of its id came first. It returns whether it installed it.
+func (f *flows) restoreOne(ctx context.Context, b *restored) (bool, error) {
+	id := b.stored.ID
+	e, err := f.acquire(id, true)
+	if err != nil {
+		return false, err
+	}
+	defer f.release(e)
+	if e.runner != nil {
+		return false, nil // installed meanwhile: that install wins
+	}
+	vctx, cancel := context.WithTimeout(ctx, duration(f.svc.options.StartupTimeout))
+	defer cancel()
+	if err := f.launch(vctx, ctx, e, b.runner, b.views, b.rep); err != nil {
+		return false, err
+	}
+	f.publish(e, b.runner, b.stored.Document, b.rep.Flow, b.input)
+	for _, w := range b.rep.Warnings {
+		f.svc.logger.Warn("restore warning", "flow_id", id, "warning", w)
+	}
+	f.svc.logger.Info("flow restored", "flow_id", id)
+	return true, nil
+}
+
+// restoreFailed records that the stored flow id did not come back at stage.
+func (f *flows) restoreFailed(id, stage string, err error) {
+	f.mu.Lock()
+	f.failures[id] = RestoreFailure{ID: id, Stage: stage, Error: err.Error()}
+	f.mu.Unlock()
+	f.svc.logger.Error("stored flow not restored; it stays stored", "flow_id", id, "stage", stage, "error", err.Error())
+}
+
+// restoreEnded logs that ctx ended a restore and returns its error.
+func (f *flows) restoreEnded(ctx context.Context) error {
+	f.svc.logger.Warn("restoring the installed flows stopped: the service stops")
+	return ctx.Err()
+}
+
+// RestoreFailures returns the stored flows that did not come back at startup,
+// sorted by id.
+func (f *flows) RestoreFailures() []RestoreFailure {
+	if f == nil {
+		return nil
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	var list []RestoreFailure
+	for _, failure := range f.failures {
+		list = append(list, failure)
+	}
+	slices.SortFunc(list, func(a, b RestoreFailure) int { return strings.Compare(a.ID, b.ID) })
+	return list
 }
 
 // installed returns the registry of the installed flows: nil unless the

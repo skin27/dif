@@ -32,6 +32,9 @@ const Usage = `Usage: dif run [options]
   --gateway-address ADDR   Gateway mode: start without flows and take them only
                            from installs, one flow at a time; excludes --file,
                            --dir, --url, --sha256 and --watch (run only)
+  --install-dir PATH       Gateway mode: keep the installed flows in this
+                           directory and install them again at startup; without
+                           it installs live in memory only (run only)
   --startup-timeout 30s    Total input loading and startup budget
   --shutdown-timeout 25s   Total drain and shutdown budget
   --fetch-timeout 10s      Per-document HTTP timeout
@@ -82,6 +85,11 @@ type Options struct {
 	// no flows and takes them only from installs, one flow at a time. It
 	// excludes the file inputs (Files, Dirs, URLs, SHA256) and Watch.
 	GatewayAddress string `json:"gatewayAddress"`
+
+	// InstallDir keeps the installed flows of a gateway across restarts, a
+	// file per flow; at startup they are installed and started again. Only
+	// with GatewayAddress; without it installs live in memory only.
+	InstallDir string `json:"installDir"`
 
 	// Permissions are the capabilities granted to the program, by kind; when
 	// present (even empty), or with Sandbox, everything else is denied.
@@ -238,8 +246,12 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		if value := getenv("DIF_GATEWAY_ADDRESS"); value != "" {
 			o.GatewayAddress = value
 		}
+		if value := getenv("DIF_INSTALL_DIR"); value != "" {
+			o.InstallDir = value
+		}
 	} else {
-		o.GatewayAddress = "" // validate has no gateway mode, whatever a shared configuration says
+		// validate has no gateway mode, whatever a shared configuration says.
+		o.GatewayAddress, o.InstallDir = "", ""
 	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -260,6 +272,7 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		fs.BoolVar(&o.Watch, "watch", o.Watch, "watch")
 		fs.StringVar(&o.WatchInterval, "watch-interval", o.WatchInterval, "duration")
 		fs.StringVar(&o.GatewayAddress, "gateway-address", o.GatewayAddress, "address")
+		fs.StringVar(&o.InstallDir, "install-dir", o.InstallDir, "directory")
 	}
 	fs.BoolVar(&o.Sandbox, "sandbox", o.Sandbox, "sandbox")
 	for name, kind := range allowFlags {
@@ -311,6 +324,14 @@ func (o Options) Validate() error {
 	if o.Channels != nil {
 		if err := api.ValidateChannelConfig(*o.Channels); err != nil {
 			return fmt.Errorf("channels: %w", err)
+		}
+	}
+	if o.InstallDir != "" {
+		if strings.TrimSpace(o.InstallDir) == "" {
+			return errors.New("install-dir must not be blank")
+		}
+		if o.GatewayAddress == "" {
+			return errors.New("install-dir requires gateway-address: only a gateway installs flows")
 		}
 	}
 	if o.GatewayAddress != "" {

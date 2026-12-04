@@ -143,6 +143,47 @@ func TestGatewayOptions(t *testing.T) {
 	if !strings.Contains(Usage, "--gateway-address") {
 		t.Error("usage does not list --gateway-address")
 	}
+
+	// --install-dir: only with a gateway, run only.
+	for _, args := range [][]string{{"--install-dir", "installed"}, {"--install-dir", "installed", "--file", "a.json"}} {
+		if _, err := ParseOptions(args, none, false); err == nil || !strings.Contains(err.Error(), "install-dir requires gateway-address") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if _, err := ParseOptions([]string{"--gateway-address", ":8080", "--install-dir", " "}, none, false); err == nil {
+		t.Error("blank install dir accepted")
+	}
+	if o, err := ParseOptions([]string{"--gateway-address", ":8080", "--install-dir", "installed"}, none, false); err != nil || o.InstallDir != "installed" {
+		t.Errorf("install dir: %+v, %v", o, err)
+	}
+	dirEnv := func(k string) string {
+		return map[string]string{"DIF_GATEWAY_ADDRESS": ":9090", "DIF_INSTALL_DIR": "from-env"}[k]
+	}
+	if o, err := ParseOptions(nil, dirEnv, false); err != nil || o.InstallDir != "from-env" {
+		t.Errorf("install dir from the environment: %+v, %v", o, err)
+	}
+	if o, err := ParseOptions([]string{"--install-dir=from-flag"}, dirEnv, false); err != nil || o.InstallDir != "from-flag" {
+		t.Errorf("flag over environment: %+v, %v", o, err)
+	}
+	if _, err := ParseOptions(nil, func(k string) string { return map[string]string{"DIF_INSTALL_DIR": "x"}[k] }, false); err == nil || !strings.Contains(err.Error(), "install-dir requires gateway-address") {
+		t.Errorf("install dir from the environment without a gateway: %v", err)
+	}
+	stored := filepath.Join(t.TempDir(), "service.json")
+	if err := os.WriteFile(stored, []byte(`{"gatewayAddress":":6060","installDir":"from-config"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := ParseOptions([]string{"--config", stored}, none, false); err != nil || o.InstallDir != "from-config" {
+		t.Errorf("install dir from the configuration: %+v, %v", o, err)
+	}
+	if _, err := ParseOptions([]string{"--install-dir", "installed", "--file", "a.json"}, none, true); err == nil || !strings.Contains(err.Error(), "unknown option --install-dir") {
+		t.Errorf("validate with the flag: %v", err)
+	}
+	if o, err := ParseOptions([]string{"--config", stored, "--file", "a.json"}, dirEnv, true); err != nil || o.InstallDir != "" {
+		t.Errorf("validate with an install dir configured: %+v, %v", o, err)
+	}
+	if !strings.Contains(Usage, "--install-dir") {
+		t.Error("usage does not list --install-dir")
+	}
 }
 
 func TestInstallStartsFlowSharingRuntime(t *testing.T) {

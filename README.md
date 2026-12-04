@@ -154,6 +154,20 @@ paused does not make the service unready, and a failed source stops only its
 own flow. The listener at that address arrives in a following change; until
 then the option only switches the mode.
 
+Installed flows live in memory only, unless `--install-dir PATH`
+(`DIF_INSTALL_DIR`, `installDir`; gateway mode only) names a directory to keep
+them in, one file per flow. A flow is installed only once its file is written;
+an uninstall, or an install whose flow does not start, deletes it (a shutdown
+never does). At startup, before the service is ready, every stored flow is
+installed again and comes back started, also one that was stopped before the
+restart: the directory keeps what is installed, not whether it runs. A stored
+flow that no longer builds or starts is logged and listed under
+`restoreFailures` in `/status`, and its file is kept: a later restart can pick
+it up, and an install or uninstall of its id replaces or deletes it; the other
+flows start. The files hold the complete flow documents as they were
+installed, option values included, so keep the directory private (it is created
+with mode 0700, its files 0600).
+
 Service configuration is strict JSON, separate from DIL; see
 [deploy/service.json](deploy/service.json). Precedence is flags, environment,
 configuration, defaults. `DIF_FILES`, `DIF_DIRS`, and `DIF_URLS` are JSON string
