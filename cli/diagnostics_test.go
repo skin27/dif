@@ -139,8 +139,9 @@ func TestValidatePointsIntoDILText(t *testing.T) {
 			if diagnostic.String() != "Error: validation found 2 errors\n" {
 				t.Errorf("stderr: %q", diagnostic.String())
 			}
+			shown := strings.ReplaceAll(out.String(), path, "") // on Linux the path itself ends in /orders.dil
 			for _, secret := range []string{"post", "/orders", "payments"} {
-				if strings.Contains(out.String(), secret) {
+				if strings.Contains(shown, secret) {
 					t.Errorf("stdout shows %q", secret)
 				}
 			}

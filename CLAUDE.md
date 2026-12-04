@@ -100,3 +100,4 @@ Run from the repository root:
 - `gofmt -l .` prints nothing.
 - `go vet ./...` is clean.
 - `go test -count=1 ./...` passes.
+- The race detector needs cgo and gcc. On Linux or macOS run `go test -race -count=1 ./...`. From this Windows checkout, run it in the WSL distribution `Ubuntu` (Go in `/usr/local/go`, gcc from apt), which starts in the current directory: `wsl.exe -d Ubuntu -- bash -lc 'go test -race -count=1 ./...'`. That distribution is WSL 1, whose sockets let a second listener bind a busy port, so `TestHTTPStartContextReportsBindFailure` (`steps/impl`) and `TestGatewayListener` (`internal/service`) fail there and nowhere else.
