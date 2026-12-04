@@ -37,7 +37,7 @@ func TestStepChannelsMatchProcessors(t *testing.T) {
 	} {
 		covered[tc.entry] = true
 		n := &flowdef.Node{ID: "n", Kind: tc.kind, URI: tc.uri, Options: tc.options}
-		p, err := steps.Processor(n)
+		p, err := steps.ProcessorWithParams(n, testBindings(t))
 		if err != nil {
 			t.Errorf("%s %s %v: %v", tc.kind, tc.uri, tc.options, err)
 			continue
@@ -93,7 +93,7 @@ func TestStepChannelsOfNoChannel(t *testing.T) {
 		{stepdef.Action, "nosuchstep", nil, false},
 	} {
 		n := &flowdef.Node{ID: "n", Kind: tc.kind, URI: tc.uri, Options: tc.options}
-		if _, err := steps.Processor(n); (err == nil) != tc.built {
+		if _, err := steps.ProcessorWithParams(n, testBindings(t)); (err == nil) != tc.built {
 			t.Errorf("%s %s %v: constructed: %v", tc.kind, tc.uri, tc.options, err)
 		}
 		if in, outs := steps.Channels(n); in != "" || len(outs) != 0 {

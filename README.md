@@ -1384,10 +1384,11 @@ unmatched responses.
 ### Queues
 
 Queues are named, in-memory FIFO queues shared by all flows and engines of one
-`dif` process. A `queue:orders.received` action sends to the logical name; any
-flow with a `queue:orders.received` source can consume it. Multiple consumers
-compete: each message is handed to one flow, with no fairness guarantee.
-Dequeue order is FIFO, but competing flows can finish in a different order.
+runtime: those loaded with one `api.Runtime`, or all those loaded without one.
+A `queue:orders.received` action sends to the logical name; any flow with a
+`queue:orders.received` source can consume it. Multiple consumers compete:
+each message is handed to one flow, with no fairness guarantee. Dequeue order
+is FIFO, but competing flows can finish in a different order.
 
 The action's `delivery` option selects the handoff:
 
@@ -1449,8 +1450,11 @@ persistence, or durable subscription is provided.
 
 `api.NewRuntime(api.ChannelConfig{...})` creates an isolated channel runtime.
 Load its flows with `runtime.Load` or `runtime.LoadBytes`, stop them before
-`runtime.Close`, and monitor `runtime.Failed()` for storage failures. Existing
-package-level `api.Load` calls continue using shared in-memory channels.
+`runtime.Close`, and monitor `runtime.Failed()` for storage failures. Runtimes
+share nothing but the steps (`api.RegisterStep` adds a step to every runtime):
+each has its own channels, stores, views, cookie store and https listeners.
+Existing package-level `api.Load` calls continue sharing the default runtime,
+in memory, which the first of them makes.
 Services own a runtime and accept its configuration under `channels` in their
 `--config` JSON. Channel declarations are centralized: steps refer to channel
 names and cannot override storage or capacity. Undeclared channels use memory
@@ -2708,9 +2712,9 @@ boundary](#headers-at-the-endpoint-boundary)).
 | flow stopping or stopped | 503 |
 | no flow serves the path | 404 |
 
-A paused flow holds requests until it is resumed. Flows on the same host:port
-share one listener, each on its own path (`matchPrefix` also serves the paths
-below it); a second flow on a path already served fails to start, and its log
+A paused flow holds requests until it is resumed. Flows of one runtime on the
+same host:port share one listener, each on its own path (`matchPrefix` also
+serves the paths below it); a second flow on a path already served fails to start, and its log
 says why (`source stopped: path … is already served by another flow`).
 
 The `https` action calls an endpoint with the message: the body (with POST,
@@ -2726,7 +2730,7 @@ is tried again `retryAttempts` times, `retryInterval` apart. Mutual TLS
 (`authMethod` MutualSSL, `mutualTls`) is not supported yet, and a flow that asks for it
 does not load.
 Cookies in the cookie store (see `setcookie`) for the host and path go along,
-and cookies the server sets are kept, for all flows of the process. An empty
+and cookies the server sets are kept, for all flows of the runtime. An empty
 `trustStoreFile` trusts the system's root certificates instead of a trust store.
 
 The `rest` source is the https source for one method on a path of the REST

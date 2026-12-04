@@ -307,7 +307,7 @@ func TestFileSinkConcurrentAppend(t *testing.T) {
 }
 
 func TestFileSinkInActionPosition(t *testing.T) {
-	p, err := newProcessor(stepdef.Action, "file:"+t.TempDir(), nil)
+	p, err := newProcessor(t, stepdef.Action, "file:"+t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

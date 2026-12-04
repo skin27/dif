@@ -40,7 +40,7 @@ func TestLinkFormatBuiltinsAndNormalization(t *testing.T) {
     }
   }
 }`
-	f, err := Parse([]byte(raw), nopProcessor)
+	f, err := Parse([]byte(raw), Options{}, nopProcessor)
 	if err != nil {
 		t.Fatalf("Parse failed: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestLinkFormatDisagreementAndUnknownRejectedWithoutLeaking(t *testing.T) {
     }
   }
 }`
-	if _, err := Parse([]byte(disagree), nopProcessor); err == nil || !strings.Contains(err.Error(), "disagree") {
+	if _, err := Parse([]byte(disagree), Options{}, nopProcessor); err == nil || !strings.Contains(err.Error(), "disagree") {
 		t.Fatalf("expected disagree error, got %v", err)
 	}
 
@@ -106,7 +106,7 @@ func TestLinkFormatDisagreementAndUnknownRejectedWithoutLeaking(t *testing.T) {
     }
   }
 }`
-	_, err := Parse([]byte(unknown), nopProcessor)
+	_, err := Parse([]byte(unknown), Options{}, nopProcessor)
 	if err == nil || !strings.Contains(err.Error(), "unknown link format") {
 		t.Fatalf("expected unknown link format error, got %v", err)
 	}
@@ -177,7 +177,7 @@ func TestLinkFormatNamedAndImported(t *testing.T) {
 	if !foundRef {
 		t.Fatalf("expected format reference in FlowPlan.References, got %+v", plans[0].References)
 	}
-	f, err := plans[0].Build(nopProcessor)
+	f, err := plans[0].Build(Options{}, nopProcessor)
 	if err != nil {
 		t.Fatalf("Build failed: %v", err)
 	}

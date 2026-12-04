@@ -24,7 +24,7 @@ const partnerSftp = `{"connection":{"id":"partner","name":"Partner","type":"sftp
 func parseNodes(t *testing.T, doc string) (map[string]*flowdef.Node, error) {
 	t.Helper()
 	nodes := map[string]*flowdef.Node{}
-	_, err := Parse([]byte(doc), func(n *flowdef.Node) (stepdef.Processor, error) {
+	_, err := Parse([]byte(doc), Options{}, func(n *flowdef.Node) (stepdef.Processor, error) {
 		nodes[n.ID] = n
 		return noop{}, nil
 	})

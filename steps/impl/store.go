@@ -29,7 +29,10 @@ func declaredStores(p stepdef.Params) (map[string]stepdef.Store, bool) {
 // openStore returns the store name in the step's channel runtime: the one
 // the program declares, or, without a loader, one the runtime has.
 func openStore(p stepdef.Params, name string) (*channels.Store, error) {
-	rt := channelRuntime(p)
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	if stores, ok := declaredStores(p); ok {
 		d, ok := stores[name]
 		if !ok {
@@ -185,21 +188,30 @@ func plainValue(v any) any {
 	return v
 }
 
+// noRuntime is what a reference to the stores or views of a runtime compiles
+// to without one: an error, except for the static checks (headerReads), which
+// only collect the headers an expression reads and never run it.
+func (c *compiler) noRuntime(b *block) (evalFn, error) {
+	if c.reads != nil {
+		return func(*env) (any, error) { return nil, errNoRuntime }, nil
+	}
+	return nil, fmt.Errorf("%s: %w", b.src, errNoRuntime)
+}
+
 // storeReference compiles ${store:<name>:<key>}, which reads the entry key of
 // the store: nil when it is not set. The key is the rest of the block, a
 // template that may hold blocks, as in ${store:rates:${header.currency}}; the
 // name is written as it is. A loader's flow knows its stores, so a name it
 // does not declare fails here; otherwise the store is looked up when the
-// expression runs.
+// expression runs. The stores are those of the step's runtime: without one
+// the reference fails here, once its key is compiled (for the reads the
+// static checks see).
 func (c *compiler) storeReference(b *block, rest string) (evalFn, error) {
 	name, keyText, ok := strings.Cut(rest, ":")
 	var stores map[string]stepdef.Store
-	rt := defaultChannels
+	rt := c.runtime
 	if c.flow != nil {
-		stores = c.flow.stores
-		if c.flow.channels != nil {
-			rt = c.flow.channels
-		}
+		stores, rt = c.flow.stores, c.flow.channels
 	}
 	// <namespace>:<name>:<key> when the flow sees a store by that name.
 	if second, after, more := strings.Cut(keyText, ":"); ok && more && stores != nil {
@@ -213,6 +225,9 @@ func (c *compiler) storeReference(b *block, rest string) (evalFn, error) {
 	key, err := c.template(b, keyText)
 	if err != nil {
 		return nil, err
+	}
+	if rt == nil {
+		return c.noRuntime(b)
 	}
 	lookup := func() (*channels.Store, error) {
 		if s := rt.Store(name); s != nil {

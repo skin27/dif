@@ -31,7 +31,7 @@ func TestImplicitSequentialLinksBasic(t *testing.T) {
 			}
 		}
 	}`
-	f, err := Parse([]byte(doc), newNoop)
+	f, err := Parse([]byte(doc), Options{}, newNoop)
 	if err != nil {
 		t.Fatalf("Parse failed: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestImplicitSequentialLinksPreservesExplicitIDsAndErrorHandler(t *testing.T
 			}
 		}
 	}`
-	f, err := Parse([]byte(doc), newNoop)
+	f, err := Parse([]byte(doc), Options{}, newNoop)
 	if err != nil {
 		t.Fatalf("Parse failed: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestImplicitSequentialLinksDoesNotTriggerOnPartialOrRouterOrSingle(t *testi
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Parse([]byte(tc.doc), newNoop)
+			_, err := Parse([]byte(tc.doc), Options{}, newNoop)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v, want containing %q", err, tc.want)
 			}
@@ -206,7 +206,7 @@ func TestImplicitSequentialLinksWithProcessorBlockAndInterceptorAndIntegrationEr
 	if len(plans) != 1 {
 		t.Fatalf("len(plans) = %d, want 1", len(plans))
 	}
-	f, err := plans[0].Build(newNoop)
+	f, err := plans[0].Build(Options{}, newNoop)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

@@ -12,9 +12,10 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-// The postgres driver is github.com/jackc/pgx/v5 (its database/sql adapter).
-func init() {
-	sqlDialects["postgres"] = &sqlDialect{
+// postgresDialect is the postgres database; its driver is github.com/jackc/pgx/v5
+// (its database/sql adapter).
+func postgresDialect() *sqlDialect {
+	return &sqlDialect{
 		name:        "postgres",
 		defaultPort: 5432,
 		placeholder: func(i int) string { return "$" + strconv.Itoa(i) },

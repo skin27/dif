@@ -47,7 +47,7 @@ Calls an HTTPS endpoint with the message; the response becomes the message.
 
 ## https source
 
-Receives HTTPS requests and replies with the flow's outcome (request-reply). Flows on the same host:port share one listener.
+Receives HTTPS requests and replies with the flow's outcome (request-reply). Flows of one runtime on the same host:port share one listener.
 
 | | |
 |---|---|

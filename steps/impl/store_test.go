@@ -2,6 +2,7 @@ package impl
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ import (
 // channels, which the steps of these tests use.
 func testStore(t *testing.T) *channels.Store {
 	t.Helper()
-	s, err := defaultChannels.DeclareStore(t.Name(), channels.StoreConfig{})
+	s, err := testChannels(t).DeclareStore(t.Name(), channels.StoreConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +141,7 @@ func TestStoreReference(t *testing.T) {
 	name := t.Name()
 	m := message.New(nil)
 	m["cur"] = "EUR"
+	flow := &flowProperties{channels: testChannels(t)} // a flow without a loader: no declared stores
 
 	for expr, want := range map[string]any{
 		"${store:" + name + ":EUR}":                  1.1,
@@ -150,7 +152,7 @@ func TestStoreReference(t *testing.T) {
 		"${store:" + name + ":a:b}":                  "colon",
 		"${string:store:" + name + ":${header.cur}}": "1.1",
 	} {
-		x, err := compileExpression("simple", expr)
+		x, err := compileExpressionIn(flow, "simple", expr)
 		if err != nil {
 			t.Fatalf("%s: %v", expr, err)
 		}
@@ -159,8 +161,13 @@ func TestStoreReference(t *testing.T) {
 		}
 	}
 
+	// Without a runtime there are no stores to read.
+	if _, err := compileExpression("simple", "${store:"+name+":EUR}"); !errors.Is(err, errNoRuntime) {
+		t.Errorf("no runtime: err = %v, want %v", err, errNoRuntime)
+	}
+
 	// Without a loader, a store that is not declared fails when the expression runs.
-	x, err := compileExpression("simple", "${store:nowhere:k}")
+	x, err := compileExpressionIn(flow, "simple", "${store:nowhere:k}")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +175,7 @@ func TestStoreReference(t *testing.T) {
 		t.Errorf("undeclared at run: %v", err)
 	}
 	for _, bad := range []string{"${store:" + name + "}", "${store::k}", "${store:" + name + ":}", "${store:${header.cur}:k}"} {
-		if _, err := compileExpression("simple", bad); err == nil {
+		if _, err := compileExpressionIn(flow, "simple", bad); err == nil {
 			t.Errorf("%s compiled", bad)
 		}
 	}
@@ -180,7 +187,7 @@ func TestStoreReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.Close()
-	flow := &flowProperties{stores: map[string]stepdef.Store{"lib:rates": {Name: "rates"}}, channels: rt}
+	flow = &flowProperties{stores: map[string]stepdef.Store{"lib:rates": {Name: "rates"}}, channels: rt}
 	if _, err := compileExpressionIn(flow, "simple", "${store:nowhere:k}"); err == nil || !strings.Contains(err.Error(), `store "nowhere" not found`) {
 		t.Errorf("undeclared at compile: %v", err)
 	}

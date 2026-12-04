@@ -309,7 +309,7 @@ flow api {
 		if entry.Plan.ID != "api" {
 			continue
 		}
-		if _, err := entry.Plan.Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+		if _, err := entry.Plan.Build(flowimpl.Options{}, func(n *flowdef.Node) (stepdef.Processor, error) {
 			if n.ID == "lookup" {
 				bound, _ = n.Bindings[stepdef.ViewsBinding].(map[string]stepdef.View)
 			}

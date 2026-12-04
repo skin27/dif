@@ -399,8 +399,8 @@ func (d *Document) PlansWithInterceptors(imports map[string]*Document, extra []P
 	return plans, nil
 }
 
-func (p FlowPlan) Build(newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
-	f, err := parse(p.data, newProcessor, p.mappings, p.services, p.scopes, p.actionTemplates, p.stores, p.views, p.stepConns, p.stepStores, p.stepViews, p.preResolved, p.linkFormats)
+func (p FlowPlan) Build(loader Options, newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
+	f, err := parse(p.data, loader, newProcessor, p.mappings, p.services, p.scopes, p.actionTemplates, p.stores, p.views, p.stepConns, p.stepStores, p.stepViews, p.preResolved, p.linkFormats)
 	if err != nil {
 		return nil, err
 	}

@@ -32,9 +32,11 @@ type STOMPTLSConfig = channels.STOMPTLSConfig
 type STOMPServer = stomp.Server
 type STOMPStatus = stomp.Status
 
-// Runtime owns an isolated set of local channels and their storage. Stop its
-// loaded flows before Close. The package-level Load functions remain compatible
-// and continue sharing the process's default in-memory channels.
+// Runtime owns an isolated set of local channels and their storage, and the
+// state its steps share: stores, views, cookies and https listeners. Stop its
+// loaded flows before Close. Runtimes share only the step registry (see
+// RegisterStep). The package-level Load functions use the default runtime,
+// made on their first call, whose channels are in memory.
 type Runtime struct {
 	channels *stepimpl.Channels
 	events   *eventObserver
@@ -127,9 +129,11 @@ func (r *Runtime) LoadBytes(data []byte, onResult func(*Result, error)) (*Flow, 
 			return nil, policyError(ds)
 		}
 	}
-	f, err := parseFlow(data, func(n *flowdef.Node) (stepdef.Processor, error) {
-		return steps.ProcessorWithParams(n, stepdef.Params{stepimpl.ChannelRuntimeKey: r.channels, stepimpl.FlowRuntimeKey: n.Flow})
-	})
+	steps, err := stepRegistry()
+	if err != nil {
+		return nil, fmt.Errorf("runtime load: %w", err)
+	}
+	f, err := parseFlow(steps, data, func(n *flowdef.Node) (stepdef.Processor, error) { return r.processor(steps, n) })
 	if err != nil {
 		return nil, fmt.Errorf("runtime load: %w", err)
 	}

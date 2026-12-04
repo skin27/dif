@@ -10,9 +10,10 @@ import (
 	"dif/internal/mapping"
 	stepdef "dif/steps/definition"
 	stepimpl "dif/steps/impl"
+	"dif/steps/registry"
 )
 
-func validateProcessorChecks(checks []flowimpl.ProcessorCheck) error {
+func validateProcessorChecks(steps *registry.Registry, checks []flowimpl.ProcessorCheck) error {
 	for _, c := range checks {
 		if e := steps.ValidateActionTemplate(c.Node, c.Dynamic); e != nil {
 			if c.Step != "" {
@@ -26,7 +27,7 @@ func validateProcessorChecks(checks []flowimpl.ProcessorCheck) error {
 	}
 	return nil
 }
-func validatePreparedNode(n *flowdef.Node) error {
+func validatePreparedNode(steps *registry.Registry, n *flowdef.Node) error {
 	if err := steps.ValidateRedacted(n); err != nil {
 		return err
 	}
@@ -38,7 +39,7 @@ func validatePreparedNode(n *flowdef.Node) error {
 
 // parseFlow retains the single-flow API, while preparing new declarations before
 // constructing any processor, including definitions that the flow does not use.
-func parseFlow(data []byte, construct func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
+func parseFlow(steps *registry.Registry, data []byte, construct func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
 	// Documents in DIL text, YAML, or XML are converted to DIL JSON first.
 	data, e := dilformat.ToJSON("", "", data)
 	if e != nil {
@@ -65,7 +66,7 @@ func parseFlow(data []byte, construct func(*flowdef.Node) (stepdef.Processor, er
 	if e != nil {
 		return nil, e
 	}
-	if e = validateProcessorChecks(checks); e != nil {
+	if e = validateProcessorChecks(steps, checks); e != nil {
 		return nil, e
 	}
 	plans, e := d.Plans(nil)
@@ -75,7 +76,7 @@ func parseFlow(data []byte, construct func(*flowdef.Node) (stepdef.Processor, er
 	if len(plans) != 1 {
 		return nil, fmt.Errorf("expected exactly one flow, found %d", len(plans))
 	}
-	if _, e = plans[0].Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+	if _, e = plans[0].Build(loaderOptions(steps), func(n *flowdef.Node) (stepdef.Processor, error) {
 		if err := steps.Validate(n); err != nil {
 			return nil, err
 		}
@@ -83,5 +84,5 @@ func parseFlow(data []byte, construct func(*flowdef.Node) (stepdef.Processor, er
 	}); e != nil {
 		return nil, e
 	}
-	return plans[0].Build(construct)
+	return plans[0].Build(loaderOptions(steps), construct)
 }

@@ -192,6 +192,11 @@ func argItems(s string, kids []*block) []item {
 type compiler struct {
 	flow *flowProperties // what the flow knows about itself; nil when compiled without a flow
 
+	// runtime is the runtime whose stores and views an expression compiled
+	// without a flow reads (EvalExpression); nil for none. A flow's
+	// expressions read those of flow.channels.
+	runtime *Channels
+
 	// reads, if not nil, collects the headers the expression reads, for the
 	// static checks of a flow (see headerReads).
 	reads *[][]string

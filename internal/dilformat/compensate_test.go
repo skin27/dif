@@ -74,7 +74,7 @@ func TestCompensateRoundTripAcrossFormats(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s ToJSON: %v", tc.name, err)
 		}
-		f, err := flowimpl.Parse(norm, func(*flowdef.Node) (stepdef.Processor, error) { return nil, nil })
+		f, err := flowimpl.Parse(norm, flowimpl.Options{}, func(*flowdef.Node) (stepdef.Processor, error) { return nil, nil })
 		if err != nil {
 			t.Fatalf("%s Parse: %v", tc.name, err)
 		}

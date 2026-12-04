@@ -58,7 +58,7 @@ func TestParseExamples(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, err := Parse(data, newNoop)
+			f, err := Parse(data, Options{}, newNoop)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -74,7 +74,7 @@ func TestParseRouter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := Parse(data, newNoop)
+	f, err := Parse(data, Options{}, newNoop)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestParseErrorHandler(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, err := Parse(data, newNoop)
+			f, err := Parse(data, Options{}, newNoop)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -142,7 +142,7 @@ func TestParseUnknownURI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := Parse(data, newNoop)
+	f, err := Parse(data, Options{}, newNoop)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestParseUnknownURI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Parse(data, collect); err != nil {
+		if _, err := Parse(data, Options{}, collect); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -193,7 +193,7 @@ func TestParseErrorHandlerInvalid(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Parse([]byte(tt.json), newNoop)
+			_, err := Parse([]byte(tt.json), Options{}, newNoop)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want containing %q", err, tt.want)
 			}
@@ -201,7 +201,7 @@ func TestParseErrorHandlerInvalid(t *testing.T) {
 	}
 
 	// Aliases: redeliveryAttempts and redeliveryInterval count when the Camel names are absent.
-	f, err := Parse([]byte(flow(src+`,`+sink+`,`+errStep+`,"options":{"redeliveryAttempts":"2","redeliveryInterval":5}}`)), newNoop)
+	f, err := Parse([]byte(flow(src+`,`+sink+`,`+errStep+`,"options":{"redeliveryAttempts":"2","redeliveryInterval":5}}`)), Options{}, newNoop)
 	if err != nil || f.Error.Redeliveries != 2 || f.Error.RedeliveryDelay != 5*time.Millisecond {
 		t.Errorf("error handler = %+v, %v; want 2 redeliveries every 5ms", f.Error, err)
 	}
@@ -212,7 +212,7 @@ func TestParseInputMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := Parse(data, newNoop)
+	f, err := Parse(data, Options{}, newNoop)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestParseErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Parse([]byte(tt.json), newNoop)
+			_, err := Parse([]byte(tt.json), Options{}, newNoop)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want containing %q", err, tt.want)
 			}
@@ -262,7 +262,7 @@ func TestParseMessageReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	var headers any
-	_, err = Parse(data, func(n *flowdef.Node) (stepdef.Processor, error) {
+	_, err = Parse(data, Options{}, func(n *flowdef.Node) (stepdef.Processor, error) {
 		if strings.HasPrefix(n.URI, "setheaders:") {
 			headers = n.Options["headers"]
 		}
@@ -277,7 +277,7 @@ func TestParseMessageReference(t *testing.T) {
 
 	bad := flow(`{"id":"a","type":"source","uri":"timer","links":{"link":{"id":"b","bound":"out"}}},` +
 		`{"id":"b","type":"sink","uri":"setheaders:message:nope","links":{"link":{"id":"b","bound":"in"}}}`)
-	if _, err := Parse([]byte(bad), newNoop); err == nil || !strings.Contains(err.Error(), `step b: message "nope" not found`) {
+	if _, err := Parse([]byte(bad), Options{}, newNoop); err == nil || !strings.Contains(err.Error(), `step b: message "nope" not found`) {
 		t.Errorf("unknown message: err = %v", err)
 	}
 }
@@ -295,13 +295,13 @@ func TestParseResourceRef(t *testing.T) {
 		}
 		return noop{}, nil
 	}
-	if _, err := Parse([]byte(doc(`{"resource":[{"name":"r0","content":"no"},{"name":"r1","content":"{\"type\":\"object\"}"}]}`)), collect); err != nil {
+	if _, err := Parse([]byte(doc(`{"resource":[{"name":"r0","content":"no"},{"name":"r1","content":"{\"type\":\"object\"}"}]}`)), Options{}, collect); err != nil {
 		t.Fatal(err)
 	}
 	if sink.URI != "jsonvalidator" || sink.Options["resource"] != `{"type":"object"}` || sink.Options["x"] != 1.0 {
 		t.Errorf("node = %+v, want URI jsonvalidator with the resource as option", sink)
 	}
-	if _, err := Parse([]byte(doc(`{"resource":{"name":"r0","content":"no"}}`)), collect); err == nil || !strings.Contains(err.Error(), `step b: resource "r1" not found in dil.core.resources`) {
+	if _, err := Parse([]byte(doc(`{"resource":{"name":"r0","content":"no"}}`)), Options{}, collect); err == nil || !strings.Contains(err.Error(), `step b: resource "r1" not found in dil.core.resources`) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -324,7 +324,7 @@ func TestParseDataSource(t *testing.T) {
 		`{"connection":{"id":"c1_connection","type":"jdbc","keys":{"dbtype":"postgres","host":"h","port":"5432"}}}`,
 		`{"connection":[{"id":"other","keys":{}},{"id":"c1_connection","type":"jdbc","keys":{"dbtype":"postgres","host":"h","port":"5432"}}]}`,
 	} {
-		if _, err := Parse([]byte(doc(connections)), collect); err != nil {
+		if _, err := Parse([]byte(doc(connections)), Options{}, collect); err != nil {
 			t.Fatal(err)
 		}
 		var keys map[string]any
@@ -339,7 +339,7 @@ func TestParseDataSource(t *testing.T) {
 			t.Errorf("a step that is not sql2 got a connection: %v", nodes["c"].Options)
 		}
 	}
-	if _, err := Parse([]byte(doc(`{"connection":{"id":"other","keys":{}}}`)), collect); err == nil || !strings.Contains(err.Error(), `step b: connection "c1_connection" not found in dil.core.connections`) {
+	if _, err := Parse([]byte(doc(`{"connection":{"id":"other","keys":{}}}`)), Options{}, collect); err == nil || !strings.Contains(err.Error(), `step b: connection "c1_connection" not found in dil.core.connections`) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -358,7 +358,7 @@ func TestParseUnknownRulesSteps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Parse(data, collect); err != nil {
+		if _, err := Parse(data, Options{}, collect); err != nil {
 			t.Fatalf("%s: %v", file, err)
 		}
 	}
@@ -442,7 +442,7 @@ func TestFlowLinkAsyncSourceGetsItsFlowID(t *testing.T) {
 			 "links": {"link": {"id": "l1", "bound": "in"}}}
 		]}}}}}}}`
 	var source *flowdef.Node
-	_, err := Parse([]byte(flow), func(n *flowdef.Node) (stepdef.Processor, error) {
+	_, err := Parse([]byte(flow), Options{}, func(n *flowdef.Node) (stepdef.Processor, error) {
 		if n.Kind == flowdef.Source {
 			source = n
 		}
@@ -467,7 +467,7 @@ func TestParseFlowProperties(t *testing.T) {
 	} {
 		doc := `{"dil":{"integrations":{"integration":{"flows":{"flow":{"id":"f","name":"n","options":` + options +
 			`,"steps":{"step":[` + src + `,` + sink + `]}}}}}}}`
-		f, err := Parse([]byte(doc), newNoop)
+		f, err := Parse([]byte(doc), Options{}, newNoop)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -501,7 +501,7 @@ func TestParseTenantVariableValue(t *testing.T) {
 		doc := flow(src + `,{"id":"b","type":"action","uri":"settenantvariable:v","options":{"value":` + strconv.Quote(value) +
 			`},"links":{"link":[{"id":"b","bound":"in"},{"id":"c","bound":"out"}]}},{"id":"c","type":"sink","links":{"link":{"id":"c","bound":"in"}}}`)
 		var got string
-		_, err := Parse([]byte(doc), func(n *flowdef.Node) (stepdef.Processor, error) {
+		_, err := Parse([]byte(doc), Options{}, func(n *flowdef.Node) (stepdef.Processor, error) {
 			if n.URI == "settenantvariable:v" {
 				got, _ = n.Options["value"].(string)
 			}
@@ -520,7 +520,7 @@ func TestParseCustomEntrySource(t *testing.T) {
 	t.Run("setbody source lowers behind implicit message source", func(t *testing.T) {
 		doc := flow(`{"id":"entry","type":"source","uri":"setbody","options":{"language":"simple","expression":"hi ${body}"},"links":{"link":{"id":"b","bound":"out"}}},` +
 			`{"id":"b","type":"sink","uri":"setbody","options":{"language":"simple","expression":"${body}!"},"links":{"link":{"id":"b","bound":"in"}}}`)
-		f, err := Parse([]byte(doc), newNoop)
+		f, err := Parse([]byte(doc), Options{}, newNoop)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -541,7 +541,7 @@ func TestParseCustomEntrySource(t *testing.T) {
 			`{"id":"entry","type":"source","uri":"setheaders:message:m1","options":{"expression":"f"},"links":{"link":{"id":"b","bound":"out"}}},` +
 			`{"id":"source:entry","type":"sink","uri":"setbody","options":{"language":"constant","expression":"done"},"links":{"link":{"id":"b","bound":"in"}}}` +
 			`]}}}}},"core":{"messages":{"message":{"name":"m1","headers":{"header":{"name":"k","language":"constant","value":"v"}}}}}}}`
-		f, err := Parse([]byte(doc), newNoop)
+		f, err := Parse([]byte(doc), Options{}, newNoop)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -561,7 +561,7 @@ func TestParseCustomEntrySource(t *testing.T) {
 		doc := flow(`{"id":"a","type":"source","uri":"setbody","links":{"link":{"id":"b","bound":"out"}}},` +
 			`{"id":"c","type":"source","uri":"setbody","links":{"link":{"id":"b","bound":"out"}}},` +
 			`{"id":"b","type":"sink","links":{"link":{"id":"b","bound":"in"}}}`)
-		if _, err := Parse([]byte(doc), newNoop); err == nil || !strings.Contains(err.Error(), "more than one source") {
+		if _, err := Parse([]byte(doc), Options{}, newNoop); err == nil || !strings.Contains(err.Error(), "more than one source") {
 			t.Errorf("err = %v, want more than one source", err)
 		}
 	})
@@ -569,7 +569,7 @@ func TestParseCustomEntrySource(t *testing.T) {
 	t.Run("setheaders source with missing core message fails", func(t *testing.T) {
 		doc := flow(`{"id":"a","type":"source","uri":"setheaders:message:nope","links":{"link":{"id":"b","bound":"out"}}},` +
 			`{"id":"b","type":"sink","links":{"link":{"id":"b","bound":"in"}}}`)
-		if _, err := Parse([]byte(doc), newNoop); err == nil || !strings.Contains(err.Error(), `step a: message "nope" not found`) {
+		if _, err := Parse([]byte(doc), Options{}, newNoop); err == nil || !strings.Contains(err.Error(), `step a: message "nope" not found`) {
 			t.Errorf("err = %v, want message not found", err)
 		}
 	})

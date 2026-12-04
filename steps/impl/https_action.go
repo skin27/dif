@@ -49,6 +49,7 @@ type httpsAction struct {
 	accept         string         // the Accept header the step itself sends; "" for none
 	retries        int
 	retryInterval  time.Duration
+	cookies        *cookieStore // of the runtime: what setcookie set and servers sent
 }
 
 // notForwarded are headers that belong to one HTTP hop, so a message carrying
@@ -59,15 +60,19 @@ var notForwarded = map[string]bool{
 }
 
 func newHTTPSAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	a := httpsAction{
 		method:         p["httpMethod"].(string),
 		throwOnFailure: p["throwExceptionOnFailure"].(bool) || p["useErrorRoute"].(bool),
 		retryInterval:  time.Duration(p["retryInterval"].(int)) * time.Millisecond,
+		cookies:        rt.cookies,
 	}
 	if p["retryRequests"].(bool) {
 		a.retries = p["retryAttempts"].(int)
 	}
-	var err error
 	if target := p["path"].(string); strings.Contains(target, "${") {
 		x, err := compileExpressionIn(flowOf(p), "simple", target)
 		if err != nil {
@@ -254,7 +259,7 @@ func (a httpsAction) Process(ctx context.Context, m message.Message) (message.Me
 		req.Header.Set("Accept", a.accept)
 	}
 	writeIdentityHeaders(req.Header, m)
-	cookies.addTo(req)
+	a.cookies.addTo(req)
 	if a.basicAuth {
 		req.SetBasicAuth(a.user, a.password)
 	}
@@ -272,7 +277,7 @@ func (a httpsAction) Process(ctx context.Context, m message.Message) (message.Me
 		return nil, err
 	}
 	defer resp.Body.Close()
-	cookies.keep(req.URL, resp.Cookies())
+	a.cookies.keep(req.URL, resp.Cookies())
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
 	if timedOut(ctx, err) {
 		return nil, fmt.Errorf("%s %s: response not read within socketTimeout %v: %w", a.method, target, a.client.Timeout, context.DeadlineExceeded)

@@ -156,7 +156,7 @@ func TestXSLTReadsNothingOutside(t *testing.T) {
 		t.Fatal(err)
 	}
 	sheet := `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"><xsl:value-of select="doc('` + secret + `')"/></xsl:template></xsl:stylesheet>`
-	p, err := newProcessor(stepdef.Action, "xslt", map[string]any{"resource": sheet})
+	p, err := newProcessor(t, stepdef.Action, "xslt", map[string]any{"resource": sheet})
 	if err != nil {
 		return // refused at build, which is as good
 	}

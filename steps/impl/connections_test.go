@@ -104,7 +104,7 @@ func TestSFTPConnection(t *testing.T) {
 		"host": host, "port": port, "socketTimeout": "3000", "hostKeys.strict": false,
 		"authentication.username": e.login["userName"], "authentication.password": e.login["password"],
 	}}
-	p, err := steps.Processor(connected(stepdef.Action, "sftpenrich:/in", nil, c))
+	p, err := steps.ProcessorWithParams(connected(stepdef.Action, "sftpenrich:/in", nil, c), testBindings(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestFTPSConnection(t *testing.T) {
 		"authentication.username": e.login["userName"], "authentication.password": e.login["password"],
 		"tls.trustStoreFile": testTrustStore, "tls.trustStorePassword": testPassword,
 	}}
-	p, err := steps.Processor(connected(stepdef.Action, "ftpsenrich:in", nil, c))
+	p, err := steps.ProcessorWithParams(connected(stepdef.Action, "ftpsenrich:in", nil, c), testBindings(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestSMBConnection(t *testing.T) {
 		"host": "127.0.0.1", "port": "445", "share": "testshare",
 		"authentication.username": "u", "authentication.password": "p",
 	}}
-	p, err := steps.Processor(connected(stepdef.Action, "smbenrich:in", nil, c))
+	p, err := steps.ProcessorWithParams(connected(stepdef.Action, "smbenrich:in", nil, c), testBindings(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestHTTPSConnection(t *testing.T) {
 		"url": srv.URL + "/v1", "authentication.username": "dif", "authentication.password": "s3cret",
 		"tls.trustStoreFile": testTrustStore, "tls.trustStorePassword": testPassword,
 	}}
-	p, err := steps.Processor(connected(stepdef.Action, "https:/orders", nil, c))
+	p, err := steps.ProcessorWithParams(connected(stepdef.Action, "https:/orders", nil, c), testBindings(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestHTTPSConnection(t *testing.T) {
 	}
 
 	// The step's own authentication wins.
-	p, err = steps.Processor(connected(stepdef.Action, "https:/orders", map[string]any{"authMethod": "None"}, c))
+	p, err = steps.ProcessorWithParams(connected(stepdef.Action, "https:/orders", map[string]any{"authMethod": "None"}, c), testBindings(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestIMAPSConnection(t *testing.T) {
 		"authentication.username": imapUser, "authentication.password": imapPass,
 		"tls.trustStoreFile": testTrustStore, "tls.trustStorePassword": testPassword,
 	}}
-	p, err := steps.Processor(connected(stepdef.Source, "imaps:", map[string]any{"initialDelay": 0, "delay": 10}, c))
+	p, err := steps.ProcessorWithParams(connected(stepdef.Source, "imaps:", map[string]any{"initialDelay": 0, "delay": 10}, c), testBindings(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,9 +15,6 @@ import (
 // named after its flow id. A message sent to a flow that is not started yet
 // waits on the queue until it starts.
 
-// linkEndpoint returns the endpoint of the flow flowID.
-func linkEndpoint(flowID string) *memQueue { return queueNamed("flowlink:" + flowID) }
-
 // flowLinkSource emits the messages other flows send to this flow, and gives
 // a sender that waits the outcome; with exchange one-way, its message back at
 // once.
@@ -30,7 +27,11 @@ func newFlowLinkSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if id == "" {
 		return nil, fmt.Errorf("option flowId: empty flow id")
 	}
-	q := channelRuntime(p).queue("flowlink:" + id)
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
+	q := rt.queue("flowlink:" + id)
 	if q.core.Durable() {
 		return nil, fmt.Errorf("flowlink endpoints must use memory storage")
 	}
@@ -66,7 +67,11 @@ func newFlowLinkAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := channelRuntime(p).queue("flowlink:" + id)
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
+	q := rt.queue("flowlink:" + id)
 	if q.core.Durable() {
 		return nil, fmt.Errorf("flowlink endpoints must use memory storage")
 	}

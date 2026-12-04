@@ -21,8 +21,12 @@ func newDeadLetterSink(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if name == "" {
 		return nil, fmt.Errorf("option deadLetterQueue: empty queue name")
 	}
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	policy, err := admissionPolicy(p)
-	return deadLetterSink{channelRuntime(p).queue(name), policy}, err
+	return deadLetterSink{rt.queue(name), policy}, err
 }
 
 func (s deadLetterSink) Consume(ctx context.Context, m message.Message) error {
@@ -52,7 +56,11 @@ func newQueueAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if !wait && p["exchangePattern"] == message.InOut {
 		return nil, fmt.Errorf("delivery enqueue does not support exchange request-reply (exchangePattern InOut)")
 	}
-	q := channelRuntime(p).queue(id)
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
+	q := rt.queue(id)
 	if q.core.Durable() && wait {
 		return nil, fmt.Errorf("durable queues require delivery enqueue and exchange one-way (exchangePattern InOnly)")
 	}
@@ -83,7 +91,11 @@ func newQueueSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if p["path"] == "" {
 		return nil, fmt.Errorf("option path: empty queue name")
 	}
-	return queueSource{q: channelRuntime(p).queue(p["path"].(string))}, nil
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
+	return queueSource{q: rt.queue(p["path"].(string))}, nil
 }
 
 func (s queueSource) Run(ctx context.Context, emit stepdef.Emit) error {

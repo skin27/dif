@@ -331,7 +331,7 @@ func TestConvertersInvalid(t *testing.T) {
 			t.Errorf("%s: err = %v, want containing %q", body, err, want)
 		}
 	}
-	if _, err := newProcessor(stepdef.Action, "jsontoxmlsimple", map[string]any{"checkJsonKeys": true}); err != nil {
+	if _, err := newProcessor(t, stepdef.Action, "jsontoxmlsimple", map[string]any{"checkJsonKeys": true}); err != nil {
 		t.Fatal(err)
 	}
 	p = mustProcessor(t, stepdef.Action, "jsontoxmlsimple", map[string]any{"checkJsonKeys": "true"}).(stepdef.ActionProcessor)

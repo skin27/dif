@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$id": "dif:step:https-source",
 	"title": "https source",
-	"description": "Receives HTTPS requests and replies with the flow's outcome (request-reply). Flows on the same host:port share one listener.",
+	"description": "Receives HTTPS requests and replies with the flow's outcome (request-reply). Flows of one runtime on the same host:port share one listener.",
 	"tier": "core",
 	"type": "object",
 	"properties": {

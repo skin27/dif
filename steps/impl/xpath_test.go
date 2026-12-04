@@ -249,7 +249,7 @@ func TestXPathInSteps(t *testing.T) {
 	wantInvalid(t, stepdef.Action, "setheaders", map[string]any{"headers": `[{"name":"x","value":"//a[","language":"xpath"}]`}, `header x: xpath "//a["`)
 
 	process(t, "settenantvariable:fromxml", map[string]any{"language": "xpath", "value": "//order/@id", "tenantDbName": "xp"}, message.New(`<order id="o-7"/>`))
-	if v, _, _ := tenantVars("xp").get("fromxml"); v != "o-7" {
+	if v, _, _ := tenantVars(t, "xp").get("fromxml"); v != "o-7" {
 		t.Errorf("variable = %q", v)
 	}
 
@@ -262,7 +262,7 @@ func TestXPathInSteps(t *testing.T) {
 	if got := summary(route(t, "content", map[string]any{"namespace": "urn:other"}, links, message.New(doc))); !strings.HasPrefix(got, "1:") {
 		t.Errorf("routes = %s, want the otherwise link", got)
 	}
-	if _, err := newRouter(stepdef.Router, "content", nil, links...); err == nil || !strings.Contains(err.Error(), `xpath "/ns:order/ns:id = 7"`) {
+	if _, err := newRouter(t, stepdef.Router, "content", nil, links...); err == nil || !strings.Contains(err.Error(), `xpath "/ns:order/ns:id = 7"`) {
 		t.Errorf("without the namespace the prefix is unbound: %v", err)
 	}
 

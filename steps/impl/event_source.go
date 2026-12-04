@@ -28,7 +28,11 @@ func newEventSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 		return nil, fmt.Errorf("event %q is not one of %s", name, strings.Join(types, ", "))
 	}
 	flowID, _ := p["flowId"].(string)
-	return eventSource{channelRuntime(p).topic(stepdef.EventTopic(name)), name, flowID}, nil
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
+	return eventSource{rt.topic(stepdef.EventTopic(name)), name, flowID}, nil
 }
 
 func (s eventSource) Run(ctx context.Context, emit stepdef.Emit) error {

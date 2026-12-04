@@ -2,6 +2,7 @@ package impl
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -20,6 +21,12 @@ type Channels struct {
 	topics map[string]*memTopic
 	subs   subscriptions      // of the subscribe sources: who listens to which step
 	views  stepdef.ViewReader // materialized views registered on this runtime
+
+	// The state the steps of one runtime share beside its channels: the
+	// cookies the https and rest actions send, and the listeners of the
+	// https and rest sources by address.
+	cookies *cookieStore
+	https   *httpsListeners
 }
 
 // SetViews attaches the materialized view reader for this channel runtime.
@@ -42,25 +49,21 @@ func NewChannels(config channels.Config) (*Channels, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Channels{Runtime: r, queues: map[string]*memQueue{}, topics: map[string]*memTopic{}}, nil
+	return &Channels{Runtime: r, queues: map[string]*memQueue{}, topics: map[string]*memTopic{}, cookies: newCookieStore(), https: newHTTPSListeners()}, nil
 }
 
-var defaultChannels = func() *Channels {
-	r, err := NewChannels(channels.Config{})
-	if err != nil {
-		panic(err)
-	}
-	return r
-}()
+// errNoRuntime is the error of a step that needs the runtime of its flow (its
+// channels, stores, views, cookies or listeners) and was made without one.
+var errNoRuntime = errors.New("no channel runtime is bound to the step: load the flow through a DIF runtime")
 
-// DefaultChannels returns the channels that flows loaded without a runtime share.
-func DefaultChannels() *Channels { return defaultChannels }
-
-func channelRuntime(p stepdef.Params) *Channels {
-	if r, ok := p[ChannelRuntimeKey].(*Channels); ok {
-		return r
+// channelRuntime returns the runtime the loader bound to the step (as
+// ChannelRuntimeKey), or errNoRuntime: a step never falls back to channels
+// shared by the whole process.
+func channelRuntime(p stepdef.Params) (*Channels, error) {
+	if r, ok := p[ChannelRuntimeKey].(*Channels); ok && r != nil {
+		return r, nil
 	}
-	return defaultChannels
+	return nil, errNoRuntime
 }
 func admissionPolicy(p stepdef.Params) (channels.Policy, error) {
 	overflow, _ := p["overflow"].(string)
@@ -87,7 +90,6 @@ type queued struct {
 func (e queued) entry() channels.Entry {
 	return channels.Entry{Message: e.m, Reply: e.reply, Wait: e.wait, Release: e.release, ID: e.id}
 }
-func queueNamed(name string) *memQueue { return defaultChannels.queue(name) }
 func (r *Channels) queue(name string) *memQueue {
 	r.mu.Lock()
 	defer r.mu.Unlock()

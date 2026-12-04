@@ -33,13 +33,6 @@ func resolveViewName(p stepdef.Params, name string) (string, error) {
 	return name, nil
 }
 
-func viewReaderOf(p stepdef.Params) stepdef.ViewReader {
-	if vr, ok := p[stepdef.ViewReaderBinding].(stepdef.ViewReader); ok && vr != nil {
-		return vr
-	}
-	return channelRuntime(p).Views()
-}
-
 type viewAction struct {
 	viewName  string
 	operation string
@@ -69,12 +62,13 @@ func newViewAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if op == "" {
 		op = "get"
 	}
-	a := &viewAction{
-		viewName:  canonical,
-		operation: op,
-		reader:    viewReaderOf(p),
-		channels:  channelRuntime(p),
-		header:    optString(p, "headerName"),
+	// The views are read through the bound reader, else through those of the
+	// step's runtime, which it then needs.
+	a := &viewAction{viewName: canonical, operation: op, header: optString(p, "headerName")}
+	if vr, ok := p[stepdef.ViewReaderBinding].(stepdef.ViewReader); ok && vr != nil {
+		a.reader = vr
+	} else if a.channels, err = channelRuntime(p); err != nil {
+		return nil, err
 	}
 	flow := flowOf(p)
 	if a.header != "" {
@@ -230,12 +224,9 @@ func isViewFieldToken(s string) bool {
 func (c *compiler) viewReference(b *block, rest string) (evalFn, error) {
 	name, keyAndField, ok := strings.Cut(rest, ":")
 	var views map[string]stepdef.View
-	rt := defaultChannels
+	rt := c.runtime
 	if c.flow != nil {
-		views = c.flow.views
-		if c.flow.channels != nil {
-			rt = c.flow.channels
-		}
+		views, rt = c.flow.views, c.flow.channels
 	}
 	// <namespace>:<name>:<key>[.<field>] when the flow sees a view by that name.
 	if second, after, more := strings.Cut(keyAndField, ":"); ok && more && views != nil {
@@ -278,6 +269,9 @@ func (c *compiler) viewReference(b *block, rest string) (evalFn, error) {
 		if fullKeyFn, err = c.template(b, keyAndField); err != nil {
 			return nil, err
 		}
+	}
+	if rt == nil { // the views are those of the step's runtime
+		return c.noRuntime(b)
 	}
 
 	return func(e *env) (any, error) {

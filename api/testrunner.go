@@ -20,7 +20,6 @@ import (
 	"dif/internal/program"
 	"dif/message"
 	stepdef "dif/steps/definition"
-	stepimpl "dif/steps/impl"
 )
 
 // TestResult is the outcome of one declarative flow test.
@@ -244,7 +243,12 @@ func (p *PreparedProgram) buildFlowWithMocks(
 		return nil, nil, fmt.Errorf("hermetic runtime initialization failed: %w", err)
 	}
 
-	flow, err := entry.Plan.Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+	steps, err := stepRegistry()
+	if err != nil {
+		rt.Close()
+		return nil, nil, err
+	}
+	flow, err := entry.Plan.Build(loaderOptions(steps), func(n *flowdef.Node) (stepdef.Processor, error) {
 		if n.Kind == stepdef.Source {
 			return noopSourceProcessor{}, nil
 		}
@@ -254,10 +258,7 @@ func (p *PreparedProgram) buildFlowWithMocks(
 			}
 			return &mockActionProcessor{state: ms}, nil
 		}
-		return steps.ProcessorWithParams(n, stepdef.Params{
-			stepimpl.ChannelRuntimeKey: rt.channels,
-			stepimpl.FlowRuntimeKey:    n.Flow,
-		})
+		return rt.processor(steps, n)
 	})
 	if err != nil {
 		rt.Close()

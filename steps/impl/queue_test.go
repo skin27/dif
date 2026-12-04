@@ -15,8 +15,8 @@ import (
 // Queues are shared by the whole process, so every test uses its own names.
 
 func TestQueueOrderAndCapacity(t *testing.T) {
-	q := queueNamed(t.Name())
-	if queueNamed(t.Name()) != q {
+	q := testChannels(t).queue(t.Name())
+	if testChannels(t).queue(t.Name()) != q {
 		t.Fatal("a name gives one queue")
 	}
 	for i := range queueCapacity {
@@ -42,7 +42,7 @@ func TestQueueOrderAndCapacity(t *testing.T) {
 }
 
 func TestQueueTakeWaits(t *testing.T) {
-	q := queueNamed(t.Name())
+	q := testChannels(t).queue(t.Name())
 	go func() {
 		time.Sleep(20 * time.Millisecond)
 		q.put(message.New("late"))
@@ -113,7 +113,7 @@ func TestQueueActionToQueueSource(t *testing.T) {
 }
 
 func TestQueueSourceKeepsMessageWhenFlowStops(t *testing.T) {
-	q := queueNamed(t.Name())
+	q := testChannels(t).queue(t.Name())
 	q.put(message.New("kept"))
 	src := mustProcessor(t, stepdef.Source, "queue:"+t.Name(), nil).(stepdef.SourceProcessor)
 	src.Run(context.Background(), func(message.Message, func(message.Message, error)) error {
@@ -141,7 +141,7 @@ func TestQueueEnqueueWithoutConsumer(t *testing.T) {
 		t.Fatalf("enqueue = %v, %v", out, err)
 	}
 	m[message.Body] = "changed"
-	q := queueNamed(t.Name())
+	q := testChannels(t).queue(t.Name())
 	e, err := q.take(context.Background())
 	if err != nil || e.m[message.Body] != "original" || e.reply != nil || e.wait != nil {
 		t.Fatalf("queued = %v, %v", e, err)

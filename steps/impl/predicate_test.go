@@ -66,7 +66,7 @@ func TestPredicateFailsAtRuntime(t *testing.T) {
 	if _, err := p(message.New("1")); err == nil || !strings.Contains(err.Error(), "${bodyAs(Integer)}: the body cannot be converted to Integer") {
 		t.Errorf("err = %v", err)
 	}
-	r, err := newRouter(stepdef.Router, "content", nil, stepdef.Link{}, stepdef.Link{Rule: "r", Expression: "${bodyAs(Integer)} == '1'"})
+	r, err := newRouter(t, stepdef.Router, "content", nil, stepdef.Link{}, stepdef.Link{Rule: "r", Expression: "${bodyAs(Integer)} == '1'"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	flowimpl "dif/flows/impl"
 	"dif/internal/mapping"
 	stepdef "dif/steps/definition"
+	"dif/steps/registry"
 )
 
 // FlowInfo describes a statically validated flow without exposing option values
@@ -122,16 +123,20 @@ func Inspect(path string) (*FlowInfo, error) {
 
 // InspectBytes statically validates a previously resolved DIL document.
 func InspectBytes(data []byte) (*FlowInfo, error) {
-	f, err := parseFlow(data, func(n *flowdef.Node) (stepdef.Processor, error) {
+	steps, err := stepRegistry()
+	if err != nil {
+		return nil, err
+	}
+	f, err := parseFlow(steps, data, func(n *flowdef.Node) (stepdef.Processor, error) {
 		return nil, steps.Validate(n)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return inspectFlow(f)
+	return inspectFlow(steps, f)
 }
 
-func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
+func inspectFlow(steps *registry.Registry, f *flowdef.Flow) (*FlowInfo, error) {
 	if f.ID == "" {
 		return nil, fmt.Errorf("flow has no id")
 	}
@@ -186,7 +191,7 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 		name, _, _ := strings.Cut(n.URI, ":")
 		node := NodeInfo{ID: n.ID, Kind: n.Kind, Step: name, Links: []LinkInfo{}, Interceptor: strings.HasPrefix(n.ID, flowimpl.InterceptorPrefix), Block: n.Block}
 		var declared bool
-		node.Capabilities, declared = stepCapabilities(n)
+		node.Capabilities, declared = stepCapabilities(steps, n)
 		node.CapabilitiesUndeclared = !declared
 		if info, ok := n.Bindings["dif.internal.processorInfo"].(flowimpl.ProcessorInfo); ok {
 			node.Processor = &info
@@ -276,7 +281,7 @@ func inspectFlow(f *flowdef.Flow) (*FlowInfo, error) {
 		}
 		return a.StepID < b.StepID
 	})
-	info.Diagnostics = checkFlow(f)
+	info.Diagnostics = checkFlow(steps, f)
 	return info, nil
 }
 

@@ -32,7 +32,7 @@ func TestParseErrorHandlersByError(t *testing.T) {
 		errorStepWithRoute("files", `{"errorClass":"*fs.*","errorStep":"x","maximumRedeliveries":3,"redeliveryDelay":100,"backoffMultiplier":"2","maximumRedeliveryDelay":250}`),
 		errorStepWithRoute("web", `{"errorUri":"https","errorMessage":"status [45]\\d\\d","handled":false}`),
 		errorStepWithRoute("rest", `{}`),
-	)), newNoop)
+	)), Options{}, newNoop)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestParseErrorHandlersByError(t *testing.T) {
 
 // A flow may have handlers with a match only; an error none takes fails.
 func TestParseErrorHandlersWithoutDefault(t *testing.T) {
-	f, err := Parse([]byte(errorFlow(errorStepWithRoute("files", `{"errorClass":"*fs.*"}`))), newNoop)
+	f, err := Parse([]byte(errorFlow(errorStepWithRoute("files", `{"errorClass":"*fs.*"}`))), Options{}, newNoop)
 	if err != nil || f.Error != nil || len(f.Handlers) != 1 {
 		t.Errorf("handlers = %v, default = %v, err = %v; want one handler and no default", f.Handlers, f.Error, err)
 	}
@@ -102,7 +102,7 @@ func TestParseErrorHandlersInvalid(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Parse([]byte(tt.json), newNoop)
+			_, err := Parse([]byte(tt.json), Options{}, newNoop)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want containing %q", err, tt.want)
 			}
@@ -112,22 +112,22 @@ func TestParseErrorHandlersInvalid(t *testing.T) {
 
 // handled may be written as text, as DIL converted from XML has it.
 func TestParseErrorHandlerHandledAsText(t *testing.T) {
-	f, err := Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"handled":"false"}}`)), newNoop)
+	f, err := Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"handled":"false"}}`)), Options{}, newNoop)
 	if err != nil || !f.Error.Unhandled {
 		t.Errorf("handler = %+v, %v; want unhandled", f.Error, err)
 	}
 }
 
 func TestParseErrorHandlerUseOriginalMessage(t *testing.T) {
-	f, err := Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"useOriginalMessage":true}}`)), newNoop)
+	f, err := Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"useOriginalMessage":true}}`)), Options{}, newNoop)
 	if err != nil || !f.Error.UseOriginalMessage {
 		t.Fatalf("handler = %+v, %v; want UseOriginalMessage=true", f.Error, err)
 	}
-	f, err = Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"useOriginalMessage":"true"}}`)), newNoop)
+	f, err = Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"useOriginalMessage":"true"}}`)), Options{}, newNoop)
 	if err != nil || !f.Error.UseOriginalMessage {
 		t.Fatalf("string bool handler = %+v, %v; want UseOriginalMessage=true", f.Error, err)
 	}
-	if _, err := Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"useOriginalMessage":"maybe"}}`)), newNoop); err == nil || !strings.Contains(err.Error(), "option useOriginalMessage") {
+	if _, err := Parse([]byte(errorFlow(`{"id":"e","type":"error","uri":"failedexchange","options":{"useOriginalMessage":"maybe"}}`)), Options{}, newNoop); err == nil || !strings.Contains(err.Error(), "option useOriginalMessage") {
 		t.Fatalf("invalid useOriginalMessage err = %v", err)
 	}
 }
@@ -145,7 +145,7 @@ func TestErrorStepMatchesBlock(t *testing.T) {
 		errorStepWithRoute("inner", `{"errorStep":"a/second"}`) + `,` +
 		errorStepWithRoute("pattern", `{"errorStep":"a/*"}`)
 	doc := `{"dil":{"core":` + core + `,"integrations":{"integration":{"flows":{"flow":{"id":"f","steps":{"step":[` + steps + `]}}}}}}}`
-	f, err := Parse([]byte(doc), newNoop)
+	f, err := Parse([]byte(doc), Options{}, newNoop)
 	if err != nil {
 		t.Fatal(err)
 	}

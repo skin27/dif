@@ -47,7 +47,7 @@ func TestHTTPIdentityRoundTrip(t *testing.T) {
 		}
 		return nil
 	}))
-	a := httpsAction{url: server.URL, method: http.MethodPost, client: server.Client()}
+	a := httpsAction{url: server.URL, method: http.MethodPost, client: server.Client(), cookies: newCookieStore()}
 	out, err := a.Process(context.Background(), m)
 	server.Close()
 	if err != nil {

@@ -41,7 +41,7 @@ func TestWireTap(t *testing.T) {
 	}
 
 	for _, links := range [][]stepdef.Link{{{}}, {{Rule: "wiretap"}}, {{}, {}, {Rule: "wiretap"}}, {{Rule: "wiretap"}, {Rule: "wiretap"}, {}}} {
-		if _, err := newRouter(stepdef.Router, "wiretap", nil, links...); err == nil || !strings.Contains(err.Error(), "needs one outbound link with rule wiretap and one without") {
+		if _, err := newRouter(t, stepdef.Router, "wiretap", nil, links...); err == nil || !strings.Contains(err.Error(), "needs one outbound link with rule wiretap and one without") {
 			t.Errorf("links %v: err = %v", links, err)
 		}
 	}
@@ -94,14 +94,14 @@ func TestContentRouter(t *testing.T) {
 		{[]stepdef.Link{{Rule: "r", Language: "groovy", Expression: "true"}}, `outbound link 0 (rule r): language "groovy" is not supported`},
 		{[]stepdef.Link{{Rule: "r", Language: "xpath", Expression: "//a["}}, `outbound link 0 (rule r): xpath "//a["`},
 	} {
-		if _, err := newRouter(stepdef.Router, "content", nil, tt.links...); err == nil || !strings.Contains(err.Error(), tt.want) {
+		if _, err := newRouter(t, stepdef.Router, "content", nil, tt.links...); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("err = %v, want containing %q", err, tt.want)
 		}
 	}
 }
 
 func TestFilter(t *testing.T) {
-	r, err := newRouter(stepdef.Action, "filter", map[string]any{"language": "xpath", "expression": "/persons/person/name= 'John Doe'"}, stepdef.Link{})
+	r, err := newRouter(t, stepdef.Action, "filter", map[string]any{"language": "xpath", "expression": "/persons/person/name= 'John Doe'"}, stepdef.Link{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,10 +121,10 @@ func TestFilter(t *testing.T) {
 
 	wantInvalid(t, stepdef.Action, "filter", nil, "missing required option expression")
 	wantInvalid(t, stepdef.Action, "filter", map[string]any{"language": "groovy", "expression": "true"}, `option language: "groovy" is not one of`)
-	if _, err := newRouter(stepdef.Action, "filter", map[string]any{"language": "xpath", "expression": "//a["}, stepdef.Link{}); err == nil || !strings.Contains(err.Error(), `option expression: xpath "//a["`) {
+	if _, err := newRouter(t, stepdef.Action, "filter", map[string]any{"language": "xpath", "expression": "//a["}, stepdef.Link{}); err == nil || !strings.Contains(err.Error(), `option expression: xpath "//a["`) {
 		t.Errorf("err = %v", err)
 	}
-	if _, err := newRouter(stepdef.Router, "filter", map[string]any{"expression": "true"}, stepdef.Link{}, stepdef.Link{}); err == nil || !strings.Contains(err.Error(), "needs one outbound link, has 2") {
+	if _, err := newRouter(t, stepdef.Router, "filter", map[string]any{"expression": "true"}, stepdef.Link{}, stepdef.Link{}); err == nil || !strings.Contains(err.Error(), "needs one outbound link, has 2") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -149,7 +149,7 @@ func TestSplitXML(t *testing.T) {
 }
 
 func TestSplitJSONAndActionPosition(t *testing.T) {
-	r, err := newRouter(stepdef.Action, "split", map[string]any{"language": "jsonpath", "expression": "$.store.book"}, stepdef.Link{})
+	r, err := newRouter(t, stepdef.Action, "split", map[string]any{"language": "jsonpath", "expression": "$.store.book"}, stepdef.Link{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,11 +172,11 @@ func TestSplitJSONAndActionPosition(t *testing.T) {
 }
 
 func TestSplitInvalid(t *testing.T) {
-	r, _ := newRouter(stepdef.Router, "split", map[string]any{"expression": "/a"}, stepdef.Link{Rule: "split"})
+	r, _ := newRouter(t, stepdef.Router, "split", map[string]any{"expression": "/a"}, stepdef.Link{Rule: "split"})
 	if _, err := r.Route(context.Background(), message.New("not xml")); err == nil || !strings.Contains(err.Error(), "body is not XML") {
 		t.Errorf("err = %v", err)
 	}
-	r, _ = newRouter(stepdef.Router, "split", map[string]any{"language": "jsonpath", "expression": "$.a"}, stepdef.Link{Rule: "split"})
+	r, _ = newRouter(t, stepdef.Router, "split", map[string]any{"language": "jsonpath", "expression": "$.a"}, stepdef.Link{Rule: "split"})
 	if _, err := r.Route(context.Background(), message.New("not json")); err == nil || !strings.Contains(err.Error(), "body is not JSON") {
 		t.Errorf("err = %v", err)
 	}
@@ -194,7 +194,7 @@ func TestSplitInvalid(t *testing.T) {
 		{map[string]any{"language": "groovy", "expression": "x"}, []stepdef.Link{{Rule: "split"}}, `option language: "groovy" is not one of`},
 		{nil, []stepdef.Link{{Rule: "split"}}, "missing required option expression"},
 	} {
-		if _, err := newRouter(stepdef.Router, "split", tt.opts, tt.links...); err == nil || !strings.Contains(err.Error(), tt.want) {
+		if _, err := newRouter(t, stepdef.Router, "split", tt.opts, tt.links...); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%v %v: err = %v, want containing %q", tt.opts, tt.links, err, tt.want)
 		}
 	}
@@ -221,7 +221,7 @@ const tables = `<root><h:table xmlns:h="http://www.w3.org/TR/html4/"><h:tr><h:td
 
 func TestSplitWithNamespace(t *testing.T) {
 	opts := map[string]any{"expression": "/root/h:table", "nsprefix": "h", "namespace": "http://www.w3.org/TR/html4/"}
-	r, err := newRouter(stepdef.Router, "splitwithnamespace", opts, stepdef.Link{}, stepdef.Link{Rule: "split"})
+	r, err := newRouter(t, stepdef.Router, "splitwithnamespace", opts, stepdef.Link{}, stepdef.Link{Rule: "split"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestSplitWithNamespace(t *testing.T) {
 	}
 
 	// Without the binding the prefix is unknown, and the plain split cannot use it.
-	if _, err := newRouter(stepdef.Router, "split", map[string]any{"expression": "/root/h:table"}, stepdef.Link{}, stepdef.Link{Rule: "split"}); err == nil {
+	if _, err := newRouter(t, stepdef.Router, "split", map[string]any{"expression": "/root/h:table"}, stepdef.Link{}, stepdef.Link{Rule: "split"}); err == nil {
 		t.Error("split accepted a prefix that stands for nothing")
 	}
 	for _, tt := range []struct {
@@ -248,7 +248,7 @@ func TestSplitWithNamespace(t *testing.T) {
 		{map[string]any{"expression": "/a", "nsprefix": "a:b", "namespace": "urn:x"}, "is not an XML prefix"},
 		{map[string]any{"expression": "/h:a", "nsprefix": "g", "namespace": "urn:x"}, "option expression"},
 	} {
-		if _, err := newRouter(stepdef.Router, "splitwithnamespace", tt.opts, stepdef.Link{}, stepdef.Link{Rule: "split"}); err == nil || !strings.Contains(err.Error(), tt.want) {
+		if _, err := newRouter(t, stepdef.Router, "splitwithnamespace", tt.opts, stepdef.Link{}, stepdef.Link{Rule: "split"}); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%v: err = %v, want containing %q", tt.opts, err, tt.want)
 		}
 	}
@@ -257,7 +257,7 @@ func TestSplitWithNamespace(t *testing.T) {
 func TestSplitAndAggregateWithNamespace(t *testing.T) {
 	// As in the fixture: the expression is on the split link.
 	opts := map[string]any{"nsprefix": "h", "namespace": "http://www.w3.org/TR/html4/", "aggregateType": "xml"}
-	r, err := newRouter(stepdef.Router, "splitandaggregatewithnamespace", opts, stepdef.Link{}, stepdef.Link{Rule: "split", Expression: "/root/h:table"})
+	r, err := newRouter(t, stepdef.Router, "splitandaggregatewithnamespace", opts, stepdef.Link{}, stepdef.Link{Rule: "split", Expression: "/root/h:table"})
 	if err != nil {
 		t.Fatal(err)
 	}

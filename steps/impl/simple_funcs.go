@@ -25,67 +25,116 @@ type (
 	refDef  func(c *compiler, b *block) (evalFn, error)
 )
 
-var (
-	simpleFuncs map[string]funcDef // ${name(args)}
-	simpleRefs  map[string]refDef  // ${name}
-)
+// simpleFunc returns the function ${name(args)} of the simple language. It is
+// a function rather than a table because the functions compile their
+// arguments with the compiler that looks them up here.
+func simpleFunc(name string) (funcDef, bool) {
+	switch name {
+	case "function":
+		return namedFunction, true
+	case "capitalize":
+		return unary(func(s string) any { return capitalizeAll(s) }), true
+	case "uppercase":
+		return unary(func(s string) any { return strings.ToUpper(s) }), true
+	case "lowercase":
+		return unary(func(s string) any { return strings.ToLower(s) }), true
+	case "trim":
+		return unary(func(s string) any { return javaTrim(s) }), true
+	case "normalizeWhitespace":
+		return unary(func(s string) any { return strings.Join(strings.Fields(s), " ") }), true
+	case "quote":
+		return unary(func(s string) any { return quoteText(s) }), true
+	case "unquote":
+		return unary(func(s string) any { return stripQuotes(s) }), true
+	case "safeQuote":
+		return safeQuote, true
+	case "length":
+		return sizeOf(true), true
+	case "size":
+		return sizeOf(false), true
+	case "val":
+		return val, true
+	case "pad":
+		return pad, true
+	case "concat":
+		return concat, true
+	case "replace":
+		return replace, true
+	case "substring":
+		return substring, true
+	case "substringBefore":
+		return substringAround("before"), true
+	case "substringAfter":
+		return substringAround("after"), true
+	case "substringBetween":
+		return substringBetween, true
+	case "contains":
+		return containsFunc, true
+	case "sum":
+		return mathReduce("sum"), true
+	case "min":
+		return mathReduce("min"), true
+	case "max":
+		return mathReduce("max"), true
+	case "average":
+		return mathReduce("average"), true
+	case "abs":
+		return mathUnary("abs"), true
+	case "ceil":
+		return mathUnary("ceil"), true
+	case "floor":
+		return mathUnary("floor"), true
+	case "join":
+		return join, true
+	case "split":
+		return split, true
+	case "distinct":
+		return collection("distinct"), true
+	case "reverse":
+		return collection("reverse"), true
+	case "sort":
+		return sortFunc, true
+	case "range":
+		return rangeFunc, true
+	case "hash":
+		return hashFunc, true
+	case "empty":
+		return emptyFunc, true
+	case "newEmpty":
+		return emptyFunc, true
+	case "iif":
+		return iif, true
+	case "not":
+		return notFunc, true
+	case "isEmpty":
+		return isEmptyFunc, true
+	case "isNumeric":
+		return isNumericFunc, true
+	case "jsonpath":
+		return jsonpathFunc, true
+	case "xpath":
+		return xpathFunc, true
+	case "jq":
+		return jqFunc, true
+	case "attachmentContentAsText":
+		return attachmentContentAsText, true
+	}
+	return nil, false
+}
 
-func init() {
-	simpleFuncs = map[string]funcDef{
-		"function":                namedFunction,
-		"capitalize":              unary(func(s string) any { return capitalizeAll(s) }),
-		"uppercase":               unary(func(s string) any { return strings.ToUpper(s) }),
-		"lowercase":               unary(func(s string) any { return strings.ToLower(s) }),
-		"trim":                    unary(func(s string) any { return javaTrim(s) }),
-		"normalizeWhitespace":     unary(func(s string) any { return strings.Join(strings.Fields(s), " ") }),
-		"quote":                   unary(func(s string) any { return quoteText(s) }),
-		"unquote":                 unary(func(s string) any { return stripQuotes(s) }),
-		"safeQuote":               safeQuote,
-		"length":                  sizeOf(true),
-		"size":                    sizeOf(false),
-		"val":                     val,
-		"pad":                     pad,
-		"concat":                  concat,
-		"replace":                 replace,
-		"substring":               substring,
-		"substringBefore":         substringAround("before"),
-		"substringAfter":          substringAround("after"),
-		"substringBetween":        substringBetween,
-		"contains":                containsFunc,
-		"sum":                     mathReduce("sum"),
-		"min":                     mathReduce("min"),
-		"max":                     mathReduce("max"),
-		"average":                 mathReduce("average"),
-		"abs":                     mathUnary("abs"),
-		"ceil":                    mathUnary("ceil"),
-		"floor":                   mathUnary("floor"),
-		"join":                    join,
-		"split":                   split,
-		"distinct":                collection("distinct"),
-		"reverse":                 collection("reverse"),
-		"sort":                    sortFunc,
-		"range":                   rangeFunc,
-		"hash":                    hashFunc,
-		"empty":                   emptyFunc,
-		"newEmpty":                emptyFunc,
-		"iif":                     iif,
-		"not":                     notFunc,
-		"isEmpty":                 isEmptyFunc,
-		"isNumeric":               isNumericFunc,
-		"jsonpath":                jsonpathFunc,
-		"xpath":                   xpathFunc,
-		"jq":                      jqFunc,
-		"attachmentContentAsText": attachmentContentAsText,
-	}
-	simpleRefs = map[string]refDef{
-		"uuid": func(*compiler, *block) (evalFn, error) {
+// simpleRef returns the reference ${name} of the simple language.
+func simpleRef(name string) (refDef, bool) {
+	switch name {
+	case "uuid":
+		return func(*compiler, *block) (evalFn, error) {
 			return func(*env) (any, error) { return newUUID(), nil }, nil
-		},
-		"null": func(*compiler, *block) (evalFn, error) {
+		}, true
+	case "null":
+		return func(*compiler, *block) (evalFn, error) {
 			return func(*env) (any, error) { return nil, nil }, nil
-		},
+		}, true
 	}
-	registerStateRefs(simpleRefs)
+	return stateRef(name)
 }
 
 // removeQuotes takes every quote out of s, as Camel's StringHelper.removeQuotes does.

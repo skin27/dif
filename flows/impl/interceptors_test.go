@@ -31,7 +31,7 @@ const audit = `{"name":"audit","action":{"uri":"log","options":{"showBody":true}
 // route lists the main path of the flow from the source, as kind:id.
 func route(t *testing.T, core string) (string, *flowdef.Flow) {
 	t.Helper()
-	f, err := Parse([]byte(interceptedFlow(core)), newNoop)
+	f, err := Parse([]byte(interceptedFlow(core)), Options{}, newNoop)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestInterceptorsInvalid(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Parse([]byte(interceptedFlow(tt.core)), newNoop)
+			_, err := Parse([]byte(interceptedFlow(tt.core)), Options{}, newNoop)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want containing %q", err, tt.want)
 			}
@@ -172,7 +172,7 @@ func TestWeaveIdCollision(t *testing.T) {
 	data := strings.Replace(interceptedFlow(interceptors(audit+`}`)), `"id":"h","type":"sink"`, `"id":"intercept:audit:x","type":"sink"`, 1)
 	data = strings.Replace(data, `"link":{"id":"h","bound":"out"}`, `"link":{"id":"intercept:audit:x","bound":"out"}`, 1)
 	data = strings.Replace(data, `"link":{"id":"h","bound":"in"}`, `"link":{"id":"intercept:audit:x","bound":"in"}`, 1)
-	if _, err := Parse([]byte(data), newNoop); err == nil || !strings.Contains(err.Error(), `interceptor "audit": id "intercept:audit:x" is already used`) {
+	if _, err := Parse([]byte(data), Options{}, newNoop); err == nil || !strings.Contains(err.Error(), `interceptor "audit": id "intercept:audit:x" is already used`) {
 		t.Errorf("err = %v, want the collision", err)
 	}
 }
@@ -233,7 +233,7 @@ func TestWeaveTransformGuardAfterOnError(t *testing.T) {
 			`{"id":"r","type":"router","uri":"content","links":{"link":[{"id":"r","bound":"in"},{"id":"b","bound":"out"}]}},` +
 			`{"id":"b","type":"sink","uri":"log","links":{"link":{"id":"b","bound":"in"}}}` +
 			`]}}}}}}}`
-		f, err := Parse([]byte(doc), newNoop)
+		f, err := Parse([]byte(doc), Options{}, newNoop)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,7 +271,7 @@ func TestWeaveAroundBlock(t *testing.T) {
 	build := func(t *testing.T, declarations ...string) (string, map[string]*flowdef.Node) {
 		t.Helper()
 		nodes := map[string]*flowdef.Node{}
-		f, err := Parse([]byte(blockDoc(core(declarations...), callOf("intake", "intake", `{}`))), func(n *flowdef.Node) (stepdef.Processor, error) {
+		f, err := Parse([]byte(blockDoc(core(declarations...), callOf("intake", "intake", `{}`))), Options{}, func(n *flowdef.Node) (stepdef.Processor, error) {
 			nodes[n.ID] = n
 			return noop{}, nil
 		})

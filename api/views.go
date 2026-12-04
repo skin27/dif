@@ -49,30 +49,25 @@ func (simpleViewCompiler) CompileBool(expr string) (func(context.Context, messag
 	return stepimpl.CompileSimpleBool(expr)
 }
 
-// defaultViews backs flows loaded without an explicit Runtime.
-var defaultViews = func() *views.Manager {
-	ch := stepimpl.DefaultChannels()
-	m := views.NewManager(ch.Runtime, nil, ch.Taps(), simpleViewCompiler{})
-	ch.SetViews(m)
-	return m
-}()
-
 // DefaultViews returns operational metadata for views registered on the
-// process-default channels (used by the interactive shell).
-func DefaultViews() []ViewStatus { return defaultViews.Statuses() }
+// default runtime, that of the programs loaded without one (used by the
+// interactive shell). The functions of the default views read the default
+// runtime but do not make it: before anything was loaded without a runtime
+// there are no views.
+func DefaultViews() []ViewStatus { return defaults.built().Views() }
 
 // GetDefaultView returns one row by key from a view in the default runtime.
 func GetDefaultView(name, key string) (map[string]any, bool, error) {
-	return defaultViews.Get(name, key)
+	return defaults.built().GetView(name, key)
 }
 
 // QueryDefaultView filters, sorts and bounds rows of a view in the default runtime.
 func QueryDefaultView(name string, q ViewQuery) ([]map[string]any, error) {
-	return defaultViews.Query(name, q)
+	return defaults.built().QueryView(name, q)
 }
 
 // StopDefaultViews stops any running view projectors on the default runtime.
-func StopDefaultViews() { defaultViews.Stop() }
+func StopDefaultViews() { defaults.built().StopViews() }
 
 // Views returns safe operational metadata for all views registered on the
 // runtime, sorted by name (never row data or expressions).
@@ -163,10 +158,14 @@ func (p *Program) StartViews(ctx context.Context) error {
 	if p == nil || len(p.Views) == 0 {
 		return nil
 	}
-	mgr := defaultViews
-	if p.runtime != nil && p.runtime.views != nil {
-		mgr = p.runtime.views
+	rt := p.runtime
+	if rt == nil {
+		var err error
+		if rt, err = defaults.defaultRuntime(); err != nil {
+			return err
+		}
 	}
+	mgr := rt.views
 	for _, sp := range p.Views {
 		if _, err := mgr.Register(sp); err != nil {
 			return err
@@ -184,7 +183,7 @@ func (p *Program) StopViews() {
 		p.runtime.StopViews()
 		return
 	}
-	defaultViews.Stop()
+	defaults.built().StopViews()
 }
 
 // checkViews validates every declared view of the program against its schema,

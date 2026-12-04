@@ -10,10 +10,10 @@ import (
 	goora "github.com/sijms/go-ora/v2"
 )
 
-// The oracle driver is github.com/sijms/go-ora/v2, which is pure Go. The database
-// option is the service name, such as xe.
-func init() {
-	sqlDialects["oracle"] = &sqlDialect{
+// oracleDialect is the oracle database; its driver is github.com/sijms/go-ora/v2,
+// which is pure Go. The database option is the service name, such as xe.
+func oracleDialect() *sqlDialect {
+	return &sqlDialect{
 		name:        "oracle",
 		defaultPort: 1521,
 		placeholder: func(i int) string { return ":" + strconv.Itoa(i) },

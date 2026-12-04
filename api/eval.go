@@ -42,8 +42,21 @@ func TraceFlow(ctx context.Context, flow *Flow, msg Message) (*Result, *engine.T
 
 // EvalExpression evaluates a simple, difmap/1 (or map), xpath, or jsonpath
 // expression against msg without mutating msg, returning the computed value
-// and its human-readable type name.
+// and its human-readable type name. ${store:...} and ${view:...} read the
+// default runtime, that of the flows loaded without one; before anything was
+// loaded without a runtime there is none (EvalExpression does not make it),
+// and they fail.
 func EvalExpression(ctx context.Context, lang, expr string, msg Message) (any, string, error) {
+	return evalExpression(ctx, defaultChannels(), lang, expr, msg)
+}
+
+// EvalExpression evaluates an expression as the package-level EvalExpression
+// does, with ${store:...} and ${view:...} reading the runtime's stores and views.
+func (r *Runtime) EvalExpression(ctx context.Context, lang, expr string, msg Message) (any, string, error) {
+	return evalExpression(ctx, r.channels, lang, expr, msg)
+}
+
+func evalExpression(ctx context.Context, rt *stepimpl.Channels, lang, expr string, msg Message) (any, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -60,7 +73,7 @@ func EvalExpression(ctx context.Context, lang, expr string, msg Message) (any, s
 	)
 	switch normalized {
 	case "simple", "xpath", "jsonpath":
-		val, err = stepimpl.EvalExpression(ctx, normalized, expr, m)
+		val, err = stepimpl.EvalExpression(ctx, rt, normalized, expr, m)
 	case "map", "difmap/1":
 		ct, _ := m[message.ContentType].(string)
 		val, err = mapping.EvalExpression(ctx, expr, m[message.Body], ct, m, mapping.Limits{})
@@ -92,11 +105,19 @@ func ExecInline(ctx context.Context, dilChain string, msg Message) (*Result, *en
 	if err != nil {
 		return nil, nil, err
 	}
-	f, err := parseFlow(data, func(n *flowdef.Node) (stepdef.Processor, error) {
+	steps, err := stepRegistry()
+	if err != nil {
+		return nil, nil, err
+	}
+	rt, err := defaults.defaultRuntime() // the chain's steps use the default runtime, as flows loaded without one do
+	if err != nil {
+		return nil, nil, err
+	}
+	f, err := parseFlow(steps, data, func(n *flowdef.Node) (stepdef.Processor, error) {
 		if n.Kind == stepdef.Source {
 			return noopSourceProcessor{}, nil
 		}
-		return steps.Processor(n)
+		return rt.processor(steps, n)
 	})
 	if err != nil {
 		return nil, nil, err

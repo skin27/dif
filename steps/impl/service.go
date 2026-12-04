@@ -29,7 +29,11 @@ func newServiceSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := channelRuntime(p).queue("service:" + sb.ID)
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
+	q := rt.queue("service:" + sb.ID)
 	if q.core.Durable() {
 		return nil, fmt.Errorf("service endpoints must use memory storage")
 	}
@@ -63,7 +67,11 @@ func newServiceCaller(p stepdef.Params, isSink bool) (serviceAction, error) {
 	if err != nil {
 		return serviceAction{}, err
 	}
-	q := channelRuntime(p).queue("service:" + sb.ID)
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return serviceAction{}, err
+	}
+	q := rt.queue("service:" + sb.ID)
 	if q.core.Durable() {
 		return serviceAction{}, fmt.Errorf("service endpoints must use memory storage")
 	}

@@ -49,6 +49,7 @@ type httpsSource struct {
 	authUsername        string
 	authPassword        string
 	clientRoots         *x509.CertPool
+	listeners           *httpsListeners // of the runtime: sources on one address share its listener
 }
 
 func newHTTPSSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
@@ -73,6 +74,10 @@ func newHTTPSSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 			return nil, fmt.Errorf("client trust store: %w", err)
 		}
 	}
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	return httpsSource{
 		addr:                addr,
 		path:                path,
@@ -86,6 +91,7 @@ func newHTTPSSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 		authUsername:        authUser,
 		authPassword:        authPass,
 		clientRoots:         clientRoots,
+		listeners:           rt.https,
 	}, nil
 }
 
@@ -115,7 +121,7 @@ func (s httpsSource) RunReady(ctx context.Context, emit stepdef.Emit, ready func
 	if err := stepdef.Permit(ctx, stepdef.NetListen, listenTarget(s.addr)); err != nil {
 		return err
 	}
-	unregister, server, err := serveHTTPS(s.addr, s.identity, s.cert, s.path, s.matchPrefix, s.clientRoots != nil, s.handler(emit))
+	unregister, server, err := s.listeners.serve(s.addr, s.identity, s.cert, s.path, s.matchPrefix, s.clientRoots != nil, s.handler(emit))
 	if err != nil {
 		return err
 	}

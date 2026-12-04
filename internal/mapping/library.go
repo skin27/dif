@@ -12,11 +12,16 @@ import (
 
 var extraBuiltins = map[string]int{"isEmpty": 1, "replace": 3, "substring": 3, "contains": 2, "startsWith": 2, "endsWith": 2, "split": 2, "join": 2, "min": 1, "max": 1, "abs": 1, "distinct": 1, "keys": 1, "values": 1, "formatDate": 4}
 
-func init() {
-	for n, a := range extraBuiltins {
-		builtins[n] = a
+// builtinArity returns the number of arguments of the function name of the
+// mapping language: a core one (builtins) or one of the library (extraBuiltins).
+func builtinArity(name string) (int, bool) {
+	if n, ok := builtins[name]; ok {
+		return n, true
 	}
+	n, ok := extraBuiltins[name]
+	return n, ok
 }
+
 func (b *budget) work(n int) error {
 	if n > b.limits.Operations-b.ops {
 		return fmt.Errorf("mapping operation limit exceeded")

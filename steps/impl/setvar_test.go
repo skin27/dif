@@ -3,6 +3,7 @@ package impl
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"strings"
@@ -89,7 +90,7 @@ func TestSetVarAndRemoveVarLanguages(t *testing.T) {
 		}
 	}
 	// Condition evaluation with ${var.x}.
-	flt, err := newRouter(stepdef.Router, "filter", map[string]any{"language": "simple", "expression": "${var.customerId} == 'C042'"}, stepdef.Link{})
+	flt, err := newRouter(t, stepdef.Router, "filter", map[string]any{"language": "simple", "expression": "${var.customerId} == 'C042'"}, stepdef.Link{})
 	if err != nil {
 		t.Fatalf("newRouter filter: %v", err)
 	}
@@ -514,6 +515,13 @@ func mustProcessorWithParams(t *testing.T, kind, uri string, opts map[string]any
 	if links, ok := bindings[stepdef.Links].([]stepdef.Link); ok {
 		n.Links = links
 		n.Next = make([]*flowdef.Node, len(links))
+	}
+	if _, bound := bindings[ChannelRuntimeKey]; !bound {
+		bindings = maps.Clone(bindings)
+		if bindings == nil {
+			bindings = stepdef.Params{}
+		}
+		bindings[ChannelRuntimeKey] = testChannels(t)
 	}
 	p, err := steps.ProcessorWithParams(n, bindings)
 	if err != nil {

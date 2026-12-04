@@ -3,10 +3,9 @@ package api
 
 import (
 	"dif/engine"
-	flowimpl "dif/flows/impl"
+	flowdef "dif/flows/definition"
 	"dif/message"
 	stepdef "dif/steps/definition"
-	stepimpl "dif/steps/impl"
 	"dif/steps/registry"
 )
 
@@ -39,25 +38,29 @@ const (
 	Paused  = engine.Paused
 )
 
-// steps is the processor registry used by Load, holding the built-in steps.
-var steps = func() *registry.Registry {
-	r := registry.New()
-	if err := stepimpl.Register(r); err != nil {
-		panic(err) // the built-in schemas are embedded, so this is a programming error
-	}
-	flowimpl.SetPartitionKeyCompiler(stepimpl.CompilePartitionKey)
-	flowimpl.SetStepKnown(r.Has)
-	return r
-}()
-
-// RegisterStep adds a step processor that flows loaded afterwards can use. Its
+// RegisterStep adds a step processor that flows loaded afterwards can use, in
+// every runtime: the step registry is the one thing the runtimes share. Its
 // schema may put it in the core tier of the catalog ("tier": "core"), and its
 // Examples are shown by dif catalog as those of a built-in step.
-func RegisterStep(d StepDefinition) error { return steps.Register(d) }
+func RegisterStep(d StepDefinition) error {
+	steps, err := stepRegistry()
+	if err != nil {
+		return err
+	}
+	return steps.Register(d)
+}
 
 // StepCatalog returns the steps flows can use: the built-in steps and those
-// added with RegisterStep, sorted by name and kind.
-func StepCatalog() []StepInfo { return steps.Steps() }
+// added with RegisterStep, sorted by name and kind. It is empty when the
+// built-in steps cannot be registered, an error Load and the other functions
+// that build flows return.
+func StepCatalog() []StepInfo {
+	steps, err := stepRegistry()
+	if err != nil {
+		return nil
+	}
+	return steps.Steps()
+}
 
 // NewEngine returns an engine without flows; register loaded flows with Add.
 func NewEngine() *Engine { return engine.New() }
@@ -87,10 +90,21 @@ func Load(path string, onResult func(*Result, error)) (*Flow, error) {
 // paths retain their existing meaning: relative to the process working directory.
 // The document is DIL JSON, or DIL text when it is not JSON and starts with a
 // comment or a word.
+//
+// The flows loaded without a Runtime share the default runtime, made on the
+// first call: in-memory channels, stores, views, cookies and https listeners.
 func LoadBytes(data []byte, onResult func(*Result, error)) (*Flow, error) {
-	f, err := parseFlow(data, steps.Processor)
+	rt, err := defaults.defaultRuntime()
 	if err != nil {
 		return nil, err
 	}
-	return newFlow(f, onResult, defaultEvents, defaultErrors, nil, nil), nil
+	steps, err := stepRegistry()
+	if err != nil {
+		return nil, err
+	}
+	f, err := parseFlow(steps, data, func(n *flowdef.Node) (stepdef.Processor, error) { return rt.processor(steps, n) })
+	if err != nil {
+		return nil, err
+	}
+	return newFlow(f, onResult, rt.events, rt.errors, nil, nil), nil
 }

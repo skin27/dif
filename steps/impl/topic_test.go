@@ -12,7 +12,7 @@ import (
 )
 
 func TestTopicFanoutOrderAndCopies(t *testing.T) {
-	topic := topicNamed(t.Name())
+	topic := testChannels(t).topic(t.Name())
 	a := topic.subscribe(context.Background())
 	b := topic.subscribe(context.Background())
 	defer topic.unsubscribe(a)
@@ -39,13 +39,13 @@ func TestTopicFanoutOrderAndCopies(t *testing.T) {
 			t.Fatalf("subscriber b = %v, %v", right, err)
 		}
 	}
-	if queueNamed(t.Name()).len() != 0 {
+	if testChannels(t).queue(t.Name()).len() != 0 {
 		t.Fatal("topic delivered to a queue with the same name")
 	}
 }
 
 func TestTopicOverflowIsAtomic(t *testing.T) {
-	topic := topicNamed(t.Name())
+	topic := testChannels(t).topic(t.Name())
 	a := topic.subscribe(context.Background())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -83,7 +83,7 @@ func TestTopicOverflowIsAtomic(t *testing.T) {
 }
 
 func TestTopicSubscriptionLifecycle(t *testing.T) {
-	topic := topicNamed(t.Name())
+	topic := testChannels(t).topic(t.Name())
 	if err := topic.publish(context.Background(), message.New("before subscription")); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestTopicSubscriptionLifecycle(t *testing.T) {
 }
 
 func TestTopicConcurrentPublicationAndMembership(t *testing.T) {
-	topic := topicNamed(t.Name())
+	topic := testChannels(t).topic(t.Name())
 	a := topic.subscribe(context.Background())
 	b := topic.subscribe(context.Background())
 	defer topic.unsubscribe(a)
@@ -182,7 +182,7 @@ func TestTopicInvalidAndCancelled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := topicNamed(t.Name()).publish(ctx, message.New(nil)); !errors.Is(err, context.Canceled) {
+	if err := testChannels(t).topic(t.Name()).publish(ctx, message.New(nil)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("publish = %v", err)
 	}
 }

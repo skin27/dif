@@ -25,7 +25,7 @@ func TestBuildCompensateAndRollbackOption(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
-	f, err := Parse(data, func(*flowdef.Node) (stepdef.Processor, error) { return nil, nil })
+	f, err := Parse(data, Options{}, func(*flowdef.Node) (stepdef.Processor, error) { return nil, nil })
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestInvalidRollbackOptionReturnsOptionError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
-	_, err = Parse(data, func(*flowdef.Node) (stepdef.Processor, error) { return nil, nil })
+	_, err = Parse(data, Options{}, func(*flowdef.Node) (stepdef.Processor, error) { return nil, nil })
 	if err == nil {
 		t.Fatalf("expected error for invalid rollback option")
 	}
@@ -76,7 +76,7 @@ func TestInvalidCompensateOptionRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
-	_, err = Parse(data, func(*flowdef.Node) (stepdef.Processor, error) { return nil, nil })
+	_, err = Parse(data, Options{}, func(*flowdef.Node) (stepdef.Processor, error) { return nil, nil })
 	if err == nil || !strings.Contains(err.Error(), "unknown option errorClass") {
 		t.Fatalf("expected unknown option errorClass, got %v", err)
 	}

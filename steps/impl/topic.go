@@ -20,7 +20,6 @@ type topicSubscription struct {
 	core *channels.Subscription
 }
 
-func topicNamed(name string) *memTopic { return defaultChannels.topic(name) }
 func (r *Channels) topic(name string) *memTopic {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -65,7 +64,11 @@ func topicOption(p stepdef.Params) (*memTopic, error) {
 	if name == "" {
 		return nil, fmt.Errorf("option path: empty topic name")
 	}
-	return channelRuntime(p).topic(name), nil
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
+	return rt.topic(name), nil
 }
 
 func newTopicSource(_ string, p stepdef.Params) (stepdef.Processor, error) {

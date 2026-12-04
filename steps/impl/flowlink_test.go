@@ -107,7 +107,7 @@ func TestFlowLinkTimeout(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if e, err := linkEndpoint(id).take(ctx); err == nil {
+	if e, err := testChannels(t).queue("flowlink:" + id).take(ctx); err == nil {
 		t.Errorf("took %v, want the message dropped once its sender gave up", e.m)
 	}
 
@@ -154,7 +154,7 @@ func TestFlowLinkAsyncStepAndMisspelledTimeout(t *testing.T) {
 
 	// A flowlink-async source listens like a flowlink source.
 	target(t, id+"-source", func(m message.Message) (message.Message, error) { return message.New("seen"), nil })
-	if _, err := newProcessor(stepdef.Source, "flowlink-async", map[string]any{"flowId": id, "transport": "async"}); err != nil {
+	if _, err := newProcessor(t, stepdef.Source, "flowlink-async", map[string]any{"flowId": id, "transport": "async"}); err != nil {
 		t.Errorf("flowlink-async source: %v", err)
 	}
 }
@@ -168,7 +168,7 @@ func TestFlowLinkActiveMQTransportIsAsync(t *testing.T) {
 	if err != nil || out[message.Body] != "x" {
 		t.Fatalf("Process = %v, %v; want the message back without waiting for a target", out, err)
 	}
-	e, err := linkEndpoint(id).take(context.Background())
+	e, err := testChannels(t).queue("flowlink:" + id).take(context.Background())
 	if err != nil || e.m[message.Body] != "x" {
 		t.Errorf("target got %v, %v; want the message queued", e.m, err)
 	}

@@ -41,7 +41,7 @@ func TestIntegrationDefaultsAndGroupIdentity(t *testing.T) {
 
 	makeProc := func(n *flowdef.Node) (stepdef.Processor, error) { return &stubProc{id: n.ID}, nil }
 
-	f1, err := plans[0].Build(makeProc)
+	f1, err := plans[0].Build(Options{}, makeProc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestIntegrationDefaultsAndGroupIdentity(t *testing.T) {
 		t.Fatalf("inherited flow = %+v", f1)
 	}
 
-	f2, err := plans[1].Build(makeProc)
+	f2, err := plans[1].Build(Options{}, makeProc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestIntegrationNameFallback(t *testing.T) {
 			}
 		}
 	}`
-	f, err := Parse([]byte(raw), func(n *flowdef.Node) (stepdef.Processor, error) { return &stubProc{id: n.ID}, nil })
+	f, err := Parse([]byte(raw), Options{}, func(n *flowdef.Node) (stepdef.Processor, error) { return &stubProc{id: n.ID}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,15 +131,15 @@ func TestIntegrationErrorHandlersCloningAndPrecedence(t *testing.T) {
 	}
 	makeProc := func(n *flowdef.Node) (stepdef.Processor, error) { return &stubProc{id: n.ID}, nil }
 
-	f1, err := plans[0].Build(makeProc)
+	f1, err := plans[0].Build(Options{}, makeProc)
 	if err != nil {
 		t.Fatalf("f1 build: %v", err)
 	}
-	f2, err := plans[1].Build(makeProc)
+	f2, err := plans[1].Build(Options{}, makeProc)
 	if err != nil {
 		t.Fatalf("f2 build: %v", err)
 	}
-	f3, err := plans[2].Build(makeProc)
+	f3, err := plans[2].Build(Options{}, makeProc)
 	if err != nil {
 		t.Fatalf("f3 build: %v", err)
 	}

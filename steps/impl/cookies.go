@@ -16,7 +16,7 @@ import (
 // cookieStore holds the cookies the https and rest actions send, as Camel's
 // cookie store does: setcookie adds one, removecookie removes them by name
 // and domain, and the cookies a server sets are kept as well. It is shared by
-// all flows of the process and kept in memory.
+// the flows of one runtime (Channels) and kept in memory.
 type cookieStore struct {
 	mu      sync.Mutex
 	cookies map[cookieKey]*http.Cookie
@@ -24,7 +24,7 @@ type cookieStore struct {
 
 type cookieKey struct{ name, domain, path string }
 
-var cookies = &cookieStore{cookies: map[cookieKey]*http.Cookie{}}
+func newCookieStore() *cookieStore { return &cookieStore{cookies: map[cookieKey]*http.Cookie{}} }
 
 // set adds c, or replaces the cookie with its name, domain and path.
 func (s *cookieStore) set(c *http.Cookie) {
@@ -93,8 +93,11 @@ func (s *cookieStore) keep(u *url.URL, set []*http.Cookie) {
 	}
 }
 
-// setCookieAction adds a cookie to the cookie store.
-type setCookieAction struct{ cookie http.Cookie }
+// setCookieAction adds a cookie to the cookie store of its runtime.
+type setCookieAction struct {
+	cookie  http.Cookie
+	cookies *cookieStore
+}
 
 func newSetCookieAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	c := http.Cookie{
@@ -113,28 +116,40 @@ func newSetCookieAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if c.Domain == "" {
 		return nil, fmt.Errorf("option domain: empty domain")
 	}
-	return setCookieAction{c}, nil
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
+	return setCookieAction{c, rt.cookies}, nil
 }
 
 func (a setCookieAction) Process(_ context.Context, m message.Message) (message.Message, error) {
 	c := a.cookie
-	cookies.set(&c)
+	a.cookies.set(&c)
 	return m, nil
 }
 
 // removeCookieAction removes the cookies with a name and domain from the
-// cookie store.
-type removeCookieAction struct{ name, domain string }
+// cookie store of its runtime.
+type removeCookieAction struct {
+	name, domain string
+	cookies      *cookieStore
+}
 
 func newRemoveCookieAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
-	a := removeCookieAction{p["name"].(string), strings.TrimPrefix(p["domain"].(string), ".")}
+	a := removeCookieAction{name: p["name"].(string), domain: strings.TrimPrefix(p["domain"].(string), ".")}
 	if a.name == "" {
 		return nil, fmt.Errorf("option name: empty cookie name")
 	}
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
+	a.cookies = rt.cookies
 	return a, nil
 }
 
 func (a removeCookieAction) Process(_ context.Context, m message.Message) (message.Message, error) {
-	cookies.remove(a.name, a.domain)
+	a.cookies.remove(a.name, a.domain)
 	return m, nil
 }

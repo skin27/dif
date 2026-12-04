@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"dif/internal/channels"
 	"dif/message"
 	stepdef "dif/steps/definition"
 )
@@ -72,7 +73,6 @@ func TestSetCookieAndRemoveCookie(t *testing.T) {
 		got <- c.Value
 	})
 	call := newHTTPSActionT(t, srv.URL+"/x", map[string]any{"httpMethod": "GET"})
-	t.Cleanup(func() { cookies.remove(t.Name(), "127.0.0.1") })
 
 	process(t, "setcookie", map[string]any{"name": t.Name(), "value": "v1", "domain": "127.0.0.1", "isSecure": true}, message.New(""))
 	if _, err := call.Process(context.Background(), message.New("")); err != nil {
@@ -94,4 +94,40 @@ func TestSetCookieAndRemoveCookie(t *testing.T) {
 	wantInvalid(t, stepdef.Action, "setcookie", map[string]any{"name": "a b", "domain": "x.io"}, "invalid Cookie.Name")
 	wantInvalid(t, stepdef.Action, "setcookie", map[string]any{"name": "a", "domain": ""}, "option domain: empty domain")
 	wantInvalid(t, stepdef.Action, "removecookie", map[string]any{"name": ""}, "option name: empty cookie name")
+}
+
+// The cookie store belongs to the runtime: a cookie set by a step of one
+// runtime goes with the calls of that runtime only.
+func TestCookiesArePerRuntime(t *testing.T) {
+	got := make(chan string, 2)
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		c, _ := r.Cookie("session")
+		if c == nil {
+			got <- ""
+			return
+		}
+		got <- c.Value
+	})
+	other, err := NewChannels(channels.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	opts := map[string]any{"httpMethod": "GET", "trustStoreFile": testTrustStore, "trustStorePassword": testPassword}
+	mine := newHTTPSActionT(t, srv.URL+"/x", map[string]any{"httpMethod": "GET"})
+	theirs := mustProcessorWithParams(t, stepdef.Action, srv.URL+"/x", opts, stepdef.Params{ChannelRuntimeKey: other}).(stepdef.ActionProcessor)
+
+	process(t, "setcookie", map[string]any{"name": "session", "value": "v1", "domain": "127.0.0.1", "isSecure": true}, message.New(""))
+	if _, err := mine.Process(context.Background(), message.New("")); err != nil {
+		t.Fatal(err)
+	}
+	if v := <-got; v != "v1" {
+		t.Errorf("same runtime: cookie = %q, want v1", v)
+	}
+	if _, err := theirs.Process(context.Background(), message.New("")); err != nil {
+		t.Fatal(err)
+	}
+	if v := <-got; v != "" {
+		t.Errorf("other runtime: cookie = %q, want none", v)
+	}
 }

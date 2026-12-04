@@ -161,7 +161,7 @@ func TestRestOpenAPISpecFileAndEmptySpec(t *testing.T) {
 	if err := os.WriteFile(specPath, []byte(sampleOpenAPIYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, err := newProcessor(stepdef.Action, "restopenapi", map[string]any{"specFile": specPath, "operationId": "getItem"})
+	p, err := newProcessor(t, stepdef.Action, "restopenapi", map[string]any{"specFile": specPath, "operationId": "getItem"})
 	if err != nil {
 		t.Fatalf("specFile build failed: %v", err)
 	}

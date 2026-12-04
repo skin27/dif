@@ -63,10 +63,10 @@ func TestGraphQL(t *testing.T) {
 
 	wantInvalid(t, stepdef.Action, "graphql", nil, `option url: want http(s)://host[:port]/path, got ""`)
 	wantInvalid(t, stepdef.Action, "graphql", map[string]any{"url": "https://x.io/q", "variables": "[1]"}, "option variables: want a JSON object")
-	if _, err := newProcessor(stepdef.Action, "graphql://x.io/q", nil); err == nil || !strings.Contains(err.Error(), `got "//x.io/q"`) {
+	if _, err := newProcessor(t, stepdef.Action, "graphql://x.io/q", nil); err == nil || !strings.Contains(err.Error(), `got "//x.io/q"`) {
 		t.Errorf("URI without scheme: err = %v", err)
 	}
-	if _, err := newProcessor(stepdef.Action, "graphql:https://x.io/q", nil); err != nil {
+	if _, err := newProcessor(t, stepdef.Action, "graphql:https://x.io/q", nil); err != nil {
 		t.Errorf("URL from the URI: %v", err)
 	}
 }
