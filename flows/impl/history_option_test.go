@@ -20,7 +20,7 @@ func TestParseFlowHistoryOption(t *testing.T) {
 	}
 	for _, tc := range valid {
 		t.Run(tc.name, func(t *testing.T) {
-			f, err := Parse(flowWithOptions(tc.opts), newNoop)
+			f, err := Parse(flowWithOptions(tc.opts), Options{}, newNoop)
 			if err != nil {
 				t.Fatalf("Parse(%s): %v", tc.opts, err)
 			}
@@ -31,7 +31,7 @@ func TestParseFlowHistoryOption(t *testing.T) {
 	}
 	for _, opts := range []string{`"history":"yes"`, `"history":1`, `"history":""`, `"history":["true"]`} {
 		t.Run("invalid_"+opts, func(t *testing.T) {
-			_, err := Parse(flowWithOptions(opts), newNoop)
+			_, err := Parse(flowWithOptions(opts), Options{}, newNoop)
 			var oe *OptionError
 			if !errors.As(err, &oe) || oe.Option != "history" || !strings.HasSuffix(err.Error(), `options.history: want "true" or "false"`) {
 				t.Errorf("Parse(%s): err = %v, want an option error for history", opts, err)
@@ -49,13 +49,13 @@ func TestParseFlowResumeOption(t *testing.T) {
 		`"resume":" True "`: true,
 		`"resume":"false"`:  false,
 	} {
-		f, err := Parse(flowWithOptions(opts), newNoop)
+		f, err := Parse(flowWithOptions(opts), Options{}, newNoop)
 		if err != nil || f.Resume != want {
 			t.Errorf("Parse(%s): Resume = %v, %v; want %v", opts, f, err, want)
 		}
 	}
 	for _, opts := range []string{`"resume":"yes"`, `"resume":1`, `"resume":""`, `"resume":["true"]`} {
-		_, err := Parse(flowWithOptions(opts), newNoop)
+		_, err := Parse(flowWithOptions(opts), Options{}, newNoop)
 		var oe *OptionError
 		if !errors.As(err, &oe) || oe.Option != "resume" || !strings.HasSuffix(err.Error(), `options.resume: want "true" or "false"`) {
 			t.Errorf("Parse(%s): err = %v, want an option error for resume", opts, err)

@@ -45,10 +45,14 @@ var steps = func() *registry.Registry {
 	if err := stepimpl.Register(r); err != nil {
 		panic(err) // the built-in schemas are embedded, so this is a programming error
 	}
-	flowimpl.SetPartitionKeyCompiler(stepimpl.CompilePartitionKey)
-	flowimpl.SetStepKnown(r.Has)
 	return r
 }()
+
+// loaderOptions are the collaborators the flow loader takes: the Simple
+// language for options.partitionBy, and the registry for which steps exist.
+func loaderOptions() flowimpl.Options {
+	return flowimpl.Options{PartitionKey: stepimpl.CompilePartitionKey, StepKnown: steps.Has}
+}
 
 // RegisterStep adds a step processor that flows loaded afterwards can use. Its
 // schema may put it in the core tier of the catalog ("tier": "core"), and its

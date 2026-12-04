@@ -244,7 +244,7 @@ func (p *PreparedProgram) buildFlowWithMocks(
 		return nil, nil, fmt.Errorf("hermetic runtime initialization failed: %w", err)
 	}
 
-	flow, err := entry.Plan.Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+	flow, err := entry.Plan.Build(loaderOptions(), func(n *flowdef.Node) (stepdef.Processor, error) {
 		if n.Kind == stepdef.Source {
 			return noopSourceProcessor{}, nil
 		}

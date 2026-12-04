@@ -90,7 +90,7 @@ func TestImportedStores(t *testing.T) {
 		t.Errorf("references = %+v", got)
 	}
 	var stores map[string]stepdef.Store
-	if _, err := plans[0].Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+	if _, err := plans[0].Build(Options{}, func(n *flowdef.Node) (stepdef.Processor, error) {
 		stores, _ = n.Bindings[stepdef.StoresBinding].(map[string]stepdef.Store)
 		return noop{}, nil
 	}); err != nil {

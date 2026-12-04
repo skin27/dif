@@ -75,7 +75,7 @@ func parseFlow(data []byte, construct func(*flowdef.Node) (stepdef.Processor, er
 	if len(plans) != 1 {
 		return nil, fmt.Errorf("expected exactly one flow, found %d", len(plans))
 	}
-	if _, e = plans[0].Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+	if _, e = plans[0].Build(loaderOptions(), func(n *flowdef.Node) (stepdef.Processor, error) {
 		if err := steps.Validate(n); err != nil {
 			return nil, err
 		}
@@ -83,5 +83,5 @@ func parseFlow(data []byte, construct func(*flowdef.Node) (stepdef.Processor, er
 	}); e != nil {
 		return nil, e
 	}
-	return plans[0].Build(construct)
+	return plans[0].Build(loaderOptions(), construct)
 }

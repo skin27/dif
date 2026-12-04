@@ -155,7 +155,7 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 			return nil, err
 		}
 		var found []Diagnostic
-		f, err := entry.Plan.Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+		f, err := entry.Plan.Build(loaderOptions(), func(n *flowdef.Node) (stepdef.Processor, error) {
 			err := validatePreparedNode(n)
 			if template, _ := n.Bindings["dif.internal.actionTemplate"].(bool); !template {
 				if ds := stepDiagnostics(entry.Plan.ID, n, err); ds != nil {
@@ -168,7 +168,7 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 		if found != nil {
 			if first == nil {
 				// The error of the first problem, as a validation that stops there has it.
-				_, plain := entry.Plan.Build(validate)
+				_, plain := entry.Plan.Build(loaderOptions(), validate)
 				if plain == nil {
 					plain = errors.New(found[0].String())
 				}
@@ -507,7 +507,7 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		f, err := entry.Plan.Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+		f, err := entry.Plan.Build(loaderOptions(), func(n *flowdef.Node) (stepdef.Processor, error) {
 			if runtime == nil {
 				return steps.Processor(n)
 			}

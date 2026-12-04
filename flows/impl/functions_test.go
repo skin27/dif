@@ -74,7 +74,7 @@ func FuzzProcessorBinding(f *testing.F) {
 func TestProcessorOptionsAreDecodedOnce(t *testing.T) {
 	src := `{"dil":{"core":{"processors":{"processor":{"name":"set","parameters":[],"action":{"uri":"settenantvariable","options":{"name":"example","value":"UVE9PQ=="}}}}},"integrations":{"integration":{"flows":{"flow":{"id":"decode-once","steps":{"step":[{"id":"in","type":"source","uri":"message","links":{"link":{"id":"1","bound":"out"}}},{"id":"action","type":"action","uri":"processor:set","links":{"link":[{"id":"1","bound":"in"},{"id":"2","bound":"out"}]}},{"id":"out","type":"sink","uri":"passthrough","links":{"link":{"id":"2","bound":"in"}}}]}}}}}}}`
 	var got any
-	_, e := Parse([]byte(src), func(n *flowdef.Node) (stepdef.Processor, error) {
+	_, e := Parse([]byte(src), Options{}, func(n *flowdef.Node) (stepdef.Processor, error) {
 		if n.ID == "action" {
 			got = n.Options["value"]
 		}
@@ -158,7 +158,7 @@ func TestBlockExpandsIntoSteps(t *testing.T) {
 	}
 
 	nodes := map[string]*flowdef.Node{}
-	f, err := Parse([]byte(doc), func(n *flowdef.Node) (stepdef.Processor, error) {
+	f, err := Parse([]byte(doc), Options{}, func(n *flowdef.Node) (stepdef.Processor, error) {
 		nodes[n.ID] = n
 		return noop{}, nil
 	})
@@ -271,7 +271,7 @@ func TestBlockResolvesInItsDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodes := map[string]*flowdef.Node{}
-	if _, err = plans[0].Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+	if _, err = plans[0].Build(Options{}, func(n *flowdef.Node) (stepdef.Processor, error) {
 		nodes[n.ID] = n
 		return noop{}, nil
 	}); err != nil {
@@ -322,13 +322,13 @@ func TestBlockInvalid(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Parse([]byte(tt.doc), newNoop)
+			_, err := Parse([]byte(tt.doc), Options{}, newNoop)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want containing %q", err, tt.want)
 			}
 		})
 	}
-	if _, err := Parse([]byte(blockDoc(block(`"steps":[`+steps(maxProcessorSteps)+`]`), call)), newNoop); err != nil {
+	if _, err := Parse([]byte(blockDoc(block(`"steps":[`+steps(maxProcessorSteps)+`]`), call)), Options{}, newNoop); err != nil {
 		t.Errorf("%d steps: %v", maxProcessorSteps, err)
 	}
 }

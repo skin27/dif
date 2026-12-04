@@ -52,7 +52,7 @@ func (p *PreparedProgram) ExportFlows() ([]*flowdef.Flow, error) {
 				resByStep[ref.Step] = ref.Name
 			}
 		}
-		f, err := entry.Plan.Build(func(n *flowdef.Node) (stepdef.Processor, error) {
+		f, err := entry.Plan.Build(loaderOptions(), func(n *flowdef.Node) (stepdef.Processor, error) {
 			explicit := make(map[string]bool, len(n.Options))
 			for k := range n.Options {
 				explicit[k] = true

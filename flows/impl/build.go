@@ -8,7 +8,6 @@ import (
 	"maps"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	flowdef "dif/flows/definition"
@@ -18,61 +17,39 @@ import (
 )
 
 // PartitionKeyCompiler compiles a flow's partitionBy expression into a key
-// extractor function. Registered by api/steps so flows/impl remains independent
-// of step implementations.
+// extractor function. The caller supplies it (Options.PartitionKey) so
+// flows/impl remains independent of step implementations.
 type PartitionKeyCompiler func(*flowdef.Flow, string) (func(context.Context, message.Message) (string, error), error)
 
-var (
-	partitionCompilerMu sync.RWMutex
-	partitionCompiler   PartitionKeyCompiler
-)
+// Options are the collaborators the loader takes from its caller, so that
+// flows/impl depends neither on the step implementations nor on the registry.
+// The zero value compiles no partitionBy expression and treats every step as
+// known.
+type Options struct {
+	// PartitionKey compiles flow.options.partitionBy into Flow.PartitionKey.
+	// Without it the flow keeps only the expression (Flow.PartitionExpr) and
+	// runs unpartitioned.
+	PartitionKey PartitionKeyCompiler
 
-// SetPartitionKeyCompiler registers the compiler used to compile
-// flow.options.partitionBy into Flow.PartitionKey.
-func SetPartitionKeyCompiler(fn PartitionKeyCompiler) {
-	partitionCompilerMu.Lock()
-	partitionCompiler = fn
-	partitionCompilerMu.Unlock()
+	// StepKnown tells whether a step name has a processor for a step type. A
+	// step whose name has none has its references (connection, ref:,
+	// message:) left unresolved, so that the error of the step is that it is
+	// unknown rather than what it refers to.
+	StepKnown func(name, kind string) bool
 }
 
-var (
-	stepKnownMu sync.RWMutex
-	stepKnown   func(name, kind string) bool
-)
-
-// SetStepKnown registers what tells whether a step name has a processor for a
-// step type. A step whose name has none has its references (connection,
-// ref:, message:) left unresolved, so that the error of the step is that it is
-// unknown rather than what it refers to. Registered by api so flows/impl stays
-// independent of the registry.
-func SetStepKnown(fn func(name, kind string) bool) {
-	stepKnownMu.Lock()
-	stepKnown = fn
-	stepKnownMu.Unlock()
-}
-
-func isUnknownStep(uri, kind string) bool {
-	stepKnownMu.RLock()
-	fn := stepKnown
-	stepKnownMu.RUnlock()
+func (o Options) isUnknownStep(uri, kind string) bool {
 	name, _, _ := strings.Cut(uri, ":")
-	return fn != nil && !fn(name, kind)
-}
-
-func getPartitionKeyCompiler() PartitionKeyCompiler {
-	partitionCompilerMu.RLock()
-	fn := partitionCompiler
-	partitionCompilerMu.RUnlock()
-	return fn
+	return o.StepKnown != nil && !o.StepKnown(name, kind)
 }
 
 // Parse converts a DIL JSON document holding exactly one flow into the flow model.
 // newProcessor creates the processor for each node.
-func Parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
-	return parse(data, newProcessor, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+func Parse(data []byte, loader Options, newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
+	return parse(data, loader, newProcessor, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 }
 
-func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, error), plans map[string]*mapping.Plan, services map[string]*mapping.ServiceBinding, scopes map[string]*mapping.Functions, templates map[string]ProcessorInfo, stores map[string]stepdef.Store, views map[string]stepdef.View, stepConns map[string]*stepdef.Connection, stepStores map[string]map[string]stepdef.Store, stepViews map[string]map[string]stepdef.View, preResolved map[string]bool, linkFormats map[string]*linkFormatSpec) (*flowdef.Flow, error) {
+func parse(data []byte, loader Options, newProcessor func(*flowdef.Node) (stepdef.Processor, error), plans map[string]*mapping.Plan, services map[string]*mapping.ServiceBinding, scopes map[string]*mapping.Functions, templates map[string]ProcessorInfo, stores map[string]stepdef.Store, views map[string]stepdef.View, stepConns map[string]*stepdef.Connection, stepStores map[string]map[string]stepdef.Store, stepViews map[string]map[string]stepdef.View, preResolved map[string]bool, linkFormats map[string]*linkFormatSpec) (*flowdef.Flow, error) {
 	var doc dilDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("parse dil: %w", err)
@@ -227,7 +204,7 @@ func parse(data []byte, newProcessor func(*flowdef.Node) (stepdef.Processor, err
 		core.connections[c.ID] = c
 	}
 
-	f, err := buildResolved(df, group, core, processor, templates, stepConns, preResolved, linkFormats)
+	f, err := buildResolved(df, group, core, loader, processor, templates, stepConns, preResolved, linkFormats)
 	if err != nil {
 		return nil, fmt.Errorf("flow %s: %w", df.ID, err)
 	}
@@ -337,9 +314,9 @@ type coreRefs struct {
 }
 
 func build(df dilFlow, core coreRefs, newProcessor func(*flowdef.Node) (stepdef.Processor, error)) (*flowdef.Flow, error) {
-	return buildResolved(df, "", core, newProcessor, nil, nil, nil, nil)
+	return buildResolved(df, "", core, Options{}, newProcessor, nil, nil, nil, nil)
 }
-func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor func(*flowdef.Node) (stepdef.Processor, error), resolved map[string]ProcessorInfo, stepConns map[string]*stepdef.Connection, preResolved map[string]bool, linkFormats map[string]*linkFormatSpec) (*flowdef.Flow, error) {
+func buildResolved(df dilFlow, integration string, core coreRefs, loader Options, newProcessor func(*flowdef.Node) (stepdef.Processor, error), resolved map[string]ProcessorInfo, stepConns map[string]*stepdef.Connection, preResolved map[string]bool, linkFormats map[string]*linkFormatSpec) (*flowdef.Flow, error) {
 	var (
 		source     *flowdef.Node
 		nodes      []*flowdef.Node
@@ -379,7 +356,7 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 			return nil, fmt.Errorf("options.partitionBy: expression must not be empty")
 		}
 		flow.PartitionExpr = df.Options.PartitionBy
-		if compile := getPartitionKeyCompiler(); compile != nil {
+		if compile := loader.PartitionKey; compile != nil {
 			keyFn, err := compile(flow, df.Options.PartitionBy)
 			if err != nil {
 				return nil, fmt.Errorf("options.partitionBy: %w", err)
@@ -444,7 +421,7 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 			if err == nil {
 				opts, conn, err = resolveConnection(stepKind, uri, opts, core)
 			}
-			if err != nil && isUnknownStep(knownURI(s), stepKind) {
+			if err != nil && loader.isUnknownStep(knownURI(s), stepKind) {
 				// The processor reports the unknown step; what it refers to is moot.
 				opts, uri, conn, err = s.Options, knownURI(s), nil, nil
 			}
