@@ -437,7 +437,7 @@ func (f *flows) watch(e *entry, r *engine.Runner, run int) {
 			return
 		default:
 		}
-		f.sourceFailed(e, r, run)
+		f.sourceFailed(e, r, run, detached)
 	}()
 }
 
@@ -450,12 +450,17 @@ func (e *entry) stopWatch() {
 
 // sourceFailed records that the source of run r of e failed and stops it,
 // unless e was stopped, replaced or uninstalled meanwhile.
-func (f *flows) sourceFailed(e *entry, r *engine.Runner, run int) {
+func (f *flows) sourceFailed(e *entry, r *engine.Runner, run int, detached <-chan struct{}) {
 	current, err := f.acquire(e.id, false)
 	if err != nil {
 		return
 	}
 	defer f.release(current)
+	select {
+	case <-detached: // stopped on purpose while this waited
+		return
+	default:
+	}
 	if current != e || e.run != run || e.runner != r {
 		return
 	}

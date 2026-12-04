@@ -790,3 +790,28 @@ func TestReplayFindsInstalledFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestBuiltinSourcesRestartAfterStop: a stopped installed flow starts again
+// on the same runner, for a timer and for a queue consumer.
+func TestBuiltinSourcesRestartAfterStop(t *testing.T) {
+	_, f, stop := startGateway(t, nil, nil)
+	queue := fmt.Sprintf("restart%d", processorID.Add(1))
+	install(t, f, "ticker", fmt.Appendf(nil, "flow ticker {\n  timer:restart(period: 5)\n    -> queue:%s(delivery: \"enqueue\") as send\n}\n", queue))
+	install(t, f, "consumer", fmt.Appendf(nil, "flow consumer {\n  queue:%s as in\n    -> passthrough as out\n}\n", queue))
+	for _, id := range []string{"ticker", "consumer"} {
+		await(t, func() bool { return stateOf(f, id).Completed > 2 })
+		for range 2 {
+			if err := f.Stop(id, time.Second); err != nil {
+				t.Fatal(err)
+			}
+			stopped := stateOf(f, id).Completed
+			if err := f.Start(id); err != nil {
+				t.Fatalf("%s did not start again: %v", id, err)
+			}
+			await(t, func() bool { return stateOf(f, id).Completed > stopped+2 })
+		}
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
