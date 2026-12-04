@@ -260,6 +260,69 @@ the ids as written, not their last part; `info` leaves out a `version`,
 the flow does not run; an uninstall or a call on an id nothing is installed
 under is a 400 `Flow is not installed`.
 
+The statistics calls of the Assimbly gateway count the messages of each flow.
+Boolean headers are `true` or `false` in any case; anything else is the
+default:
+
+| Call | Headers | Answer |
+|---|---|---|
+| `GET /api/integration/flow/{flowId}/stats` | `FullStats` (default `false`), `IncludeMetaData` (default `false`); `IncludeSteps` and `filter` are accepted and ignored | `{"flow":{...}}`, always 200, also for an id nothing is installed under (zero counts, status `unconfigured`) |
+| `GET /api/integration/stats/flows` | `FullStats` (default `true`) | `[{"flow":{...}}]`: every installed flow, whatever its state, sorted by id; `[]` when none |
+| `POST /api/integration/statsbyflowids` | body: flow ids separated by commas | the full stats of those flows, in the order of the body, once each; an id nothing is installed under is `unconfigured` with zero counts |
+| `POST /api/integration/flow/{flowId}/stats/reset` | any body or none | envelope `success`; also for an id nothing is installed under, as in Assimbly |
+| `POST /api/integration/stats/reset` | | resets every installed flow; envelope `success` |
+| `GET /api/integration/stats` | | the stats of the gateway itself, below |
+
+The stats of a flow always have `id`, `exchangesTotal`, `exchangesCompleted`,
+`exchangesFailed`, `exchangesPending` and the same four `transactions*`. With
+`FullStats` they add the fields below, all numbers except `status` and
+`uptime`; with `IncludeMetaData`, the `environment`, `name`, `tenant` and
+`version` the flow sets (one it does not set is left out):
+
+| Field | Value |
+|---|---|
+| `*Completed` | messages processed to the end, also those an error route handled |
+| `*Failed` | messages that failed |
+| `*Pending` | messages in flight |
+| `*Total` | completed plus failed |
+| `status` | `started`, `suspended`, `stopped` or `unconfigured` |
+| `timeout` | 3000: the default stop timeout of the gateway in milliseconds |
+| `uptime`, `uptimeMillis` | how long the flow has run since its last start, also while paused, such as `1m2s`; `0` when stopped |
+| `lastCompleted`, `lastFailed` | when the last message completed or failed, in epoch milliseconds; `0` for never |
+| `meanProcessingTime`, `maxProcessingTime`, `lastProcessingTime` | the mean, longest and most recent time a message took in the flow, in whole milliseconds |
+
+A reset sets the counts and times of a flow to zero, but not its messages in
+flight, and leaves it running. `GET /api/integration/stats` answers `status`
+(`started`), `uptime` and `uptimeMillis` (since the service became ready),
+`startedFlows` (the installed flows that are started), `startedSteps` (their
+steps as written, without those an interceptor adds), the sums of the counts
+of every installed flow, `cpuLoadLastMinute`, `cpuLoadLast5Minutes` and
+`cpuLoadLast15Minutes`, `memoryUsage` and `totalThreads`.
+
+```sh
+curl -s localhost:8080/api/integration/flow/timer/stats -H "Authorization: Bearer $TOKEN" -H 'FullStats: true'
+# {"flow":{"id":"timer","exchangesTotal":4,"exchangesCompleted":4,"exchangesFailed":0,"exchangesPending":0,
+#  "transactionsTotal":4,...,"status":"started","timeout":3000,"uptime":"4s","uptimeMillis":4012,...}}
+curl -s localhost:8080/api/integration/stats/flows   # no token when listed in --gateway-public
+curl -s -X POST localhost:8080/api/integration/flow/timer/stats/reset -H "Authorization: Bearer $TOKEN" -d '{}'
+```
+
+What a user of the statistics notices against the Assimbly gateway: DIF counts
+a message once per flow, not once per step, so `exchanges*` equal
+`transactions*`; it keeps no per-step statistics, so `IncludeSteps` adds no
+`steps`; a message an error route handled counts as completed, where Assimbly
+counts it as failed; a stopped flow keeps its counts and reads `stopped` (an
+Assimbly flow forgets them when it stops and reads `unconfigured`), and its
+`uptime` is `0`, not `null`; the counts start at zero again when a flow is
+installed again and when the process restarts. `cpuLoad*` are always `0`: the
+Go standard library has no portable load average. `memoryUsage` is the heap
+in use (the bytes of objects, live or not yet swept, and the unused space of
+the spans that hold them) as a percentage of all memory the Go runtime has
+obtained from the operating system, with at most two decimals, where Assimbly
+takes the used heap against the JVM's maximum heap. `totalThreads` is the
+number of goroutines, not of operating system threads. `camelId` and
+`camelVersion` are not sent.
+
 Service configuration is strict JSON, separate from DIL; see
 [deploy/service.json](deploy/service.json). Precedence is flags, environment,
 configuration, defaults. `DIF_FILES`, `DIF_DIRS`, and `DIF_URLS` are JSON string

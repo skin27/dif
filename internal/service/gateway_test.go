@@ -400,7 +400,7 @@ func TestGatewayPublicPatterns(t *testing.T) {
 		fmt.Fprintf(w, "%v %s", authenticated, id.Name)
 	}
 	h := s.gatewayHandler(func(mux *http.ServeMux) {
-		mux.HandleFunc("GET /api/integration/stats/flows", ok)
+		// GET /api/integration/stats/flows is the real route: it answers [].
 		mux.HandleFunc("POST /api/integration/stats/flows", ok)
 		mux.HandleFunc("DELETE /api/integration/collectors/remove", ok)
 		mux.HandleFunc("GET /api/integration/secret", ok)
@@ -411,9 +411,9 @@ func TestGatewayPublicPatterns(t *testing.T) {
 		want                int
 		body                string
 	}{
-		{"GET", "/api/integration/stats/flows", "", 200, "false "},
+		{"GET", "/api/integration/stats/flows", "", 200, "[]"},
 		{"HEAD", "/api/integration/stats/flows", "", 200, ""},
-		{"GET", "/api/integration/stats/flows", token, 200, "true admin"},
+		{"GET", "/api/integration/stats/flows", token, 200, "[]"},
 		{"POST", "/api/integration/stats/flows", "", 401, ""},
 		{"POST", "/api/integration/stats/flows", token, 200, "true admin"},
 		{"DELETE", "/api/integration/collectors/remove", "", 200, "false "},

@@ -740,6 +740,37 @@ func (f *flows) runner(id string) (*engine.Runner, bool) {
 	return nil, false
 }
 
+// ResetStats sets the message counts, durations and times of the flow
+// installed under id to zero, but not its messages in flight; ErrNotInstalled
+// when nothing is installed under id. The counts are atomics: no operation on
+// the flow needs to wait for it.
+func (f *flows) ResetStats(id string) error {
+	r, ok := f.runner(id)
+	if !ok {
+		return ErrNotInstalled
+	}
+	r.ResetStats()
+	return nil
+}
+
+// ResetAllStats resets the stats of every installed flow and returns how
+// many it reset.
+func (f *flows) ResetAllStats() int {
+	if f == nil {
+		return 0
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	n := 0
+	for _, e := range f.entries {
+		if e.runner != nil {
+			e.runner.ResetStats()
+			n++
+		}
+	}
+	return n
+}
+
 // document returns the DIL document the flow installed under id was
 // installed from; nil when nothing is. It is not to be changed.
 func (f *flows) document(id string) []byte {
