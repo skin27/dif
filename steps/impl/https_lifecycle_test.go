@@ -50,9 +50,10 @@ func TestHTTPUnexpectedListenerFailureIsObservable(t *testing.T) {
 	if err := r.StartContext(ctx); err != nil {
 		t.Fatal(err)
 	}
-	httpsServers.Lock()
-	server := httpsServers.m[addr]
-	httpsServers.Unlock()
+	listeners := testChannels(t).https
+	listeners.Lock()
+	server := listeners.m[addr]
+	listeners.Unlock()
 	if err := server.ln.Close(); err != nil {
 		t.Fatal(err)
 	}

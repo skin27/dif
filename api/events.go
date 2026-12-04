@@ -28,10 +28,6 @@ type eventObserver struct {
 
 func newEventObserver(c *stepimpl.Channels) *eventObserver { return &eventObserver{channels: c} }
 
-// defaultEvents serves the flows loaded without a Runtime, which share the
-// default channels.
-var defaultEvents = newEventObserver(stepimpl.DefaultChannels())
-
 func (o *eventObserver) topic(name string) *channels.Topic {
 	return o.channels.Runtime.Topic(stepdef.EventTopic(name))
 }
@@ -84,14 +80,20 @@ const (
 	OutcomeFailed  = engine.OutcomeFailed
 )
 
-// defaultErrors records the failures of the flows loaded without a Runtime.
-var defaultErrors = engine.NewErrorRegistry(0)
-
 // Errors returns the last failures (default 1,000 in all) of the flows loaded
 // without a Runtime, oldest first: the messages that failed and those whose
 // failure an error handler handled. flow "" means every flow; last 0 or less
 // means every record kept. A record holds no body and no headers.
-func Errors(flow string, last int) []ErrorRecord { return defaultErrors.Errors(flow, last) }
+//
+// Before the first flow is loaded without a Runtime there are none, and asking
+// does not make the default runtime.
+func Errors(flow string, last int) []ErrorRecord {
+	rt := defaults.built()
+	if rt == nil {
+		return nil
+	}
+	return rt.Errors(flow, last)
+}
 
 // Errors returns the last failures of the flows the runtime loaded, as the
 // package-level Errors does for the flows loaded without one.
@@ -100,7 +102,11 @@ func (r *Runtime) Errors(flow string, last int) []ErrorRecord { return r.errors.
 // ErrorsByGroup returns the last failures of flows belonging to the named
 // integration group ("" means every flow) loaded without a Runtime, oldest first.
 func ErrorsByGroup(group string, last int) []ErrorRecord {
-	return defaultErrors.ErrorsByGroup(group, last)
+	rt := defaults.built()
+	if rt == nil {
+		return nil
+	}
+	return rt.ErrorsByGroup(group, last)
 }
 
 // ErrorsByGroup returns the last failures of flows belonging to the named

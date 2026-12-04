@@ -25,7 +25,7 @@ func (f testActionFunc) Process(ctx context.Context, m message.Message) (message
 }
 
 func TestParallelSplitRunsPartsConcurrentlyBeforeMain(t *testing.T) {
-	r, err := newRouter(stepdef.Router, "split", map[string]any{
+	r, err := newRouter(t, stepdef.Router, "split", map[string]any{
 		"language":           "tokenize",
 		"expression":         ",",
 		"parallelProcessing": true,
@@ -86,7 +86,7 @@ func TestParallelSplitRunsPartsConcurrentlyBeforeMain(t *testing.T) {
 }
 
 func TestParallelSplitWithNamespace(t *testing.T) {
-	r, err := newRouter(stepdef.Router, "splitwithnamespace", map[string]any{
+	r, err := newRouter(t, stepdef.Router, "splitwithnamespace", map[string]any{
 		"expression":         "/ns:items/ns:item",
 		"nsprefix":           "ns",
 		"namespace":          "urn:test",
@@ -125,7 +125,7 @@ func TestParallelSplitWithNamespace(t *testing.T) {
 }
 
 func TestParallelSplitAndAggregatePreservesOrder(t *testing.T) {
-	r, err := newRouter(stepdef.Router, "splitandaggregate", map[string]any{
+	r, err := newRouter(t, stepdef.Router, "splitandaggregate", map[string]any{
 		"language":           "jsonpath",
 		"expression":         "$.items[*]",
 		"aggregateType":      "json",
@@ -181,7 +181,7 @@ func TestParallelSplitAndAggregatePreservesOrder(t *testing.T) {
 }
 
 func TestParallelSplitAndAggregateWithNamespace(t *testing.T) {
-	r, err := newRouter(stepdef.Router, "splitandaggregatewithnamespace", map[string]any{
+	r, err := newRouter(t, stepdef.Router, "splitandaggregatewithnamespace", map[string]any{
 		"expression":         "/ns:items/ns:item",
 		"nsprefix":           "ns",
 		"namespace":          "urn:test",
@@ -222,7 +222,7 @@ func TestParallelSplitAndAggregateWithNamespace(t *testing.T) {
 }
 
 func TestParallelRecipientRouter(t *testing.T) {
-	r, err := newRouter(stepdef.Router, "recipient", map[string]any{
+	r, err := newRouter(t, stepdef.Router, "recipient", map[string]any{
 		"parallelProcessing": true,
 		"maxConcurrency":     3,
 	}, stepdef.Link{}, stepdef.Link{}, stepdef.Link{})
@@ -271,7 +271,7 @@ func TestParallelRecipientRouter(t *testing.T) {
 
 func TestParallelEnrichBranchTimeout(t *testing.T) {
 	runEnrich := func(useErrorRoute bool) (*engine.Result, error, string) {
-		r, err := newRouter(stepdef.Router, "enrich", map[string]any{
+		r, err := newRouter(t, stepdef.Router, "enrich", map[string]any{
 			"enrichType":         "json",
 			"useErrorRoute":      useErrorRoute,
 			"parallelProcessing": true,
@@ -344,7 +344,7 @@ func TestParallelRouterSchemaValidation(t *testing.T) {
 			for k, v := range baseOpts {
 				opts[k] = v
 			}
-			if _, err := newRouter(stepdef.Router, routerName, opts, links...); err == nil {
+			if _, err := newRouter(t, stepdef.Router, routerName, opts, links...); err == nil {
 				t.Errorf("expected error for negative maxConcurrency on %s", routerName)
 			}
 		})
@@ -353,7 +353,7 @@ func TestParallelRouterSchemaValidation(t *testing.T) {
 			for k, v := range baseOpts {
 				opts[k] = v
 			}
-			if _, err := newRouter(stepdef.Router, routerName, opts, links...); err == nil {
+			if _, err := newRouter(t, stepdef.Router, routerName, opts, links...); err == nil {
 				t.Errorf("expected error for unknown option on %s", routerName)
 			}
 		})

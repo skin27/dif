@@ -86,7 +86,7 @@ func tokenSink(t *testing.T, ts *tokenServer, opts map[string]any) stepdef.SinkP
 
 func variable(t *testing.T, name string) string {
 	t.Helper()
-	v, _, _ := tenantVars(t.Name()).get(name)
+	v, _, _ := tenantVars(t, t.Name()).get(name)
 	return v
 }
 
@@ -132,7 +132,7 @@ func TestOAuth2TokenKeepsTheTokenUntilItExpires(t *testing.T) {
 	}
 
 	// A removed variable is set again from the kept token.
-	tenantVars(t.Name()).remove("access")
+	tenantVars(t, t.Name()).remove("access")
 	consume()
 	if v := variable(t, "access"); v != "token-1" || ts.requests() != 1 {
 		t.Errorf("access = %q after %d requests, want token-1 after 1", v, ts.requests())
@@ -267,10 +267,10 @@ func TestOAuth2TokenInvalidOptions(t *testing.T) {
 		wantInvalid(t, stepdef.Sink, "oauth2token:id", opts, want)
 	}
 
-	if _, err := newProcessor(stepdef.Sink, "oauth2token:id", base(nil)); err != nil {
+	if _, err := newProcessor(t, stepdef.Sink, "oauth2token:id", base(nil)); err != nil {
 		t.Fatalf("valid options: %v", err)
 	}
-	if _, err := newProcessor(stepdef.Sink, "oauth2token:id", base(map[string]any{"tokenUrl": "http://127.0.0.1:8080/token"})); err != nil {
+	if _, err := newProcessor(t, stepdef.Sink, "oauth2token:id", base(map[string]any{"tokenUrl": "http://127.0.0.1:8080/token"})); err != nil {
 		t.Fatalf("http to localhost: %v", err)
 	}
 	sink(base(map[string]any{"tokenName": nil}), "missing required option tokenName")

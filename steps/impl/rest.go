@@ -33,6 +33,10 @@ func newRestSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if err != nil {
 		return nil, err
 	}
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	return httpsSource{
 		addr:         p["address"].(string),
 		path:         "/" + path,
@@ -42,6 +46,7 @@ func newRestSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 		produces:     p["produces"].(string),
 		identity:     abs,
 		cert:         cert,
+		listeners:    rt.https,
 	}, nil
 }
 
@@ -66,6 +71,10 @@ func newRestAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if err != nil {
 		return nil, err
 	}
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	return restAction{
 		httpsAction: httpsAction{
 			url:            u.String(),
@@ -74,6 +83,7 @@ func newRestAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 			throwOnFailure: p["throwExceptionOnFailure"].(bool),
 			scope:          scope,
 			accept:         p["consumes"].(string),
+			cookies:        rt.cookies,
 		},
 		produces: p["produces"].(string),
 		consumes: p["consumes"].(string),

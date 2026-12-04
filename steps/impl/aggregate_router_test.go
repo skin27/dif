@@ -48,7 +48,7 @@ func feed(t *testing.T, r stepdef.RouterProcessor, ms ...message.Message) []stri
 
 func newAggregator(t *testing.T, opts map[string]any) stepdef.RouterProcessor {
 	t.Helper()
-	r, err := newRouter(stepdef.Action, "aggregate", opts, stepdef.Link{})
+	r, err := newRouter(t, stepdef.Action, "aggregate", opts, stepdef.Link{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestAggregateInvalid(t *testing.T) {
 		{map[string]any{"aggregateType": "csv"}, []stepdef.Link{{}}, `option aggregateType: "csv" is not one of`},
 		{nil, []stepdef.Link{{}, {}}, "needs one outbound link, has 2"},
 	} {
-		if _, err := newRouter(stepdef.Action, "aggregate", tt.opts, tt.links...); err == nil || !strings.Contains(err.Error(), tt.want) {
+		if _, err := newRouter(t, stepdef.Action, "aggregate", tt.opts, tt.links...); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%v: err = %v, want containing %q", tt.opts, err, tt.want)
 		}
 	}
@@ -267,7 +267,7 @@ func TestAggregateReleaseWithoutTimersReturns(t *testing.T) {
 func TestSplitAndAggregate(t *testing.T) {
 	// As in testdata/examples/splitAndAggregate.json: the expression is on the split link.
 	links := []stepdef.Link{{}, {Rule: "split", Expression: "/persons/*[local-name() = 'person']"}}
-	r, err := newRouter(stepdef.Router, "splitandaggregate", map[string]any{"language": "xpath", "aggregateType": "xml", "exchangePattern": "InOut"}, links...)
+	r, err := newRouter(t, stepdef.Router, "splitandaggregate", map[string]any{"language": "xpath", "aggregateType": "xml", "exchangePattern": "InOut"}, links...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestSplitAndAggregate(t *testing.T) {
 		t.Errorf("err = %v, want the failed part's error as is", err)
 	}
 
-	r, _ = newRouter(stepdef.Router, "splitandaggregate", map[string]any{"language": "jsonpath", "expression": "$.store.book[*].author", "aggregateType": "json"}, stepdef.Link{Rule: "split"}, stepdef.Link{})
+	r, _ = newRouter(t, stepdef.Router, "splitandaggregate", map[string]any{"language": "jsonpath", "expression": "$.store.book[*].author", "aggregateType": "json"}, stepdef.Link{Rule: "split"}, stepdef.Link{})
 	routes, _ = r.Route(context.Background(), message.New(store))
 	if got := summary(routes); got != "0:Nigel Rees 0:Evelyn Waugh" {
 		t.Errorf("routes = %s", got)
@@ -318,7 +318,7 @@ func TestSplitAndAggregate(t *testing.T) {
 		{map[string]any{"expression": "/a"}, []stepdef.Link{{Rule: "split"}}, "needs an outbound link without a rule for the aggregate"},
 		{map[string]any{"expression": "/a["}, []stepdef.Link{{}, {Rule: "split"}}, `option expression: xpath "/a["`},
 	} {
-		if _, err := newRouter(stepdef.Router, "splitandaggregate", tt.opts, tt.links...); err == nil || !strings.Contains(err.Error(), tt.want) {
+		if _, err := newRouter(t, stepdef.Router, "splitandaggregate", tt.opts, tt.links...); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%v %v: err = %v, want containing %q", tt.opts, tt.links, err, tt.want)
 		}
 	}
@@ -348,7 +348,7 @@ func TestAggregateCorrelationKey(t *testing.T) {
 		"option correlationKey":              {"correlationKey": "${unknown("},
 		`store "undeclared" is not declared`: {"store": "undeclared"},
 	} {
-		if _, err := newRouter(stepdef.Action, "aggregate", opts, stepdef.Link{}); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := newRouter(t, stepdef.Action, "aggregate", opts, stepdef.Link{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: err = %v, want containing %q", opts, err, want)
 		}
 	}

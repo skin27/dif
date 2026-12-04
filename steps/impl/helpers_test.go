@@ -6,9 +6,11 @@ import (
 	"io/fs"
 	"log"
 	"strings"
+	"sync"
 	"testing"
 
 	flowdef "dif/flows/definition"
+	"dif/internal/channels"
 	"dif/message"
 	stepdef "dif/steps/definition"
 	"dif/steps/registry"
@@ -24,13 +26,50 @@ var steps = func() *registry.Registry {
 	return r
 }()
 
-func newProcessor(kind, uri string, opts map[string]any) (stepdef.Processor, error) {
-	return steps.Processor(&flowdef.Node{ID: "test-step", Kind: kind, URI: uri, Options: opts})
+// testRuntimes are the channel runtimes of the running tests, by the name of
+// the top-level test: the steps a test and its subtests build share one, as
+// the flows of one DIF runtime do, and no two tests share one.
+var testRuntimes sync.Map // string → *Channels
+
+// testChannels returns the channel runtime of the test t, made on first use
+// and closed when the test that made it ends.
+func testChannels(t testing.TB) *Channels {
+	t.Helper()
+	root, _, _ := strings.Cut(t.Name(), "/")
+	if c, ok := testRuntimes.Load(root); ok {
+		return c.(*Channels)
+	}
+	c, err := NewChannels(channels.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prev, loaded := testRuntimes.LoadOrStore(root, c); loaded {
+		if err := c.Close(); err != nil { // a parallel subtest made one first
+			t.Fatal(err)
+		}
+		return prev.(*Channels)
+	}
+	t.Cleanup(func() {
+		testRuntimes.Delete(root)
+		if err := c.Close(); err != nil {
+			t.Errorf("close the channels of the test: %v", err)
+		}
+	})
+	return c
+}
+
+// testBindings are what the loader binds to a step: the runtime of the test.
+func testBindings(t testing.TB) stepdef.Params {
+	return stepdef.Params{ChannelRuntimeKey: testChannels(t)}
+}
+
+func newProcessor(t testing.TB, kind, uri string, opts map[string]any) (stepdef.Processor, error) {
+	return steps.ProcessorWithParams(&flowdef.Node{ID: "test-step", Kind: kind, URI: uri, Options: opts}, testBindings(t))
 }
 
 func mustProcessor(t *testing.T, kind, uri string, opts map[string]any) stepdef.Processor {
 	t.Helper()
-	p, err := newProcessor(kind, uri, opts)
+	p, err := newProcessor(t, kind, uri, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +79,7 @@ func mustProcessor(t *testing.T, kind, uri string, opts map[string]any) stepdef.
 // wantInvalid checks that the options are rejected with an error containing want.
 func wantInvalid(t *testing.T, kind, uri string, opts map[string]any, want string) {
 	t.Helper()
-	_, err := newProcessor(kind, uri, opts)
+	_, err := newProcessor(t, kind, uri, opts)
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("%s %v: err = %v, want containing %q", uri, opts, err, want)
 	}
@@ -59,8 +98,8 @@ func process(t *testing.T, uri string, opts map[string]any, m message.Message) m
 
 // newRouter creates the router step uri, in a position of kind, with opts
 // and the given outbound links.
-func newRouter(kind, uri string, opts map[string]any, links ...stepdef.Link) (stepdef.RouterProcessor, error) {
-	p, err := steps.Processor(&flowdef.Node{ID: "test-step", Kind: kind, URI: uri, Options: opts, Links: links, Next: make([]*flowdef.Node, len(links))})
+func newRouter(t testing.TB, kind, uri string, opts map[string]any, links ...stepdef.Link) (stepdef.RouterProcessor, error) {
+	p, err := steps.ProcessorWithParams(&flowdef.Node{ID: "test-step", Kind: kind, URI: uri, Options: opts, Links: links, Next: make([]*flowdef.Node, len(links))}, testBindings(t))
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +109,7 @@ func newRouter(kind, uri string, opts map[string]any, links ...stepdef.Link) (st
 // route runs m through the router step uri and returns its routes.
 func route(t *testing.T, uri string, opts map[string]any, links []stepdef.Link, m message.Message) []stepdef.Route {
 	t.Helper()
-	r, err := newRouter(stepdef.Router, uri, opts, links...)
+	r, err := newRouter(t, stepdef.Router, uri, opts, links...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +145,7 @@ func TestEverySchemaIsRegistered(t *testing.T) {
 		base := strings.TrimSuffix(strings.TrimPrefix(f, "schemas/"), ".json")
 		idx := strings.LastIndex(base, "-")
 		name, kind := base[:idx], base[idx+1:]
-		if _, err := newProcessor(kind, name+":x", map[string]any{"path": "x", "name": "x"}); err != nil &&
+		if _, err := newProcessor(t, kind, name+":x", map[string]any{"path": "x", "name": "x"}); err != nil &&
 			strings.Contains(err.Error(), "no processor") {
 			t.Errorf("%s: %v", f, err)
 		}

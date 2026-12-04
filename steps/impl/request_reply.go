@@ -20,7 +20,10 @@ type requestAction struct {
 }
 
 func newRequestAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
-	r := channelRuntime(p)
+	r, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	name, replyTo := p["path"].(string), p["replyTo"].(string)
 	if name == "" || replyTo == "" || name == replyTo {
 		return nil, fmt.Errorf("request and reply queues must be nonempty and different")
@@ -75,8 +78,12 @@ type replySink struct {
 }
 
 func newReplySink(_ string, p stepdef.Params) (stepdef.Processor, error) {
+	r, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	policy, err := admissionPolicy(p)
-	return replySink{channelRuntime(p), p["status"].(string), policy}, err
+	return replySink{r, p["status"].(string), policy}, err
 }
 
 func (s replySink) Consume(ctx context.Context, m message.Message) error {
@@ -103,7 +110,10 @@ type replySource struct {
 }
 
 func newReplySource(_ string, p stepdef.Params) (stepdef.Processor, error) {
-	r := channelRuntime(p)
+	r, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	name := p["path"].(string)
 	unmatched := p["unmatchedQueue"].(string)
 	if unmatched == "" {

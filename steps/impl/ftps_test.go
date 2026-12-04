@@ -133,7 +133,7 @@ func TestFTPSOptions(t *testing.T) {
 	wantInvalid(t, stepdef.Sink, "ftps:h/d", with(map[string]any{"trustStoreFile": "missing.p12"}), "trust store: open missing.p12")
 	mustProcessor(t, stepdef.Sink, "ftps:h/d", with(map[string]any{"implicit": true, "trustStoreFile": ""}))
 	// The default trust store is the one of the https steps.
-	if _, err := newProcessor(stepdef.Sink, "ftps:h/d", with(nil)); err == nil || !strings.Contains(err.Error(), "security/outbound-truststore.p12") {
+	if _, err := newProcessor(t, stepdef.Sink, "ftps:h/d", with(nil)); err == nil || !strings.Contains(err.Error(), "security/outbound-truststore.p12") {
 		t.Errorf("err = %v, want the default trust store security/outbound-truststore.p12", err)
 	}
 }

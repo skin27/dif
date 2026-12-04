@@ -92,11 +92,19 @@ func ExecInline(ctx context.Context, dilChain string, msg Message) (*Result, *en
 	if err != nil {
 		return nil, nil, err
 	}
-	f, err := parseFlow(data, func(n *flowdef.Node) (stepdef.Processor, error) {
+	steps, err := stepRegistry()
+	if err != nil {
+		return nil, nil, err
+	}
+	rt, err := defaults.defaultRuntime() // the chain's steps use the default runtime, as flows loaded without one do
+	if err != nil {
+		return nil, nil, err
+	}
+	f, err := parseFlow(steps, data, func(n *flowdef.Node) (stepdef.Processor, error) {
 		if n.Kind == stepdef.Source {
 			return noopSourceProcessor{}, nil
 		}
-		return steps.Processor(n)
+		return rt.processor(steps, n)
 	})
 	if err != nil {
 		return nil, nil, err

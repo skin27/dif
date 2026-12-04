@@ -42,7 +42,7 @@ func TestParseSubscription(t *testing.T) {
 		{uri: "subscribe:orders/enrich", opts: map[string]any{"name": ".hidden"}, bad: "name"},
 		{uri: "subscribe:orders/enrich", opts: map[string]any{"name": strings.Repeat("n", 201)}, bad: "name"},
 	} {
-		p, err := newProcessor(stepdef.Source, tt.uri, tt.opts)
+		p, err := newProcessor(t, stepdef.Source, tt.uri, tt.opts)
 		var se *SubscriptionError
 		switch {
 		case tt.bad == "":
@@ -71,7 +71,7 @@ func TestParseSubscription(t *testing.T) {
 
 	// A flow cannot subscribe to itself; the source reports its step as a local channel.
 	n := &flowdef.Node{ID: "in", Kind: stepdef.Source, URI: "subscribe:own/x"}
-	if _, err := steps.ProcessorWithParams(n, stepdef.Params{FlowRuntimeKey: &flowdef.Flow{ID: "own"}}); err == nil || !strings.Contains(err.Error(), "of its own") {
+	if _, err := steps.ProcessorWithParams(n, stepdef.Params{ChannelRuntimeKey: testChannels(t), FlowRuntimeKey: &flowdef.Flow{ID: "own"}}); err == nil || !strings.Contains(err.Error(), "of its own") {
 		t.Errorf("a flow that subscribes to itself: %v", err)
 	}
 	// A live subscription stops after the flows of its service, one with a

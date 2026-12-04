@@ -52,7 +52,7 @@ func TestSplitLanguages(t *testing.T) {
 		}
 	}
 
-	if _, err := newRouter(stepdef.Router, "split", map[string]any{"language": "tokenize", "expression": ""}, links...); err == nil || !strings.Contains(err.Error(), "tokenize needs the text to split at") {
+	if _, err := newRouter(t, stepdef.Router, "split", map[string]any{"language": "tokenize", "expression": ""}, links...); err == nil || !strings.Contains(err.Error(), "tokenize needs the text to split at") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -60,7 +60,7 @@ func TestSplitLanguages(t *testing.T) {
 func TestSplitExpressionFromHeaderIsPerMessage(t *testing.T) {
 	links := []stepdef.Link{{Rule: "split"}, {}}
 	opts := map[string]any{"language": "jsonpath", "expression": "${header.expression}"}
-	r, err := newRouter(stepdef.Router, "split", opts, links...)
+	r, err := newRouter(t, stepdef.Router, "split", opts, links...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestSplitExpressionFromHeaderIsPerMessage(t *testing.T) {
 // With nothing to split, the splitter-aggregator passes the message on.
 func TestSplitAndAggregateWithoutParts(t *testing.T) {
 	links := []stepdef.Link{{}, {Rule: "split", Expression: "${header.nothing}"}}
-	r, err := newRouter(stepdef.Router, "splitandaggregate", map[string]any{"language": "simple", "aggregateType": "xml"}, links...)
+	r, err := newRouter(t, stepdef.Router, "splitandaggregate", map[string]any{"language": "simple", "aggregateType": "xml"}, links...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestJSONPathInSteps(t *testing.T) {
 	}
 
 	process(t, "settenantvariable:lines", map[string]any{"language": "jsonpath", "value": "$..line", "tenantDbName": "jp"}, message.New(`[{"line":1}]`))
-	if v, _, _ := tenantVars("jp").get("lines"); v != "1" {
+	if v, _, _ := tenantVars(t, "jp").get("lines"); v != "1" {
 		t.Errorf("variable = %q", v)
 	}
 	wantInvalid(t, stepdef.Action, "setheaders", map[string]any{"headers": `[{"name":"x","value":"$.a[","language":"jsonpath"}]`}, `header x: jsonpath "$.a["`)

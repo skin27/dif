@@ -136,7 +136,11 @@ func newSubscribeSource(stepID string, p stepdef.Params) (stepdef.Processor, err
 	if err != nil {
 		return nil, err
 	}
-	s := &subscribeSource{sub: sub, channels: channelRuntime(p), step: stepID}
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
+	s := &subscribeSource{sub: sub, channels: rt, step: stepID}
 	if f, _ := p[FlowRuntimeKey].(*flowdef.Flow); f != nil {
 		s.flow = f.ID
 	}

@@ -16,7 +16,6 @@ import (
 	"dif/internal/mapping"
 	"dif/internal/program"
 	stepdef "dif/steps/definition"
-	stepimpl "dif/steps/impl"
 )
 
 // ProgramSource supplies either a local path or immutable bytes. Path is an
@@ -117,11 +116,15 @@ type PreparedProgram struct {
 // Flowlink dependencies are checked separately so an interactive host can include
 // compatible flows it already registered. Load and InspectProgram check them.
 func PrepareProgram(ctx context.Context, sources []ProgramSource, limits ProgramLimits) (*PreparedProgram, error) {
+	steps, err := stepRegistry()
+	if err != nil {
+		return nil, err
+	}
 	r, err := program.Resolve(ctx, sources, limits)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateProcessorChecks(r.ProcessorChecks); err != nil {
+	if err := validateProcessorChecks(steps, r.ProcessorChecks); err != nil {
 		return nil, err
 	}
 	p := &PreparedProgram{
@@ -143,7 +146,7 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 		}
 		return nil, err
 	}
-	validate := func(n *flowdef.Node) (stepdef.Processor, error) { return nil, validatePreparedNode(n) }
+	validate := func(n *flowdef.Node) (stepdef.Processor, error) { return nil, validatePreparedNode(steps, n) }
 	var calls []exchangeCall             // request-reply flowlinks, for exchange-mismatch
 	oneWay := map[string]*flowdef.Node{} // the flows whose source is one-way, by id: their source
 	byFlow := map[string]int{}           // the index of a flow's info in p.infos, by id
@@ -155,8 +158,8 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 			return nil, err
 		}
 		var found []Diagnostic
-		f, err := entry.Plan.Build(loaderOptions(), func(n *flowdef.Node) (stepdef.Processor, error) {
-			err := validatePreparedNode(n)
+		f, err := entry.Plan.Build(loaderOptions(steps), func(n *flowdef.Node) (stepdef.Processor, error) {
+			err := validatePreparedNode(steps, n)
 			if template, _ := n.Bindings["dif.internal.actionTemplate"].(bool); !template {
 				if ds := stepDiagnostics(entry.Plan.ID, n, err); ds != nil {
 					found = append(found, ds...)
@@ -168,7 +171,7 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 		if found != nil {
 			if first == nil {
 				// The error of the first problem, as a validation that stops there has it.
-				_, plain := entry.Plan.Build(loaderOptions(), validate)
+				_, plain := entry.Plan.Build(loaderOptions(steps), validate)
 				if plain == nil {
 					plain = errors.New(found[0].String())
 				}
@@ -196,7 +199,7 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 			}
 			return fail(err)
 		}
-		info, err := inspectFlow(f)
+		info, err := inspectFlow(steps, f)
 		if err != nil {
 			return fail(fmt.Errorf("%s: flow %q: %w", entry.Origin, f.ID, err))
 		}
@@ -227,7 +230,7 @@ func PrepareProgram(ctx context.Context, sources []ProgramSource, limits Program
 				links = append(links, foundLink{FlowLinkInfo: FlowLinkInfo{From: id, To: f.ID, Kind: "event"}})
 			}
 		} else if name == "subscribe" {
-			ps, problem := subscriptionOf(f.ID, f.Source)
+			ps, problem := subscriptionOf(steps, f.ID, f.Source)
 			if problem != nil {
 				ds := []Diagnostic{*problem}
 				locate(ds, entry.Origin, r.SourceMaps[entry.Origin])
@@ -499,7 +502,18 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 	if ds := p.viewErrors(runtime); len(ds) > 0 {
 		return nil, &DiagnosticsError{Diagnostics: ds, err: errors.New(ds[0].String())}
 	}
-	if err := p.declareStores(runtime); err != nil {
+	steps, err := stepRegistry()
+	if err != nil {
+		return nil, err
+	}
+	// The runtime the flows are built in: the default one when none is given.
+	target := runtime
+	if target == nil {
+		if target, err = defaults.defaultRuntime(); err != nil {
+			return nil, err
+		}
+	}
+	if err := p.declareStores(target); err != nil {
 		return nil, err
 	}
 	loaded := &Program{Flows: []*Flow{}, Views: p.Views(), Info: p.Info(), runtime: runtime}
@@ -507,11 +521,8 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		f, err := entry.Plan.Build(loaderOptions(), func(n *flowdef.Node) (stepdef.Processor, error) {
-			if runtime == nil {
-				return steps.Processor(n)
-			}
-			return steps.ProcessorWithParams(n, stepdef.Params{stepimpl.ChannelRuntimeKey: runtime.channels, stepimpl.FlowRuntimeKey: n.Flow})
+		f, err := entry.Plan.Build(loaderOptions(steps), func(n *flowdef.Node) (stepdef.Processor, error) {
+			return target.processor(steps, n)
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%s: flow %q initialization failed: %w", entry.Origin, entry.Plan.ID, err)
@@ -520,9 +531,7 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 		if onResult != nil {
 			callback = func(res *Result, err error) { onResult(f.ID, res, err) }
 		}
-		events, errs := defaultEvents, defaultErrors
 		if runtime != nil {
-			events, errs = runtime.events, runtime.errors
 			if err := runtime.checkResume(f); err != nil {
 				return nil, fmt.Errorf("%s: %w", entry.Origin, err)
 			}
@@ -531,7 +540,7 @@ func (p *PreparedProgram) Load(ctx context.Context, runtime *Runtime, onResult f
 		if runtime != nil {
 			runtime.flows.note(f.ID, rec != nil)
 		}
-		loaded.Flows = append(loaded.Flows, newFlow(f, callback, events, errs, rec, runtime.checkpointerFor(f)))
+		loaded.Flows = append(loaded.Flows, newFlow(f, callback, target.events, target.errors, rec, runtime.checkpointerFor(f)))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

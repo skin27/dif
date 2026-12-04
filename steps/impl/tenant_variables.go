@@ -25,7 +25,11 @@ type tenantStore struct{ store *channels.Store }
 // tenantVariables returns the variables of tenant for the step: the store
 // tenant.<tenant> of its runtime, as a program declares it, else in memory.
 func tenantVariables(p stepdef.Params, tenant string) (tenantStore, error) {
-	rt, name := channelRuntime(p), "tenant."+tenant
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return tenantStore{}, err
+	}
+	name := "tenant." + tenant
 	if s := rt.Store(name); s != nil {
 		return tenantStore{s}, nil
 	}

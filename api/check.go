@@ -10,6 +10,7 @@ import (
 	"dif/message"
 	stepdef "dif/steps/definition"
 	stepimpl "dif/steps/impl"
+	"dif/steps/registry"
 )
 
 // Diagnostic is a finding of the static checks of a flow (see Inspect): what
@@ -27,7 +28,7 @@ const (
 
 // checkFlow runs the static checks on f. They never stop a flow from loading:
 // should the Effect of a custom step panic, the flow has no diagnostics.
-func checkFlow(f *flowdef.Flow) (ds []Diagnostic) {
+func checkFlow(steps *registry.Registry, f *flowdef.Flow) (ds []Diagnostic) {
 	defer func() {
 		if recover() != nil {
 			ds = nil
@@ -38,13 +39,14 @@ func checkFlow(f *flowdef.Flow) (ds []Diagnostic) {
 		fc.PartitionReads = stepimpl.SimpleHeaderReads(f.PartitionExpr)
 		f = &fc
 	}
-	return flowcheck.CheckSteps(f, flowcheck.Steps{Effect: stepEffect, Endpoint: steps.Endpoint})
+	effect := func(n *flowdef.Node) *stepdef.Effect { return stepEffect(steps, n) }
+	return flowcheck.CheckSteps(f, flowcheck.Steps{Effect: effect, Endpoint: steps.Endpoint})
 }
 
 // stepEffect is what the step of n does to a message: from the core map or
 // service it is bound to, else from its registered step. A source bound to a
 // service contract makes the message the contract's input describes.
-func stepEffect(n *flowdef.Node) *stepdef.Effect {
+func stepEffect(steps *registry.Registry, n *flowdef.Node) *stepdef.Effect {
 	if p, ok := n.Bindings[mapping.BindingKey].(*mapping.Plan); ok && p != nil {
 		return mapperEffect(p)
 	}

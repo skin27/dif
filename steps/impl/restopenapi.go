@@ -270,6 +270,7 @@ type restOpenAPISource struct {
 	exposeErrors bool
 	identity     string
 	cert         tls.Certificate
+	listeners    *httpsListeners // of the runtime: sources on one address share its listener
 }
 
 func newRestOpenAPISource(_ string, p stepdef.Params) (stepdef.Processor, error) {
@@ -295,6 +296,10 @@ func newRestOpenAPISource(_ string, p stepdef.Params) (stepdef.Processor, error)
 	} else {
 		mount = commonMountPath(spec.routes)
 	}
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	return restOpenAPISource{
 		addr:         p["address"].(string),
 		mountPath:    mount,
@@ -303,6 +308,7 @@ func newRestOpenAPISource(_ string, p stepdef.Params) (stepdef.Processor, error)
 		exposeErrors: p["exposeErrors"].(bool),
 		identity:     abs,
 		cert:         cert,
+		listeners:    rt.https,
 	}, nil
 }
 
@@ -319,7 +325,7 @@ func (s restOpenAPISource) RunReady(ctx context.Context, emit stepdef.Emit, read
 	if err := stepdef.Permit(ctx, stepdef.NetListen, listenTarget(s.addr)); err != nil {
 		return err
 	}
-	unregister, server, err := serveHTTPS(s.addr, s.identity, s.cert, s.mountPath, true, false, s.handler(emit))
+	unregister, server, err := s.listeners.serve(s.addr, s.identity, s.cert, s.mountPath, true, false, s.handler(emit))
 	if err != nil {
 		return err
 	}
@@ -471,6 +477,7 @@ type restOpenAPIAction struct {
 	client         *http.Client
 	scope          headerScope
 	throwOnFailure bool
+	cookies        *cookieStore // of the runtime
 }
 
 var openAPIParamRe = regexp.MustCompile(`\{([^{}]+)\}`)
@@ -533,6 +540,10 @@ func newRestOpenAPIAction(_ string, p stepdef.Params) (stepdef.Processor, error)
 	if err != nil {
 		return nil, err
 	}
+	rt, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	return restOpenAPIAction{
 		baseURL:        baseURL,
 		method:         target.method,
@@ -541,6 +552,7 @@ func newRestOpenAPIAction(_ string, p stepdef.Params) (stepdef.Processor, error)
 		client:         client,
 		scope:          scope,
 		throwOnFailure: p["throwExceptionOnFailure"].(bool),
+		cookies:        rt.cookies,
 	}, nil
 }
 
@@ -589,14 +601,14 @@ func (a restOpenAPIAction) Process(ctx context.Context, m message.Message) (mess
 		req.Header.Set(k, s)
 	}
 	writeIdentityHeaders(req.Header, m)
-	cookies.addTo(req)
+	a.cookies.addTo(req)
 
 	resp, err := a.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	cookies.keep(req.URL, resp.Cookies())
+	a.cookies.keep(req.URL, resp.Cookies())
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
 	if err != nil {

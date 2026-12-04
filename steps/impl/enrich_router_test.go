@@ -20,7 +20,7 @@ var enrichLinks = []stepdef.Link{{}, {Rule: "enrich"}} // as in testdata/example
 // turning its copy into the outcome, and returns the message it sends on.
 func enrich(t *testing.T, opts map[string]any, body string, outcome stepdef.Outcome) message.Message {
 	t.Helper()
-	r, err := newRouter(stepdef.Router, "enrich", opts, enrichLinks...)
+	r, err := newRouter(t, stepdef.Router, "enrich", opts, enrichLinks...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestEnrichOlderNames(t *testing.T) {
 	if out[message.Body] != "<a><b/></a>" {
 		t.Errorf("enrichMethod xml: body = %v", out[message.Body])
 	}
-	if _, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichMethod": "unknown"}, enrichLinks...); err == nil || !strings.Contains(err.Error(), `option enrichMethod: "unknown" is not one of`) {
+	if _, err := newRouter(t, stepdef.Router, "enrich", map[string]any{"enrichMethod": "unknown"}, enrichLinks...); err == nil || !strings.Contains(err.Error(), `option enrichMethod: "unknown" is not one of`) {
 		t.Errorf("unknown: err = %v", err)
 	}
 }
@@ -124,7 +124,7 @@ func readZipEntries(t *testing.T, raw []byte) map[string]string {
 
 func TestEnrichZip(t *testing.T) {
 	// Starting from a non-zip body packages the original body as the first entry.
-	r, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichType": "zip"}, enrichLinks...)
+	r, err := newRouter(t, stepdef.Router, "enrich", map[string]any{"enrichType": "zip"}, enrichLinks...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestEnrichAttachment(t *testing.T) {
 	}
 
 	// Appending a second attachment preserves existing attachments; falls back to CamelFileName.
-	r, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichMethod": "attachment"}, enrichLinks...)
+	r, err := newRouter(t, stepdef.Router, "enrich", map[string]any{"enrichMethod": "attachment"}, enrichLinks...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestEnrichAttachment(t *testing.T) {
 }
 
 func TestEnrichFails(t *testing.T) {
-	r, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichType": "json"}, enrichLinks...)
+	r, err := newRouter(t, stepdef.Router, "enrich", map[string]any{"enrichType": "json"}, enrichLinks...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestEnrichFails(t *testing.T) {
 			t.Errorf("%s + %s: err = %v, want containing %q", tt.body, tt.enrichment, err, tt.want)
 		}
 	}
-	r, _ = newRouter(stepdef.Router, "enrich", nil, enrichLinks...)
+	r, _ = newRouter(t, stepdef.Router, "enrich", nil, enrichLinks...)
 	if _, err := r.(stepdef.Gatherer).Gather(context.Background(), message.New("<a/>"), []stepdef.Outcome{{Message: message.New("x")}}); err == nil || !strings.Contains(err.Error(), "enrichment body is not XML") {
 		t.Errorf("err = %v", err)
 	}
@@ -222,7 +222,7 @@ func TestEnrichFails(t *testing.T) {
 	}
 	var logged bytes.Buffer
 	ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
-	r, _ = newRouter(stepdef.Router, "enrich", map[string]any{"useErrorRoute": "false"}, enrichLinks...)
+	r, _ = newRouter(t, stepdef.Router, "enrich", map[string]any{"useErrorRoute": "false"}, enrichLinks...)
 	m := message.New("{}")
 	routes, err := r.(stepdef.Gatherer).Gather(ctx, m, []stepdef.Outcome{{Err: boom}})
 	if err != nil || len(routes) != 1 || routes[0].Next != 0 || !sameMessage(routes[0].Message, m) {
@@ -235,11 +235,11 @@ func TestEnrichFails(t *testing.T) {
 
 func TestEnrichInvalid(t *testing.T) {
 	for _, links := range [][]stepdef.Link{{{}}, {{Rule: "enrich"}}, {{}, {}}, {{Rule: "enrich"}, {Rule: "enrich"}, {}}} {
-		if _, err := newRouter(stepdef.Router, "enrich", nil, links...); err == nil || !strings.Contains(err.Error(), "needs one outbound link with rule enrich and one without") {
+		if _, err := newRouter(t, stepdef.Router, "enrich", nil, links...); err == nil || !strings.Contains(err.Error(), "needs one outbound link with rule enrich and one without") {
 			t.Errorf("links %v: err = %v", links, err)
 		}
 	}
-	if _, err := newRouter(stepdef.Router, "enrich", map[string]any{"enrichType": "bogus"}, enrichLinks...); err == nil || !strings.Contains(err.Error(), `option enrichType: "bogus" is not one of`) {
+	if _, err := newRouter(t, stepdef.Router, "enrich", map[string]any{"enrichType": "bogus"}, enrichLinks...); err == nil || !strings.Contains(err.Error(), `option enrichType: "bogus" is not one of`) {
 		t.Errorf("err = %v", err)
 	}
 }

@@ -16,12 +16,17 @@ import (
 // maxBodySize limits the HTTP bodies DIF reads, in and out.
 const maxBodySize = 32 << 20
 
-// httpsServers holds the running HTTPS listeners by address. Flows with an
-// https source on the same host:port share one listener, each on its own path.
-var httpsServers = struct {
+// httpsListeners holds the running HTTPS listeners of one runtime by address.
+// The flows of the runtime with an https source on the same host:port share
+// one listener, each on its own path.
+type httpsListeners struct {
 	sync.Mutex
 	m map[string]*httpsServer
-}{m: map[string]*httpsServer{}}
+}
+
+func newHTTPSListeners() *httpsListeners {
+	return &httpsListeners{m: map[string]*httpsServer{}}
+}
 
 type httpsServer struct {
 	identity string // the keystore file of the server's certificate
@@ -43,7 +48,7 @@ type httpsRoute struct {
 	handler http.Handler
 }
 
-// serveHTTPS serves handler on path at addr, starting the server for addr if
+// serve serves handler on path at addr, starting the server for addr if
 // it is not running yet; a bind error is returned. All routes at one address
 // share its certificate, so they must use the same identity file.
 // When any route on the server requires mutual TLS (mtls == true), the server
@@ -51,11 +56,11 @@ type httpsRoute struct {
 // that present none, so non-mTLS routes on the same address keep working while
 // mTLS routes verify PeerCertificates per route.
 // unregister removes the route and stops the server once it has none left.
-func serveHTTPS(addr, identity string, cert tls.Certificate, path string, prefix, mtls bool, handler http.Handler) (unregister func(context.Context), server *httpsServer, err error) {
-	httpsServers.Lock()
-	defer httpsServers.Unlock()
+func (l *httpsListeners) serve(addr, identity string, cert tls.Certificate, path string, prefix, mtls bool, handler http.Handler) (unregister func(context.Context), server *httpsServer, err error) {
+	l.Lock()
+	defer l.Unlock()
 
-	s := httpsServers.m[addr]
+	s := l.m[addr]
 	if s == nil {
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
@@ -82,7 +87,7 @@ func serveHTTPS(addr, identity string, cert tls.Certificate, path string, prefix
 			ConnState: s.track,
 		}
 		go func() { s.err = s.srv.ServeTLS(ln, "", ""); close(s.done) }()
-		httpsServers.m[addr] = s
+		l.m[addr] = s
 	} else if s.identity != identity {
 		return nil, nil, fmt.Errorf("%s already serves with server identity %s, not %s", addr, s.identity, identity)
 	}
@@ -95,7 +100,7 @@ func serveHTTPS(addr, identity string, cert tls.Certificate, path string, prefix
 	s.routes[path] = httpsRoute{prefix: prefix, mtls: mtls, handler: handler}
 
 	return func(ctx context.Context) {
-		httpsServers.Lock()
+		l.Lock()
 		s.mu.Lock()
 		delete(s.routes, path)
 		empty := len(s.routes) == 0
@@ -103,10 +108,10 @@ func serveHTTPS(addr, identity string, cert tls.Certificate, path string, prefix
 		if empty {
 			// Free the address at once, so a flow can bind it again, then let
 			// requests in progress finish without holding up other flows.
-			delete(httpsServers.m, addr)
+			delete(l.m, addr)
 			s.ln.Close()
 		}
-		httpsServers.Unlock()
+		l.Unlock()
 
 		if empty {
 			// Shutdown waits for requests in progress, but also up to 5 seconds

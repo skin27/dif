@@ -30,7 +30,10 @@ func newIdempotentRouter(_ string, p stepdef.Params) (stepdef.Processor, error) 
 	if len(p[stepdef.Links].([]stepdef.Link)) != 1 {
 		return nil, fmt.Errorf("idempotent needs one outbound link containing the guarded processing")
 	}
-	r := channelRuntime(p)
+	r, err := channelRuntime(p)
+	if err != nil {
+		return nil, err
+	}
 	namespace := p["namespace"].(string)
 	if !r.HasNamespace(namespace) {
 		return nil, fmt.Errorf("configure idempotency namespace %q in the channel runtime", namespace)

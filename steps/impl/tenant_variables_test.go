@@ -40,26 +40,27 @@ func TestTenantVariables(t *testing.T) {
 	wantInvalid(t, stepdef.Action, "settenantvariable:x", map[string]any{"language": "groovy"}, "option language")
 }
 
-// tenantVars returns the variables of tenant in the default channels, which
-// the steps these tests make use.
-func tenantVars(tenant string) tenantStore {
-	vars, err := tenantVariables(nil, tenant)
+// tenantVars returns the variables of tenant in the channels of the test,
+// which the steps the test makes use.
+func tenantVars(t testing.TB, tenant string) tenantStore {
+	t.Helper()
+	vars, err := tenantVariables(testBindings(t), tenant)
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
 	return vars
 }
 
 func TestExpandTenantVariables(t *testing.T) {
 	tenant := t.Name()
-	tenantVars(tenant).set("a", "1")
-	tenantVars(tenant).set("b", "")
-	tenantVars("other").set("a", "2")
+	tenantVars(t, tenant).set("a", "1")
+	tenantVars(t, tenant).set("b", "")
+	tenantVars(t, "other").set("a", "2")
 
 	for in, want := range map[string]string{
 		"": "", "plain": "plain", "@{a}": "1", "x@{a}y@{b}z@{a}": "x1yz1", "@{a}@{a}": "11", "$@{a}": "$1", "{a}": "{a}", "a@": "a@",
 	} {
-		if got, err := expandTenantVariables(tenantVars(tenant), in); err != nil || got != want {
+		if got, err := expandTenantVariables(tenantVars(t, tenant), in); err != nil || got != want {
 			t.Errorf("expand(%q) = %q, %v, want %q", in, got, err, want)
 		}
 	}
@@ -67,7 +68,7 @@ func TestExpandTenantVariables(t *testing.T) {
 		"@{missing}": `tenant variable "missing" of tenant "TestExpandTenantVariables" is not set`,
 		"ok @{a":     "unterminated",
 	} {
-		if _, err := expandTenantVariables(tenantVars(tenant), in); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := expandTenantVariables(tenantVars(t, tenant), in); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("expand(%q) err = %v, want containing %q", in, err, want)
 		}
 	}

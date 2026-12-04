@@ -26,7 +26,8 @@ type flowProperties struct {
 
 	// stores are the stores ${store:...} may read, by the names the flow uses;
 	// views are the views ${view:...} may read, by the names the flow uses;
-	// nil when the flow was made without a loader. channels is the runtime they are in.
+	// nil when the flow was made without a loader. channels is the runtime they
+	// are in; nil when the step was made without one.
 	stores   map[string]stepdef.Store
 	views    map[string]stepdef.View
 	channels *Channels
@@ -38,13 +39,14 @@ func flowOf(p stepdef.Params) *flowProperties {
 	functions, _ := p[mapping.FunctionsBindingKey].(*mapping.Functions)
 	stores, _ := declaredStores(p)
 	views, _ := declaredViews(p)
+	rt, _ := channelRuntime(p) // nil without a runtime: ${store:...} and ${view:...} then fail to compile
 	if f == nil {
-		if functions == nil && stores == nil && views == nil {
+		if functions == nil && stores == nil && views == nil && rt == nil {
 			return nil
 		}
-		return &flowProperties{functions: functions, stores: stores, views: views, channels: channelRuntime(p)}
+		return &flowProperties{functions: functions, stores: stores, views: views, channels: rt}
 	}
-	return &flowProperties{id: f.ID, name: f.Name, version: f.Version, tenant: f.Tenant, environment: f.Environment, functions: functions, stores: stores, views: views, channels: channelRuntime(p)}
+	return &flowProperties{id: f.ID, name: f.Name, version: f.Version, tenant: f.Tenant, environment: f.Environment, functions: functions, stores: stores, views: views, channels: rt}
 }
 
 // CompileSimpleValue compiles a Simple value expression into a concurrent-safe

@@ -9,6 +9,7 @@ import (
 	"dif/internal/flowcheck"
 	"dif/internal/policy"
 	stepdef "dif/steps/definition"
+	"dif/steps/registry"
 )
 
 // Capability is an outside resource a step can touch: an address it connects
@@ -48,7 +49,7 @@ func WithPolicy(ctx context.Context, p *Policy) context.Context {
 // stepCapabilities is the manifest entry of the step of n; declared is false
 // for a step that declares none. Should the Capabilities of a custom step
 // panic, it is undeclared.
-func stepCapabilities(n *flowdef.Node) (caps []Capability, declared bool) {
+func stepCapabilities(steps *registry.Registry, n *flowdef.Node) (caps []Capability, declared bool) {
 	defer func() {
 		if recover() != nil {
 			caps, declared = nil, false

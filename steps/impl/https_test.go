@@ -303,9 +303,10 @@ func TestHTTPSSourceSharedPort(t *testing.T) {
 	if _, err := c.Get("https://" + addr + "/b"); err == nil {
 		t.Error("the server still runs after its last flow stopped")
 	}
-	httpsServers.Lock()
-	defer httpsServers.Unlock()
-	if httpsServers.m[addr] != nil {
+	listeners := testChannels(t).https
+	listeners.Lock()
+	defer listeners.Unlock()
+	if listeners.m[addr] != nil {
 		t.Error("the server is still registered")
 	}
 }
@@ -330,7 +331,7 @@ func TestHTTPSSourceInvalid(t *testing.T) {
 
 	// The password falls back to the environment.
 	t.Setenv("DIF_SERVER_IDENTITY_PASSWORD", testPassword)
-	if _, err := newProcessor(stepdef.Source, "https://localhost/x", map[string]any{"serverIdentityFile": testIdentity}); err != nil {
+	if _, err := newProcessor(t, stepdef.Source, "https://localhost/x", map[string]any{"serverIdentityFile": testIdentity}); err != nil {
 		t.Errorf("password from the environment: %v", err)
 	}
 }
@@ -492,7 +493,7 @@ func TestHTTPSActionInvalid(t *testing.T) {
 	wantInvalid(t, stepdef.Action, "https://localhost/x", map[string]any{"socketTimeout": 0}, "option socketTimeout: 0 is less than 1")
 
 	// As a sink, the https step is the action.
-	p, err := newProcessor(stepdef.Sink, "https://localhost/x", trust)
+	p, err := newProcessor(t, stepdef.Sink, "https://localhost/x", trust)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,12 +514,12 @@ func TestKeystorePasswordHint(t *testing.T) {
 		"trust store: "+testTrustStore+": wrong password or corrupt keystore; no password was given: set the trustStorePassword option or the DIF_TRUSTSTORE_PASSWORD environment variable")
 
 	// A password that was given but is wrong gets no hint.
-	_, err := newProcessor(stepdef.Source, "https://localhost/x", map[string]any{"serverIdentityFile": testIdentity, "serverIdentityPassword": "wrong"})
+	_, err := newProcessor(t, stepdef.Source, "https://localhost/x", map[string]any{"serverIdentityFile": testIdentity, "serverIdentityPassword": "wrong"})
 	if err == nil || strings.Contains(err.Error(), "no password was given") {
 		t.Errorf("wrong password: err = %v, want no hint", err)
 	}
 	t.Setenv("DIF_TRUSTSTORE_PASSWORD", "wrong")
-	_, err = newProcessor(stepdef.Action, "https://localhost/x", map[string]any{"trustStoreFile": testTrustStore})
+	_, err = newProcessor(t, stepdef.Action, "https://localhost/x", map[string]any{"trustStoreFile": testTrustStore})
 	if err == nil || strings.Contains(err.Error(), "no password was given") {
 		t.Errorf("wrong password from the environment: err = %v, want no hint", err)
 	}
@@ -650,7 +651,7 @@ func TestHTTPSActionUseErrorRouteFailsOnErrorStatus(t *testing.T) {
 
 func TestHTTPSActionDesignerOptions(t *testing.T) {
 	// The options of the designer that change nothing are accepted.
-	if _, err := newProcessor(stepdef.Action, "https://localhost/x", map[string]any{
+	if _, err := newProcessor(t, stepdef.Action, "https://localhost/x", map[string]any{
 		"trustStoreFile": testTrustStore, "trustStorePassword": testPassword,
 		"maxTotalConnections": 20, "connectionsPerRoute": "2", "connectTimeout": 180000, "socketTimeout": 180000,
 		"authenticationPreemptive": true, "useCustomDateHeader": false, "sslContextParameters": "#sslContext", "mutualTls": false,
@@ -714,7 +715,7 @@ func TestHTTPSActionScopedHeaders(t *testing.T) {
 			opts["forwardHeaders"] = forward
 		}
 		n := &flowdef.Node{ID: "erp", Kind: stepdef.Action, URI: srv.URL + "/orders", Options: opts}
-		p, err := steps.ProcessorWithParams(n, stepdef.Params{FlowRuntimeKey: &flowdef.Flow{ID: "relay", ScopedHeaders: scoped}})
+		p, err := steps.ProcessorWithParams(n, stepdef.Params{ChannelRuntimeKey: testChannels(t), FlowRuntimeKey: &flowdef.Flow{ID: "relay", ScopedHeaders: scoped}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -754,7 +755,7 @@ func TestHTTPSActionScopedHeaders(t *testing.T) {
 	m := request()
 	n := &flowdef.Node{ID: "erp", Kind: stepdef.Action, URI: srv.URL + "/orders", Options: map[string]any{
 		"trustStoreFile": testTrustStore, "trustStorePassword": testPassword, "authMethod": "Basic", "authUsername": "dif", "authPassword": "pw"}}
-	p, err := steps.ProcessorWithParams(n, stepdef.Params{FlowRuntimeKey: &flowdef.Flow{ScopedHeaders: true}})
+	p, err := steps.ProcessorWithParams(n, stepdef.Params{ChannelRuntimeKey: testChannels(t), FlowRuntimeKey: &flowdef.Flow{ScopedHeaders: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1025,4 +1026,36 @@ func TestHTTPSActionMutualSSLRoundTrip(t *testing.T) {
 		"clientIdentity":         testTrustStore,
 		"clientIdentityPassword": testPassword,
 	}, "holds 0 private keys")
+}
+
+// The listener table belongs to the runtime: another runtime does not see the
+// routes and the identity of a listener, so it does not share it.
+func TestHTTPSListenersArePerRuntime(t *testing.T) {
+	cert, err := keystore.LoadIdentity(testIdentity, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, theirs := newHTTPSListeners(), newHTTPSListeners()
+	addr := freeAddr(t)
+	unregister, _, err := mine.serve(addr, testIdentity, cert, "/x", false, false, http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unregister(context.Background()) })
+
+	theirs.Lock()
+	shared := theirs.m[addr] != nil
+	theirs.Unlock()
+	if shared {
+		t.Fatal("the other runtime has the listener")
+	}
+	// Were the table shared, this would fail for the identity or the path.
+	unregisterTheirs, _, err := theirs.serve(addr, "other-identity", cert, "/x", false, false, http.NotFoundHandler())
+	if err == nil {
+		unregisterTheirs(context.Background()) // WSL 1 lets a second listener bind a busy port
+		return
+	}
+	if strings.Contains(err.Error(), "already serves") || strings.Contains(err.Error(), "already served") {
+		t.Errorf("other runtime: err = %v, want a bind error of its own listener", err)
+	}
 }

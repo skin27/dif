@@ -13,6 +13,7 @@ import (
 	names "dif/internal/suggest"
 	stepdef "dif/steps/definition"
 	stepimpl "dif/steps/impl"
+	"dif/steps/registry"
 )
 
 // A subscription makes a step of a flow a stream that other flows consume: a
@@ -122,7 +123,7 @@ type programSubscription struct {
 
 // subscriptionOf returns what the subscribe source src of flow asks for, or
 // the diagnostic of options that name no step.
-func subscriptionOf(flow string, src *flowdef.Node) (programSubscription, *Diagnostic) {
+func subscriptionOf(steps *registry.Registry, flow string, src *flowdef.Node) (programSubscription, *Diagnostic) {
 	ps := programSubscription{flow: flow, step: src.ID}
 	params, err := steps.ResolvedOptions(src)
 	if err == nil {

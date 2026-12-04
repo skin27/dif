@@ -98,7 +98,7 @@ func TestXMLValidatorReadsNothingOutside(t *testing.T) {
 		t.Fatal(err)
 	}
 	schema := `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:include schemaLocation="` + other + `"/></xs:schema>`
-	if _, err := newProcessor(stepdef.Action, "xmlvalidator", map[string]any{"resource": schema}); err == nil {
+	if _, err := newProcessor(t, stepdef.Action, "xmlvalidator", map[string]any{"resource": schema}); err == nil {
 		t.Error("a schema that includes a file loaded")
 	}
 }
