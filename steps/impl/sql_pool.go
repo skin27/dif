@@ -2,6 +2,7 @@ package impl
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -10,17 +11,18 @@ import (
 // sqlPool keeps the database handles of a sql step, one for each set of
 // connection settings. Settings can come from the headers of the message, so
 // the number of handles is limited, and a handle that nobody has used for
-// sqlIdle is closed (the engine has no hook to close a step's resources when its
-// flow stops, so a handle must not outlive its use).
+// sqlIdle is closed. The step's stop hook closes them all when its flow stops;
+// the idle timer covers one-shot runs, which have no stop.
 type sqlPool struct {
 	mu  sync.Mutex
 	dbs map[string]*pooledDB
 }
 
 type pooledDB struct {
-	db   *sql.DB
-	refs int
-	idle *time.Timer
+	db      *sql.DB
+	refs    int
+	idle    *time.Timer
+	dropped bool // taken out of the pool by close while in use: the last release closes it
 }
 
 // sqlIdle is how long a database handle that is not in use is kept; a variable
@@ -64,6 +66,12 @@ func (p *sqlPool) release(key string, e *pooledDB) {
 	if e.refs--; e.refs > 0 {
 		return
 	}
+	if e.dropped {
+		// The statement has completed; nobody waits for an error of closing
+		// a handle the pool no longer has.
+		_ = e.db.Close()
+		return
+	}
 	e.idle = time.AfterFunc(sqlIdle, func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -72,6 +80,32 @@ func (p *sqlPool) release(key string, e *pooledDB) {
 			e.db.Close()
 		}
 	})
+}
+
+// close closes every handle of the pool and stops its idle timer, returning
+// the errors of closing joined. A handle that a statement still uses (only a
+// one-shot run, such as a trace, can use the step while its flow stops) is
+// not closed under it: close takes it out of the pool, and the release of its
+// last statement closes it. The next statement opens a new handle.
+func (p *sqlPool) close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var errs []error
+	for key, e := range p.dbs {
+		delete(p.dbs, key)
+		if e.idle != nil {
+			e.idle.Stop() // a timer that already fired finds the handle gone
+			e.idle = nil
+		}
+		if e.refs > 0 {
+			e.dropped = true
+			continue
+		}
+		if err := e.db.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("sql: close: %w", err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // size is the number of handles open.

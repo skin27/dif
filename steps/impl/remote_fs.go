@@ -40,8 +40,8 @@ type remoteFS interface {
 }
 
 // remoteIdle is how long a connection that stays open (disconnect false)
-// may be unused before it is closed; steps have no hook to close it when
-// their flow stops.
+// may be unused before it is closed. The stop hook of the steps closes it
+// when their flow stops; the idle timer covers one-shot runs, which have no stop.
 var remoteIdle = 30 * time.Second
 
 // remoteConn gives the steps a connection to use: a new one for every use, or
@@ -107,17 +107,20 @@ func (c *remoteConn) reap() {
 	}
 }
 
-// shutdown closes the kept connection.
-func (c *remoteConn) shutdown() {
+// shutdown closes the kept connection, if there is one, and stops its idle
+// timer; the next use opens a new connection.
+func (c *remoteConn) shutdown() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cur != nil {
-		c.cur.close()
-		c.cur = nil
-	}
 	if c.timer != nil {
-		c.timer.Stop()
+		c.timer.Stop() // a timer that already fired finds no connection
 	}
+	if c.cur == nil {
+		return nil
+	}
+	err := c.cur.close()
+	c.cur = nil
+	return err
 }
 
 // remoteURI is the address in a step's URI: ftp:[//][user@]host[:port]/dir.

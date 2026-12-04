@@ -82,6 +82,9 @@ func decodePDFResource(s string) ([]byte, error) {
 	return raw, nil
 }
 
+// Stop closes the idle connections of the step's client, when its flow stops.
+func (a headersToPdfAction) Stop(context.Context) error { return closeIdle(a.client) }
+
 func (a headersToPdfAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	tpl, err := a.loadTemplate(ctx, m)
 	if err != nil {

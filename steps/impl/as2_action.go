@@ -129,6 +129,9 @@ func newAS2MessageID(domain string) string {
 	return "<dif-" + hex.EncodeToString(b) + "@" + domain + ">"
 }
 
+// Stop closes the idle connections of the step's client, when its flow stops.
+func (a *as2Action) Stop(context.Context) error { return closeIdle(a.client) }
+
 func (a *as2Action) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	fileName, _ := m[FileName].(string)
 	entity := payloadEntity(a.contentType, fileName, bytesOf(m[message.Body]))

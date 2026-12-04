@@ -48,6 +48,9 @@ func newGraphQLAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	return a, nil
 }
 
+// Stop closes the idle connections of the step's client, when its flow stops.
+func (a graphqlAction) Stop(context.Context) error { return closeIdle(a.client) }
+
 func (a graphqlAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	q := a.query
 	if q == "" {
