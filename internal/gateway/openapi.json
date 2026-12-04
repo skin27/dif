@@ -1,0 +1,629 @@
+{
+	"openapi": "3.0.3",
+	"info": {
+		"title": "DIF gateway API",
+		"version": "1",
+		"description": "The management API of DIF's gateway mode: install, start, stop, pause, resume and uninstall flows one at a time and read their statistics. It is compatible with the API of the Assimbly gateway.\n\n**To try it out**, log in with `POST /api/authenticate` (the user of `DIF_GATEWAY_USERNAME`, `admin` when unset, and the password of `DIF_GATEWAY_PASSWORD`): this page then sends the token of the answer with every call. A token you already have goes under **Authorize**.\n\nEvery call under `/api/` needs a token, except the two logins and the calls the service was started with as `--gateway-public`. Without a valid token the answer is 401, also for a path that does not exist. While the service stops every call answers 503. Every answer carries `Cache-Control: no-store`."
+	},
+	"tags": [
+		{"name": "Logins", "description": "Get a token and see who it is for."},
+		{"name": "Flows", "description": "The lifecycle of a flow and the list of the installed flows. The status words are `started`, `suspended` (paused), `stopped` and `unconfigured` (nothing installed under the id)."},
+		{"name": "Statistics", "description": "The message counts of the flows and the state of the gateway itself. DIF counts a message once per flow, so `exchanges*` equal `transactions*`."},
+		{"name": "Collectors", "description": "A no-op shim for the Fluxygen app: DIF has no collectors. Both calls read and ignore their body."}
+	],
+	"security": [{"token": []}],
+	"paths": {
+		"/api/authenticate": {
+			"post": {
+				"tags": ["Logins"],
+				"operationId": "authenticate",
+				"summary": "Log in (headless login)",
+				"description": "Checks the user name and password against `DIF_GATEWAY_USERNAME` and `DIF_GATEWAY_PASSWORD` and answers a token, valid 24 hours, or 30 days with `rememberMe`. Without `DIF_GATEWAY_PASSWORD` it always fails.",
+				"security": [],
+				"requestBody": {
+					"required": true,
+					"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Login"}}}
+				},
+				"responses": {
+					"200": {
+						"description": "The token, also in the `Authorization` header after `Bearer `.",
+						"headers": {"Authorization": {"schema": {"type": "string"}, "description": "`Bearer ` and the token."}},
+						"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Token"}}}
+					},
+					"400": {"description": "The body is not `{\"username\",\"password\",\"rememberMe\"}`, or a value has the wrong length.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}},
+					"401": {"description": "Bad credentials, or no password is set.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}},
+					"413": {"description": "The body is larger than 64 KiB.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+				}
+			},
+			"get": {
+				"tags": ["Logins"],
+				"operationId": "authenticatedUser",
+				"summary": "The user a token is for",
+				"responses": {
+					"200": {"description": "The user name, or the email of an app login.", "content": {"text/plain": {"schema": {"type": "string"}, "example": "admin"}}},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/db/authenticate": {
+			"get": {
+				"tags": ["Logins"],
+				"operationId": "appAuthenticate",
+				"summary": "Log in (app login)",
+				"description": "The login of the Fluxygen app, checked against the users file of `--gateway-users`. `Authorization` holds base64 of `email:passwordDigest`, without `Basic `: set it under **Authorize** as `appLogin`. The token is valid 24 hours.",
+				"security": [{"appLogin": []}],
+				"parameters": [
+					{"name": "db", "in": "header", "required": true, "schema": {"type": "string", "enum": ["mongo"]}}
+				],
+				"responses": {
+					"200": {"description": "The token.", "content": {"text/plain": {"schema": {"type": "string"}}}},
+					"401": {"description": "Anything else, without saying what was wrong.", "content": {"text/plain": {"schema": {"type": "string"}, "example": "Invalid authentication"}}}
+				}
+			}
+		},
+		"/api/account": {
+			"get": {
+				"tags": ["Logins"],
+				"operationId": "account",
+				"summary": "The account of a token",
+				"responses": {
+					"200": {"description": "The account.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Account"}}}},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/install": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"post": {
+				"tags": ["Flows"],
+				"operationId": "installFlow",
+				"summary": "Install and start a flow",
+				"description": "Installs the body, a DIL document with one flow whose id is `{flowId}`, in place of the flow installed under that id, and starts it. The document is JSON, XML, YAML or DIL text, told apart by what it holds, not by `Content-Type`. An install that fails installs nothing.",
+				"parameters": [{"$ref": "#/components/parameters/timeout"}],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {"type": "object"},
+							"example": {"dil": {"integrations": {"integration": {"flows": {"flow": {
+								"id": "timer",
+								"name": "timer",
+								"type": "esb",
+								"steps": {"step": [
+									{"id": "timer-source", "type": "source", "uri": "timer:tick", "options": {"period": 5000},
+										"links": {"link": {"id": "timer-setbody", "bound": "out", "transport": "sync"}}},
+									{"id": "timer-setbody", "type": "action", "uri": "setbody", "options": {"language": "simple", "expression": "tick ${body}"},
+										"links": {"link": [{"id": "timer-setbody", "bound": "in", "transport": "sync"}, {"id": "timer-log", "bound": "out", "transport": "sync"}]}},
+									{"id": "timer-log", "type": "sink", "uri": "log", "options": {"showHeaders": true, "showBody": true, "showException": false},
+										"links": {"link": {"id": "timer-log", "bound": "in", "transport": "sync"}}},
+									{"id": "timer-error", "type": "error", "uri": "failedexchange"}
+								]}
+							}}}}}}
+						},
+						"application/xml": {"schema": {"type": "string"}},
+						"application/yaml": {"schema": {"type": "string"}},
+						"text/plain": {"schema": {"type": "string"}}
+					}
+				},
+				"responses": {
+					"200": {"description": "The flow is installed and started: a report with event `start` and every step of the flow.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FlowReport"}}}},
+					"400": {"description": "Nothing is installed: a report with status `failed` and the steps known to have failed.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FlowReport"}}}},
+					"401": {"$ref": "#/components/responses/Unauthorized"},
+					"413": {"description": "The body is larger than `--max-bytes`: a failed report.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FlowReport"}}}}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/uninstall": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"delete": {
+				"tags": ["Flows"],
+				"operationId": "uninstallFlow",
+				"summary": "Stop a flow and forget it",
+				"parameters": [{"$ref": "#/components/parameters/timeout"}],
+				"responses": {
+					"200": {"$ref": "#/components/responses/Report"},
+					"400": {"$ref": "#/components/responses/ReportFailed"},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/start": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"get": {
+				"tags": ["Flows"],
+				"operationId": "startFlow",
+				"summary": "Start a flow",
+				"description": "Starts the installed flow, or resumes it when paused; a started flow stays as it is.",
+				"responses": {
+					"200": {"$ref": "#/components/responses/Report"},
+					"400": {"$ref": "#/components/responses/ReportFailed"},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/stop": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"get": {
+				"tags": ["Flows"],
+				"operationId": "stopFlow",
+				"summary": "Stop a flow",
+				"description": "Stops the flow; it stays installed and keeps its counts.",
+				"parameters": [{"$ref": "#/components/parameters/timeout"}],
+				"responses": {
+					"200": {"$ref": "#/components/responses/Report"},
+					"400": {"$ref": "#/components/responses/ReportFailed"},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/restart": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"get": {
+				"tags": ["Flows"],
+				"operationId": "restartFlow",
+				"summary": "Stop and start a flow",
+				"description": "Reports event `start`.",
+				"parameters": [{"$ref": "#/components/parameters/timeout"}],
+				"responses": {
+					"200": {"$ref": "#/components/responses/Report"},
+					"400": {"$ref": "#/components/responses/ReportFailed"},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/pause": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"get": {
+				"tags": ["Flows"],
+				"operationId": "pauseFlow",
+				"summary": "Pause a flow",
+				"description": "The started flow takes no new messages; its status word becomes `suspended`.",
+				"responses": {
+					"200": {"$ref": "#/components/responses/Report"},
+					"400": {"$ref": "#/components/responses/ReportFailed"},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/resume": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"get": {
+				"tags": ["Flows"],
+				"operationId": "resumeFlow",
+				"summary": "Resume a paused flow",
+				"responses": {
+					"200": {"$ref": "#/components/responses/Report"},
+					"400": {"$ref": "#/components/responses/ReportFailed"},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/info": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"get": {
+				"tags": ["Flows"],
+				"operationId": "flowInfo",
+				"summary": "The state of a flow",
+				"description": "Always 200: an id nothing is installed under has the status `unconfigured`.",
+				"responses": {
+					"200": {"description": "The flow.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FlowInfo"}}}},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/status": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"get": {
+				"tags": ["Flows"],
+				"operationId": "flowStatus",
+				"summary": "The status word of a flow",
+				"responses": {
+					"200": {
+						"description": "The status word: as text, or in an envelope when `Accept` is exactly `application/json`.",
+						"content": {
+							"text/plain": {"schema": {"$ref": "#/components/schemas/StatusWord"}},
+							"application/json": {"schema": {"$ref": "#/components/schemas/Envelope"}}
+						}
+					},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/isstarted": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"get": {
+				"tags": ["Flows"],
+				"operationId": "flowIsStarted",
+				"summary": "Whether a flow is started",
+				"responses": {
+					"200": {
+						"description": "`true` or `false`: as text, or in an envelope when `Accept` is exactly `application/json`.",
+						"content": {
+							"text/plain": {"schema": {"type": "string", "enum": ["true", "false"]}},
+							"application/json": {"schema": {"$ref": "#/components/schemas/Envelope"}}
+						}
+					},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/list/flows": {
+			"get": {
+				"tags": ["Flows"],
+				"operationId": "listFlows",
+				"summary": "The installed flows",
+				"description": "Sorted by id.",
+				"parameters": [{"$ref": "#/components/parameters/filterByStatus"}],
+				"responses": {
+					"200": {"description": "The ids of the installed flows.", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/ListedFlow"}}}}},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/list/flows/details": {
+			"get": {
+				"tags": ["Flows"],
+				"operationId": "listFlowDetails",
+				"summary": "The installed flows with their state",
+				"description": "Sorted by id.",
+				"parameters": [{"$ref": "#/components/parameters/filterByStatus"}],
+				"responses": {
+					"200": {"description": "The info of every installed flow.", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/FlowInfo"}}}}},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/stats": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"get": {
+				"tags": ["Statistics"],
+				"operationId": "flowStats",
+				"summary": "The statistics of a flow",
+				"description": "Always 200: an id nothing is installed under has zero counts. The headers `IncludeSteps` and `filter` of the Assimbly gateway are accepted and ignored.",
+				"parameters": [
+					{"name": "FullStats", "in": "header", "description": "Adds the status, uptime and processing times.", "schema": {"type": "boolean", "default": false}},
+					{"name": "IncludeMetaData", "in": "header", "description": "Adds the environment, name, tenant and version the flow sets.", "schema": {"type": "boolean", "default": false}}
+				],
+				"responses": {
+					"200": {"description": "The statistics.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FlowStats"}}}},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/stats/flows": {
+			"get": {
+				"tags": ["Statistics"],
+				"operationId": "flowsStats",
+				"summary": "The statistics of every installed flow",
+				"description": "Whatever the state of a flow, sorted by id.",
+				"parameters": [
+					{"name": "FullStats", "in": "header", "description": "`false` leaves the status, uptime and processing times out.", "schema": {"type": "boolean", "default": true}}
+				],
+				"responses": {
+					"200": {"description": "The statistics; `[]` when nothing is installed.", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/FlowStats"}}}}},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/statsbyflowids": {
+			"post": {
+				"tags": ["Statistics"],
+				"operationId": "statsByFlowIds",
+				"summary": "The full statistics of some flows",
+				"description": "In the order of the body, once each. An id nothing is installed under is answered as `unconfigured`.",
+				"requestBody": {
+					"required": true,
+					"description": "Flow ids separated by commas.",
+					"content": {"text/plain": {"schema": {"type": "string"}, "example": "timer,other"}}
+				},
+				"responses": {
+					"200": {"description": "The statistics.", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/FlowStats"}}}}},
+					"401": {"$ref": "#/components/responses/Unauthorized"},
+					"413": {"$ref": "#/components/responses/TooLarge"}
+				}
+			}
+		},
+		"/api/integration/flow/{flowId}/stats/reset": {
+			"parameters": [{"$ref": "#/components/parameters/flowId"}],
+			"post": {
+				"tags": ["Statistics"],
+				"operationId": "resetFlowStats",
+				"summary": "Reset the statistics of a flow",
+				"description": "Sets the counts and times of the flow to zero, but not its messages in flight, and leaves it running. It succeeds also for an id nothing is installed under.",
+				"responses": {
+					"200": {"$ref": "#/components/responses/Message"},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/stats/reset": {
+			"post": {
+				"tags": ["Statistics"],
+				"operationId": "resetStats",
+				"summary": "Reset the statistics of every installed flow",
+				"responses": {
+					"200": {"$ref": "#/components/responses/Message"},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/stats": {
+			"get": {
+				"tags": ["Statistics"],
+				"operationId": "gatewayStats",
+				"summary": "The statistics of the gateway itself",
+				"responses": {
+					"200": {"description": "The statistics.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntegrationStats"}}}},
+					"401": {"$ref": "#/components/responses/Unauthorized"}
+				}
+			}
+		},
+		"/api/integration/collectors/add": {
+			"post": {
+				"tags": ["Collectors"],
+				"operationId": "addCollectors",
+				"summary": "Add collectors (ignored)",
+				"requestBody": {"content": {"application/json": {"schema": {}, "example": []}}},
+				"responses": {
+					"200": {"$ref": "#/components/responses/Message"},
+					"401": {"$ref": "#/components/responses/Unauthorized"},
+					"413": {"$ref": "#/components/responses/TooLarge"}
+				}
+			}
+		},
+		"/api/integration/collectors/remove": {
+			"delete": {
+				"tags": ["Collectors"],
+				"operationId": "removeCollectors",
+				"summary": "Remove collectors (ignored)",
+				"responses": {
+					"200": {"$ref": "#/components/responses/Message"},
+					"401": {"$ref": "#/components/responses/Unauthorized"},
+					"413": {"$ref": "#/components/responses/TooLarge"}
+				}
+			}
+		}
+	},
+	"components": {
+		"securitySchemes": {
+			"token": {
+				"type": "http",
+				"scheme": "bearer",
+				"bearerFormat": "JWT",
+				"description": "The token of either login. The gateway takes it in `Authorization`, after `Bearer ` or on its own."
+			},
+			"appLogin": {
+				"type": "apiKey",
+				"in": "header",
+				"name": "Authorization",
+				"description": "Only for `GET /api/db/authenticate`: base64 of `email:passwordDigest`, without `Basic `."
+			}
+		},
+		"parameters": {
+			"flowId": {
+				"name": "flowId",
+				"in": "path",
+				"required": true,
+				"description": "The id of the flow.",
+				"schema": {"type": "string"},
+				"example": "timer"
+			},
+			"timeout": {
+				"name": "timeout",
+				"in": "header",
+				"description": "How long in milliseconds the flow gets to stop gracefully before what it still does is cancelled; at most 24 hours.",
+				"schema": {"type": "integer", "minimum": 0, "default": 3000}
+			},
+			"filterByStatus": {
+				"name": "filterByStatus",
+				"in": "query",
+				"description": "Keeps the flows with this status word.",
+				"schema": {"type": "string", "enum": ["started", "suspended", "stopped"]}
+			}
+		},
+		"responses": {
+			"Unauthorized": {
+				"description": "No valid token came with the call.",
+				"headers": {"WWW-Authenticate": {"schema": {"type": "string"}, "description": "`Bearer`"}},
+				"content": {"text/plain": {"schema": {"type": "string"}, "example": "authentication required"}}
+			},
+			"Report": {
+				"description": "Done: a report with status `success`.",
+				"content": {"application/json": {"schema": {"$ref": "#/components/schemas/FlowReport"}}}
+			},
+			"ReportFailed": {
+				"description": "Not done: a report with status `failed` and why in `message`, such as `Flow is not installed`.",
+				"content": {"application/json": {"schema": {"$ref": "#/components/schemas/FlowReport"}}}
+			},
+			"Message": {
+				"description": "A message: as text, or in an envelope when `Accept` is exactly `application/json`.",
+				"content": {
+					"text/plain": {"schema": {"type": "string"}, "example": "success"},
+					"application/json": {"schema": {"$ref": "#/components/schemas/Envelope"}}
+				}
+			},
+			"TooLarge": {
+				"description": "The body is larger than `--max-bytes`.",
+				"content": {
+					"text/plain": {"schema": {"type": "string"}},
+					"application/json": {"schema": {"$ref": "#/components/schemas/Envelope"}}
+				}
+			}
+		},
+		"schemas": {
+			"Login": {
+				"type": "object",
+				"required": ["username", "password"],
+				"properties": {
+					"username": {"type": "string", "minLength": 1, "maxLength": 50, "example": "admin"},
+					"password": {"type": "string", "format": "password", "minLength": 4, "maxLength": 100},
+					"rememberMe": {"type": "boolean", "default": false, "description": "A token valid 30 days instead of 24 hours."}
+				}
+			},
+			"Token": {
+				"type": "object",
+				"required": ["id_token"],
+				"properties": {"id_token": {"type": "string"}}
+			},
+			"Problem": {
+				"type": "object",
+				"required": ["title", "status", "detail"],
+				"properties": {
+					"title": {"type": "string", "example": "Unauthorized"},
+					"status": {"type": "integer", "example": 401},
+					"detail": {"type": "string", "example": "Bad credentials"}
+				}
+			},
+			"Account": {
+				"type": "object",
+				"required": ["login", "authorities", "activated"],
+				"properties": {
+					"login": {"type": "string", "example": "admin"},
+					"authorities": {"type": "array", "items": {"type": "string"}, "example": ["ROLE_ADMIN", "ROLE_USER"]},
+					"activated": {"type": "boolean"}
+				}
+			},
+			"StatusWord": {
+				"type": "string",
+				"enum": ["started", "suspended", "stopped", "unconfigured"]
+			},
+			"FlowReport": {
+				"type": "object",
+				"required": ["flow"],
+				"properties": {
+					"flow": {
+						"type": "object",
+						"required": ["id", "name", "event", "time", "message", "status"],
+						"properties": {
+							"id": {"type": "string", "example": "timer"},
+							"name": {"type": "string", "example": "timer", "description": "The id."},
+							"version": {"type": "string", "description": "Only when the flow sets one."},
+							"event": {"type": "string", "enum": ["start", "stop", "pause", "resume"]},
+							"time": {"type": "string", "example": "20 milliseconds"},
+							"message": {"type": "string", "example": "Started flow successfully"},
+							"status": {"type": "string", "enum": ["success", "failed"]},
+							"installed": {
+								"type": "object",
+								"description": "Only of an install: its steps counted.",
+								"required": ["total", "success", "failed"],
+								"properties": {
+									"total": {"type": "integer"},
+									"success": {"type": "integer"},
+									"failed": {"type": "integer"}
+								}
+							},
+							"steps": {"type": "array", "description": "Only of an install.", "items": {"$ref": "#/components/schemas/ReportStep"}},
+							"warnings": {"type": "array", "description": "What an install tolerated, such as a flowlink target that is not installed yet.", "items": {"type": "string"}}
+						}
+					}
+				}
+			},
+			"ReportStep": {
+				"type": "object",
+				"required": ["id", "status"],
+				"properties": {
+					"id": {"type": "string", "example": "timer-source"},
+					"uri": {"type": "string", "example": "timer:tick"},
+					"type": {"type": "string", "example": "source"},
+					"status": {"type": "string", "enum": ["success", "error"]},
+					"message": {"type": "string", "description": "What failed, when the status is `error`."}
+				}
+			},
+			"FlowInfo": {
+				"type": "object",
+				"required": ["flow"],
+				"properties": {
+					"flow": {
+						"type": "object",
+						"required": ["id", "isRunning", "status"],
+						"properties": {
+							"id": {"type": "string", "example": "timer"},
+							"name": {"type": "string", "example": "timer"},
+							"isRunning": {"type": "boolean"},
+							"status": {"$ref": "#/components/schemas/StatusWord"},
+							"version": {"type": "string"},
+							"environment": {"type": "string"},
+							"tenant": {"type": "string"},
+							"uptime": {"type": "string", "example": "12s", "description": "`0` when the flow does not run."},
+							"failure": {"type": "string", "description": "Why the source of the flow failed."}
+						}
+					}
+				}
+			},
+			"ListedFlow": {
+				"type": "object",
+				"required": ["id"],
+				"properties": {"id": {"type": "string", "example": "timer"}}
+			},
+			"FlowStats": {
+				"type": "object",
+				"required": ["flow"],
+				"properties": {
+					"flow": {
+						"type": "object",
+						"required": ["id", "exchangesTotal", "exchangesCompleted", "exchangesFailed", "exchangesPending", "transactionsTotal", "transactionsCompleted", "transactionsFailed", "transactionsPending"],
+						"properties": {
+							"id": {"type": "string", "example": "timer"},
+							"exchangesTotal": {"type": "integer", "format": "int64", "description": "Completed plus failed."},
+							"exchangesCompleted": {"type": "integer", "format": "int64", "description": "Messages processed to the end, also those an error route handled."},
+							"exchangesFailed": {"type": "integer", "format": "int64"},
+							"exchangesPending": {"type": "integer", "format": "int64", "description": "Messages in flight."},
+							"transactionsTotal": {"type": "integer", "format": "int64"},
+							"transactionsCompleted": {"type": "integer", "format": "int64"},
+							"transactionsFailed": {"type": "integer", "format": "int64"},
+							"transactionsPending": {"type": "integer", "format": "int64"},
+							"status": {"$ref": "#/components/schemas/StatusWord"},
+							"timeout": {"type": "integer", "format": "int64", "example": 3000, "description": "With `FullStats`, as the fields below: the default stop timeout of the gateway, in milliseconds."},
+							"uptime": {"type": "string", "example": "7s"},
+							"uptimeMillis": {"type": "integer", "format": "int64"},
+							"lastFailed": {"type": "integer", "format": "int64", "description": "Epoch milliseconds; 0 for never."},
+							"lastCompleted": {"type": "integer", "format": "int64", "description": "Epoch milliseconds; 0 for never."},
+							"meanProcessingTime": {"type": "integer", "format": "int64", "description": "Milliseconds."},
+							"maxProcessingTime": {"type": "integer", "format": "int64", "description": "Milliseconds."},
+							"lastProcessingTime": {"type": "integer", "format": "int64", "description": "Milliseconds."},
+							"environment": {"type": "string", "description": "With `IncludeMetaData`, as `name`, `tenant` and `version`."},
+							"name": {"type": "string"},
+							"tenant": {"type": "string"},
+							"version": {"type": "string"}
+						}
+					}
+				}
+			},
+			"IntegrationStats": {
+				"type": "object",
+				"properties": {
+					"status": {"type": "string", "example": "started"},
+					"uptime": {"type": "string", "example": "32s"},
+					"uptimeMillis": {"type": "integer", "format": "int64"},
+					"startedFlows": {"type": "integer"},
+					"startedSteps": {"type": "integer", "description": "The steps of the started flows as written."},
+					"exchangesTotal": {"type": "integer", "format": "int64"},
+					"exchangesCompleted": {"type": "integer", "format": "int64"},
+					"exchangesFailed": {"type": "integer", "format": "int64"},
+					"exchangesPending": {"type": "integer", "format": "int64"},
+					"transactionsTotal": {"type": "integer", "format": "int64"},
+					"transactionsCompleted": {"type": "integer", "format": "int64"},
+					"transactionsFailed": {"type": "integer", "format": "int64"},
+					"transactionsPending": {"type": "integer", "format": "int64"},
+					"cpuLoadLastMinute": {"type": "number", "description": "Always 0, as the other two loads."},
+					"cpuLoadLast5Minutes": {"type": "number"},
+					"cpuLoadLast15Minutes": {"type": "number"},
+					"memoryUsage": {"type": "number", "example": 28.38, "description": "The heap in use as a percentage of the memory the Go runtime obtained."},
+					"totalThreads": {"type": "integer", "description": "The number of goroutines."}
+				}
+			},
+			"Envelope": {
+				"type": "object",
+				"required": ["id", "timestamp", "status", "details", "path", "message"],
+				"properties": {
+					"id": {"type": "string", "example": "1"},
+					"timestamp": {"type": "string", "example": "2026-12-04 16:45:34.348"},
+					"status": {"type": "integer", "example": 200},
+					"details": {"type": "string", "example": "successful"},
+					"path": {"type": "string", "example": "/integration/flow/{flowId}/status"},
+					"message": {"type": "string", "example": "started"}
+				}
+			}
+		}
+	}
+}

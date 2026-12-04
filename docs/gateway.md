@@ -14,10 +14,12 @@ or `--dir` (with `--watch` to reload them) instead; the two cannot be mixed.
 The code is `internal/service/gateway*.go` (the listener, the logins and the
 routes), `internal/service/flows.go` (the installed flows),
 `internal/service/installstore.go` (the install directory) and
-`internal/gateway` (tokens, the users file and the answer shapes, without
-knowing flows). `test/gateway` replays the app's client against it.
+`internal/gateway` (tokens, the users file, the answer shapes and the OpenAPI
+description, without knowing flows). `test/gateway` replays the app's client
+against it.
 
 - [Running it](#running-it)
+- [Trying it out](#trying-it-out)
 - [Configuration](#configuration)
 - [Logins and tokens](#logins-and-tokens)
 - [Endpoints](#endpoints)
@@ -40,6 +42,33 @@ dif run --gateway-address 127.0.0.1:8088 --install-dir ./installed --gateway-use
 The same as a configuration file is [deploy/gateway.json](../deploy/gateway.json)
 (`dif run --config deploy/gateway.json`). The service is ready (`/readyz` on
 the monitoring listener) once the flows of the install directory are back.
+
+## Trying it out
+
+The listener serves an OpenAPI 3.0 description of the API at `/openapi.json`
+and a Swagger UI page on it at `/docs`, both without a token:
+
+```sh
+export DIF_GATEWAY_PASSWORD=...
+dif run --gateway-address 127.0.0.1:8088
+# then open http://127.0.0.1:8088/docs
+```
+
+On the page, open `POST /api/authenticate`, choose **Try it out**, fill in
+the password and **Execute**: the page keeps the token of the answer (in its
+memory only, until it is reloaded) and sends it with every call after that.
+`POST /api/integration/flow/{flowId}/install` comes with a timer flow to
+install as it is. A token you already have goes under **Authorize**, as
+`token`; for the app login, `appLogin` there takes the base64 of
+`email:passwordDigest`. The calls that answer text or an envelope answer the
+one chosen as the media type of their 200 answer.
+
+The page loads Swagger UI (one pinned version, checked against its hashes)
+from unpkg.com, so the browser needs the internet for it; DIF itself fetches
+nothing, and the page may call only the gateway that served it. Without the
+internet, give `/openapi.json` to any OpenAPI tool. The description is
+`internal/gateway/openapi.json`, written by hand: a call that changes, changes
+there too.
 
 ## Configuration
 
@@ -92,7 +121,9 @@ Fluxygen app sends it) or after `Bearer `, except the two logins and the
 calls listed in `--gateway-public`. Without a valid token the answer is
 `401 authentication required` with `WWW-Authenticate: Bearer`, before the
 body is read and before the path is looked up, so an unknown path also
-answers 401. Paths outside `/api/` are not served.
+answers 401. Outside `/api/` only `/docs` and `/openapi.json` are served
+(see [Trying it out](#trying-it-out)), without a token: they say nothing the
+documentation does not.
 
 **The app login**, `GET /api/db/authenticate`, is the one the Fluxygen
 backend uses. It takes the header `db: mongo` and `Authorization` holding

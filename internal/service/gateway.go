@@ -198,6 +198,10 @@ func (s *Service) gatewayRoutes(mux *http.ServeMux, auth *gatewayAuth) {
 	s.gatewayFlowRoutes(mux)
 	s.gatewayStatsRoutes(mux)
 	s.gatewayCollectorsRoutes(mux)
+	// The description of the API and the page to try it out on: outside
+	// /api/, so without a token, as a browser asks for them.
+	mux.HandleFunc("GET /openapi.json", gateway.ServeOpenAPI)
+	mux.HandleFunc("GET /docs", gateway.ServeDocs)
 }
 
 // gatewayMiddleware answers 401 to a request under /api/ without a valid
