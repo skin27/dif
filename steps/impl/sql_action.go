@@ -69,9 +69,15 @@ type sqlSettings struct {
 	port                           int
 }
 
-// sqlDialects are the databases that can be connected to, by name; the files
-// of the drivers add theirs.
-var sqlDialects = map[string]*sqlDialect{}
+// sqlDialects are the databases that can be connected to, by name; each
+// driver's file (sql_<database>.go) builds its own. The steps only read the
+// table; only a test adds to it (installFakeDB).
+var sqlDialects = map[string]*sqlDialect{
+	"postgres":   postgresDialect(),
+	"mysql8":     mysqlDialect(),
+	"sql_server": sqlServerDialect(),
+	"oracle":     oracleDialect(),
+}
 
 var sqlDialectNames = map[string]string{
 	"postgres": "postgres", "postgresql": "postgres",

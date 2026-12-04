@@ -10,10 +10,10 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-// The mysql8 driver (it talks to MySQL 5.7 and later and to MariaDB) is
-// github.com/go-sql-driver/mysql.
-func init() {
-	sqlDialects["mysql8"] = &sqlDialect{
+// mysqlDialect is the mysql8 database; its driver (it talks to MySQL 5.7 and
+// later and to MariaDB) is github.com/go-sql-driver/mysql.
+func mysqlDialect() *sqlDialect {
+	return &sqlDialect{
 		name:        "mysql8",
 		defaultPort: 3306,
 		placeholder: func(int) string { return "?" },

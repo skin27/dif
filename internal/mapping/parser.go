@@ -380,7 +380,7 @@ func (p *parser) prefix() (*expr, error) {
 				}
 				return p.node(t, "coalesce", args...)
 			}
-			arity, ok := builtins[t.text]
+			arity, ok := builtinArity(t.text)
 			if !ok || len(args) != arity {
 				return nil, syntax(t, "unknown function or invalid arity")
 			}

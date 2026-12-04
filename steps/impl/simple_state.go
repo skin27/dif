@@ -12,24 +12,32 @@ import (
 // properties of the flow, the error a message carries to the error route,
 // and variables.
 
-// registerStateRefs adds ${flowId} and the other references of this file.
-func registerStateRefs(refs map[string]refDef) {
-	flowProp := func(get func(*flowProperties) string) refDef {
-		return func(c *compiler, _ *block) (evalFn, error) {
-			f := c.flow
-			return func(*env) (any, error) {
-				if f == nil {
-					return nil, nil
-				}
-				return get(f), nil
-			}, nil
-		}
+// stateRef returns ${flowId} and the other references of this file.
+func stateRef(name string) (refDef, bool) {
+	var get func(*flowProperties) string
+	switch name {
+	case "flowId":
+		get = func(f *flowProperties) string { return f.id }
+	case "flowName":
+		get = func(f *flowProperties) string { return f.name }
+	case "flowVersion":
+		get = func(f *flowProperties) string { return f.version }
+	case "tenant":
+		get = func(f *flowProperties) string { return f.tenant }
+	case "environment":
+		get = func(f *flowProperties) string { return f.environment }
+	default:
+		return nil, false
 	}
-	refs["flowId"] = flowProp(func(f *flowProperties) string { return f.id })
-	refs["flowName"] = flowProp(func(f *flowProperties) string { return f.name })
-	refs["flowVersion"] = flowProp(func(f *flowProperties) string { return f.version })
-	refs["tenant"] = flowProp(func(f *flowProperties) string { return f.tenant })
-	refs["environment"] = flowProp(func(f *flowProperties) string { return f.environment })
+	return func(c *compiler, _ *block) (evalFn, error) {
+		f := c.flow
+		return func(*env) (any, error) {
+			if f == nil {
+				return nil, nil
+			}
+			return get(f), nil
+		}, nil
+	}, true
 }
 
 // metaData compiles ${variable:group:<id>:MetaData.<name>}, how the platform

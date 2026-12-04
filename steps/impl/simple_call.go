@@ -97,7 +97,7 @@ func (c *compiler) reference(b *block, ref string) (evalFn, error) {
 		if !ok {
 			return nil, unsupported(b, "")
 		}
-		if f, found := simpleFuncs[head]; found {
+		if f, found := simpleFunc(head); found {
 			fn, err := f(c, b, args)
 			if err != nil {
 				if head == "function" {
@@ -107,7 +107,7 @@ func (c *compiler) reference(b *block, ref string) (evalFn, error) {
 			}
 			return c.ognl(b, fn, after)
 		}
-	} else if f, found := simpleRefs[head]; found {
+	} else if f, found := simpleRef(head); found {
 		fn, err := f(c, b)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", b.src, err)

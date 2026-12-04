@@ -12,9 +12,10 @@ import (
 	"github.com/microsoft/go-mssqldb/msdsn"
 )
 
-// The sql_server driver is github.com/microsoft/go-mssqldb.
-func init() {
-	sqlDialects["sql_server"] = &sqlDialect{
+// sqlServerDialect is the sql_server database; its driver is
+// github.com/microsoft/go-mssqldb.
+func sqlServerDialect() *sqlDialect {
+	return &sqlDialect{
 		name:        "sql_server",
 		defaultPort: 1433,
 		placeholder: func(i int) string { return "@p" + strconv.Itoa(i) },
