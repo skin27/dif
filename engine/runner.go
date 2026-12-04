@@ -71,13 +71,15 @@ type Runner struct {
 	tap      atomic.Pointer[tapRef]      // receives what leaves its steps; nil: nobody can subscribe
 
 	checkpointer atomic.Pointer[checkpointerRef] // knows how far a redelivered message got; nil: it starts again
+
+	stopTimeout time.Duration // bounds the stop hooks of the processors when a run ends; see stopProcessors
 }
 
 // NewRunner returns a Stopped runner for f. Messages come from the source
 // node's SourceProcessor, if it has one, and from Send. onResult may be nil.
 func NewRunner(f *flowdef.Flow, onResult func(*Result, error)) *Runner {
 	src, _ := f.Source.Processor.(stepdef.SourceProcessor)
-	return &Runner{flow: f, source: src, onResult: onResult, inbox: make(chan envelope), state: Stopped}
+	return &Runner{flow: f, source: src, onResult: onResult, inbox: make(chan envelope), state: Stopped, stopTimeout: processorStopTimeout}
 }
 
 // envelope is a message waiting to be processed, with the source's reply callback (nil if none).
@@ -652,6 +654,10 @@ func (r *Runner) loop(ctx, sourceCtx, msgCtx context.Context, done, ready chan s
 		releasing.Wait()
 		wg.Wait()
 	}
+
+	// Nothing of the run uses the processors any more: let them release what
+	// they keep between messages.
+	r.stopProcessors(ctx, r.stopTimeout)
 
 	r.mu.Lock()
 	r.state, r.err, r.resume, r.since = Stopped, err, nil, time.Time{}
