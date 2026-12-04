@@ -36,6 +36,7 @@ type Service struct {
 	stomp                    *api.STOMPServer
 	policy                   *api.Policy
 	replayToken              string // of POST /replay; "": the monitor has no such route
+	flows                    *flows // the installed flows of gateway mode; nil otherwise
 }
 
 // STOMPPasswordEnv holds the passcode of the STOMP login; STOMPPasswordEnv+"_FILE"
@@ -79,12 +80,20 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	if stompErr != nil {
 		return stompErr
 	}
+	gateway := s.options.GatewayAddress != ""
 	s.mu.Lock()
 	s.runtime = runtime
 	s.stomp = stompServer
 	s.policy = policy
 	s.replayToken = token
+	if gateway {
+		s.flows = newFlows(s, runtime, policy)
+	}
 	s.mu.Unlock()
+	if gateway {
+		defer s.flows.end()
+		s.logger.Info("gateway mode: the service starts without flows and takes them only from installs", "gateway_address", s.options.GatewayAddress)
+	}
 	if token != "" {
 		switch {
 		case s.options.MonitorAddress == "":
@@ -135,10 +144,15 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		before, beforeOK = scanInputs(s.options, nil)
 	}
 	// A watching service starts with no flows when its directories are empty.
-	go func() {
-		gen, err := s.prepare(startup, resolveMode{allowEmpty: s.options.Watch})
-		preparation <- candidate{gen, err}
-	}()
+	if gateway {
+		// A gateway owns no program: every flow it runs is installed.
+		preparation <- candidate{&generation{inputs: map[string]bool{}}, nil}
+	} else {
+		go func() {
+			gen, err := s.prepare(startup, resolveMode{allowEmpty: s.options.Watch})
+			preparation <- candidate{gen, err}
+		}()
+	}
 	var err error
 	var current *generation
 	select {
@@ -270,23 +284,7 @@ func (s *Service) prepare(ctx context.Context, mode resolveMode) (*generation, e
 		}
 	}
 	var runners []*engine.Runner
-	loaded, err := docs[0].Program.Load(ctx, s.runtime, func(id string, res *api.Result, err error) {
-		attrs := []any{"flow_id", id}
-		if res != nil {
-			attrs = append(attrs, "duration_ms", res.Duration.Milliseconds(), "trace_id", res.Message[message.TraceID], "correlation_id", res.Message[message.CorrelationID])
-		}
-		if err != nil {
-			var stepError *engine.StepError
-			if errors.As(err, &stepError) {
-				attrs = append(attrs, "step_id", stepError.Step, "trace_id", stepError.Message[message.TraceID])
-			}
-			s.logger.Error("message failed", attrs...)
-			return
-		}
-		if res.Err != nil {
-			s.logger.Warn("message error handled", attrs...)
-		}
-	}, nil)
+	loaded, err := docs[0].Program.Load(ctx, s.runtime, s.onResult, nil)
 	if err != nil {
 		staged := &stageError{stage: stageLoad, err: err}
 		if ds := docs[0].Program.Info().CheckPolicy(s.policy); len(ds) > 0 {
@@ -308,17 +306,7 @@ func (s *Service) prepare(ctx context.Context, mode resolveMode) (*generation, e
 	for _, r := range runners {
 		_, targets := r.LocalChannels()
 		for _, target := range targets {
-			if !consumers[target] {
-				// A durable queue can intentionally retain work for a later run,
-				// including a dead-letter queue without a live consumer.
-				if s.runtime != nil && strings.HasPrefix(target, "queue:") && s.runtime.DurableQueue(strings.TrimPrefix(target, "queue:")) {
-					continue
-				}
-				// STOMP clients may subscribe to a served topic; with none,
-				// publication delivers nothing, as for any topic.
-				if s.runtime != nil && strings.HasPrefix(target, "topic:") && s.runtime.ServedTopic(strings.TrimPrefix(target, "topic:")) {
-					continue
-				}
+			if !consumers[target] && !s.consumerOptional(target) {
 				return nil, &stageError{stage: stageConsumers, err: fmt.Errorf("flow %q requires a local consumer for %q", r.ID(), target)}
 			}
 		}
@@ -330,6 +318,45 @@ func (s *Service) prepare(ctx context.Context, mode resolveMode) (*generation, e
 	}
 	gen.documents = localDocuments(loaded.Info, gen.remote)
 	return gen, ctx.Err()
+}
+
+// onResult logs the outcome of a message of flow id that failed, or whose
+// error a handler took.
+func (s *Service) onResult(id string, res *api.Result, err error) {
+	attrs := []any{"flow_id", id}
+	if res != nil {
+		attrs = append(attrs, "duration_ms", res.Duration.Milliseconds(), "trace_id", res.Message[message.TraceID], "correlation_id", res.Message[message.CorrelationID])
+	}
+	if err != nil {
+		var stepError *engine.StepError
+		if errors.As(err, &stepError) {
+			attrs = append(attrs, "step_id", stepError.Step, "trace_id", stepError.Message[message.TraceID])
+		}
+		s.logger.Error("message failed", attrs...)
+		return
+	}
+	if res.Err != nil {
+		s.logger.Warn("message error handled", attrs...)
+	}
+}
+
+// consumerOptional reports whether a local channel a flow writes to may lack
+// a consumer: a durable queue, or a served topic.
+func (s *Service) consumerOptional(target string) bool {
+	if s.runtime == nil {
+		return false
+	}
+	// A durable queue can intentionally retain work for a later run,
+	// including a dead-letter queue without a live consumer.
+	if name, ok := strings.CutPrefix(target, "queue:"); ok && s.runtime.DurableQueue(name) {
+		return true
+	}
+	// STOMP clients may subscribe to a served topic; with none, publication
+	// delivers nothing, as for any topic.
+	if name, ok := strings.CutPrefix(target, "topic:"); ok && s.runtime.ServedTopic(name) {
+		return true
+	}
+	return false
 }
 
 // localDocuments returns the documents of a program that are files: its
@@ -388,7 +415,7 @@ func (s *Service) startSTOMP(srv *api.STOMPServer) error {
 		// reload replaces it, what arrives waits in its channel for the new
 		// flows and is not work the drain of the old ones could finish.
 		s.mu.RLock()
-		untracked := s.swapping || strings.HasPrefix(channel, "queue:") && !s.inputs[channel]
+		untracked := s.swapping || strings.HasPrefix(channel, "queue:") && !s.inputs[channel] && !s.flows.consumes(channel)
 		s.mu.RUnlock()
 		if untracked {
 			return func() {}
@@ -413,11 +440,15 @@ func (s *Service) startRunners(ctx context.Context, runners []*engine.Runner) er
 	return engine.StartGroup(stepdef.WithWorkTracker(api.WithPolicy(ctx, s.policy), &s.work), runners)
 }
 
-// drain stops the generation that runs; see drainRunners.
+// drain stops the generation that runs, and in gateway mode the installed
+// flows; see drainRunners.
 func (s *Service) drain(ctx context.Context, started bool) error {
 	s.mu.RLock()
-	runners := s.runners
+	runners, installed := s.runners, s.flows
 	s.mu.RUnlock()
+	if installed != nil {
+		runners = append(slices.Clone(runners), installed.close(ctx)...)
+	}
 	return s.drainRunners(ctx, runners, started)
 }
 
@@ -448,7 +479,7 @@ func (s *Service) drainRunners(ctx context.Context, runners []*engine.Runner, st
 				return ctx.Err()
 			}
 		}
-		if err := s.work.Wait(ctx); err != nil {
+		if err := s.awaitWork(ctx); err != nil {
 			cancelRunners(runners)
 			return err
 		}
@@ -470,6 +501,45 @@ func (s *Service) drainRunners(ctx context.Context, runners []*engine.Runner, st
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// stallLimit is how long the work counts of a gateway may stay unchanged,
+// with nothing active, before a drain stops waiting for the queued work.
+const stallLimit = 250 * time.Millisecond
+
+// awaitWork waits within ctx until the accepted work is done. In gateway mode
+// a message can wait on a memory queue whose consumer was never installed, or
+// was stopped, uninstalled or paused: that work would hold the drain for its
+// whole budget, so the wait also ends once nothing is active and the counts
+// have not changed for stallLimit.
+func (s *Service) awaitWork(ctx context.Context) error {
+	if s.options.GatewayAddress == "" {
+		return s.work.Wait(ctx)
+	}
+	waiting, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.work.Wait(waiting) }()
+	ticker := time.NewTicker(stallLimit / 10)
+	defer ticker.Stop()
+	lastActive, lastQueued := s.work.Counts()
+	since := time.Now()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-ticker.C:
+			active, queued := s.work.Counts()
+			if active != 0 || active != lastActive || queued != lastQueued {
+				lastActive, lastQueued, since = active, queued, time.Now()
+				continue
+			}
+			if time.Since(since) >= stallLimit {
+				s.logger.Warn("drain leaves queued messages without a consumer", "queued", queued)
+				return nil
+			}
+		}
+	}
 }
 
 func cancelRunners(runners []*engine.Runner) {

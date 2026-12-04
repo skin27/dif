@@ -1,5 +1,6 @@
 // Package service hosts a group of flows as a foreground service: a fixed
-// group, or with Options.Watch the one its files hold at the moment.
+// group, with Options.Watch the one its files hold at the moment, or with
+// Options.GatewayAddress the flows installed one at a time (see flows).
 package service
 
 import (
@@ -28,6 +29,9 @@ const Usage = `Usage: dif run [options]
   --watch                  Reload the flows when a --file or --dir file is added,
                            changed or deleted (run only)
   --watch-interval 1s      How often --watch looks at the files
+  --gateway-address ADDR   Gateway mode: start without flows and take them only
+                           from installs, one flow at a time; excludes --file,
+                           --dir, --url, --sha256 and --watch (run only)
   --startup-timeout 30s    Total input loading and startup budget
   --shutdown-timeout 25s   Total drain and shutdown budget
   --fetch-timeout 10s      Per-document HTTP timeout
@@ -45,7 +49,8 @@ const Usage = `Usage: dif run [options]
 dif validate accepts these input options and positional filenames.
 Precedence: flags > DIF_* environment > config > defaults; --allow-* flags add
 to the grants of the configuration's permissions.
-Paths are relative to the process working directory. run requires explicit input flags.
+Paths are relative to the process working directory. run requires explicit input flags,
+or --gateway-address.
 With --watch a change is validated first: a program that is not valid, not
 permitted or cannot be built is rejected and the running flows stay as they are;
 a valid one replaces all running flows in the same process. URLs are fetched once.
@@ -72,6 +77,11 @@ type Options struct {
 	// the files are looked at.
 	Watch         bool   `json:"watch"`
 	WatchInterval string `json:"watchInterval"`
+
+	// GatewayAddress switches the service into gateway mode: it starts with
+	// no flows and takes them only from installs, one flow at a time. It
+	// excludes the file inputs (Files, Dirs, URLs, SHA256) and Watch.
+	GatewayAddress string `json:"gatewayAddress"`
 
 	// Permissions are the capabilities granted to the program, by kind; when
 	// present (even empty), or with Sandbox, everything else is denied.
@@ -225,6 +235,11 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		if value := getenv("DIF_WATCH_INTERVAL"); value != "" {
 			o.WatchInterval = value
 		}
+		if value := getenv("DIF_GATEWAY_ADDRESS"); value != "" {
+			o.GatewayAddress = value
+		}
+	} else {
+		o.GatewayAddress = "" // validate has no gateway mode, whatever a shared configuration says
 	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -244,6 +259,7 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 	} else {
 		fs.BoolVar(&o.Watch, "watch", o.Watch, "watch")
 		fs.StringVar(&o.WatchInterval, "watch-interval", o.WatchInterval, "duration")
+		fs.StringVar(&o.GatewayAddress, "gateway-address", o.GatewayAddress, "address")
 	}
 	fs.BoolVar(&o.Sandbox, "sandbox", o.Sandbox, "sandbox")
 	for name, kind := range allowFlags {
@@ -297,7 +313,14 @@ func (o Options) Validate() error {
 			return fmt.Errorf("channels: %w", err)
 		}
 	}
-	if len(o.Files)+len(o.Dirs)+len(o.URLs) == 0 {
+	if o.GatewayAddress != "" {
+		if strings.TrimSpace(o.GatewayAddress) == "" {
+			return errors.New("gateway-address must not be blank")
+		}
+		if len(o.Files)+len(o.Dirs)+len(o.URLs) > 0 || o.SHA256 != "" || o.Watch {
+			return errors.New("gateway-address excludes --file, --dir, --url, --sha256 and --watch: a gateway takes its flows only from installs")
+		}
+	} else if len(o.Files)+len(o.Dirs)+len(o.URLs) == 0 {
 		return errors.New("provide at least one --file, --dir or --url")
 	}
 	for _, values := range [][]string{o.Files, o.Dirs, o.URLs} {

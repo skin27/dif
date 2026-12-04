@@ -33,6 +33,11 @@ func (s *Service) snapshot() (ready, started, stopping bool, flows []engine.Flow
 			ready = false
 		}
 	}
+	// Installed flows are shown, but do not decide readiness: a flow stopped
+	// or paused through the gateway is not an outage.
+	for _, state := range s.flows.List() {
+		flows = append(flows, state.FlowStatus)
+	}
 	return
 }
 
