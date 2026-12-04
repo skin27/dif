@@ -20,7 +20,7 @@ type Engine struct {
 }
 
 // FlowStatus is a flow id with its lifecycle state, the start of its current
-// run and the number of messages it has processed.
+// run, the number of messages it has processed and how long they took.
 type FlowStatus struct {
 	ID    string
 	Group string `json:"group,omitempty"`
@@ -32,6 +32,11 @@ type FlowStatus struct {
 	Source        string // starting, ready, running, completed, failed or cancelled
 	InFlight      int64
 	DurationNanos int64
+
+	LastCompleted     time.Time // when the last message completed; zero when never
+	LastFailed        time.Time // when the last message failed; zero when never
+	MaxDurationNanos  int64     // the longest a message took
+	LastDurationNanos int64     // what the most recent message took
 }
 
 // GroupStatus summarizes the flows belonging to a named integration group.

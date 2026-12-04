@@ -38,10 +38,15 @@ type Runner struct {
 	onResult func(*Result, error)    // called for every message, success or failure
 	inbox    chan envelope
 
-	// Message counts over the runner's lifetime; a restart does not reset them.
+	// Message counts over the runner's lifetime; a restart does not reset them,
+	// ResetStats does (all but inFlight).
 	completed, failed atomic.Int64
 	inFlight          atomic.Int64
 	durationNanos     atomic.Int64
+	lastCompleted     atomic.Int64 // unix nanoseconds of the last completed message; 0: never
+	lastFailed        atomic.Int64 // unix nanoseconds of the last failed message; 0: never
+	maxNanos          atomic.Int64 // the longest a message took
+	lastNanos         atomic.Int64 // what the most recent message took
 
 	resultMu     sync.Mutex // serializes onResult callbacks across concurrent workers
 	mu           sync.Mutex
@@ -436,7 +441,29 @@ func (r *Runner) State() State {
 func (r *Runner) Status() FlowStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return FlowStatus{ID: r.flow.ID, Group: r.flow.Integration, State: r.state, Since: r.since, Completed: r.completed.Load(), Failed: r.failed.Load(), Source: r.sourceState, InFlight: r.inFlight.Load(), DurationNanos: r.durationNanos.Load()}
+	return FlowStatus{ID: r.flow.ID, Group: r.flow.Integration, State: r.state, Since: r.since, Completed: r.completed.Load(), Failed: r.failed.Load(), Source: r.sourceState, InFlight: r.inFlight.Load(), DurationNanos: r.durationNanos.Load(),
+		LastCompleted: unixTime(r.lastCompleted.Load()), LastFailed: unixTime(r.lastFailed.Load()), MaxDurationNanos: r.maxNanos.Load(), LastDurationNanos: r.lastNanos.Load()}
+}
+
+// unixTime returns the time of unix nanoseconds n, or the zero time for 0.
+func unixTime(n int64) time.Time {
+	if n == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, n)
+}
+
+// ResetStats sets the flow's message counts, durations and the times of its
+// last completed and failed message to zero. It leaves the messages in flight
+// and the lifecycle alone; a message that finishes afterwards counts again.
+func (r *Runner) ResetStats() {
+	r.completed.Store(0)
+	r.failed.Store(0)
+	r.durationNanos.Store(0)
+	r.lastCompleted.Store(0)
+	r.lastFailed.Store(0)
+	r.maxNanos.Store(0)
+	r.lastNanos.Store(0)
 }
 
 // Wait blocks until the flow is stopped and returns the source's error, if any.
@@ -702,18 +729,25 @@ func (r *Runner) finishEnvelope(sourceCtx context.Context, e envelope, started t
 	hist.end(res, err, started) // after the source settled the delivery: the history is not part of that
 	if err != nil {
 		r.failed.Add(1)
+		r.lastFailed.Store(time.Now().UnixNano())
 	} else {
 		r.completed.Add(1) // also when an error route handled it
+		r.lastCompleted.Store(time.Now().UnixNano())
 	}
 	if r.onResult != nil {
 		r.resultMu.Lock()
 		r.onResult(res, err) // a failing message is reported; the flow keeps going
 		r.resultMu.Unlock()
 	}
+	elapsed := time.Since(started)
 	if observed {
-		r.exchangeEvent(identity, time.Since(started), res, err)
+		r.exchangeEvent(identity, elapsed, res, err)
 	}
-	r.durationNanos.Add(time.Since(started).Nanoseconds())
+	d := elapsed.Nanoseconds()
+	r.durationNanos.Add(d)
+	r.lastNanos.Store(d)
+	for m := r.maxNanos.Load(); d > m && !r.maxNanos.CompareAndSwap(m, d); m = r.maxNanos.Load() {
+	}
 	r.inFlight.Add(-1)
 	if e.release != nil {
 		e.release()
