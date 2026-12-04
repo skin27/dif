@@ -44,6 +44,15 @@ precision. For example, `"mappingLimits":{"bytes":8388608,"operations":500000}`
 reduces the default per-invocation limits. Zero/omitted fields select defaults.
 See [mapping contracts and limits](../docs/mapping-language.md).
 
+`gateway.json` is the configuration of a gateway: a service without flows
+that takes them from installs over the management API that the Fluxygen app
+talks to, keeps them in `installDir`, logs the app's users in against
+`gatewayUsers` and opens the app's four token-less calls. Mount the users
+file and the install directory (writable, owned by UID 65532) privately, give
+`DIF_GATEWAY_SECRET` and `DIF_GATEWAY_PASSWORD` from a Secret if you need
+them, and publish port 8088 only on a private network or behind a proxy that
+terminates TLS. See [docs/gateway.md](../docs/gateway.md).
+
 ## Kubernetes
 
 Adapt the image in `kubernetes.yaml`, then apply it to your target namespace.

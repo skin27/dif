@@ -38,7 +38,8 @@ const Usage = `Usage: dif run [options]
   --gateway-users PATH     Gateway mode: users file of GET /api/db/authenticate;
                            without it that login always fails (run only)
   --gateway-public PATTERN Gateway mode: a request that needs no token, as
-                           "METHOD /api/path" (repeatable; run only)
+                           "METHOD /api/path" (repeatable; run only); the
+                           Fluxygen app needs four, see docs/gateway.md
   --startup-timeout 30s    Total input loading and startup budget
   --shutdown-timeout 25s   Total drain and shutdown budget
   --fetch-timeout 10s      Per-document HTTP timeout
@@ -63,10 +64,12 @@ permitted or cannot be built is rejected and the running flows stay as they are;
 a valid one replaces all running flows in the same process. URLs are fetched once.
 With DIF_REPLAY_TOKEN (or DIF_REPLAY_TOKEN_FILE) in the environment the monitoring
 listener also takes POST /replay, with that token as a bearer token: dif replay.
-The gateway login POST /api/authenticate takes DIF_GATEWAY_USERNAME (default
-admin) and DIF_GATEWAY_PASSWORD (without it that login always fails); tokens are
-signed with DIF_GATEWAY_SECRET (at least 32 bytes; without it a random key per
-process). Each also as a _FILE variable.`
+Gateway mode also reads DIF_GATEWAY_ADDRESS, DIF_INSTALL_DIR, DIF_GATEWAY_USERS
+and DIF_GATEWAY_PUBLIC (a JSON string array). Its login POST /api/authenticate
+takes DIF_GATEWAY_USERNAME (default admin) and DIF_GATEWAY_PASSWORD (no default:
+without it that login always fails); tokens are signed with DIF_GATEWAY_SECRET
+(at least 32 bytes; without it a random key per process, so tokens die with a
+restart). Each of these three also as a _FILE variable. See docs/gateway.md.`
 
 type Options struct {
 	MappingLimits   api.MappingLimits  `json:"mappingLimits,omitempty"`

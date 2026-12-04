@@ -148,180 +148,30 @@ startup.
 Gateway mode (`--gateway-address`, `DIF_GATEWAY_ADDRESS` or `gatewayAddress`
 in the configuration; `run` only) starts the service without flows: every flow
 it runs is installed, replaced, started, stopped, paused, resumed or
-uninstalled on its own while the others keep running. It excludes `--file`,
-`--dir`, `--url`, `--sha256` and `--watch`. An installed flow that is stopped or
-paused does not make the service unready, and a failed source stops only its
-own flow.
-
-The gateway listens at that address with the management API of the Assimbly
-gateway, plain HTTP like the monitoring listener: keep it on a private network
-or behind a proxy that terminates TLS. Every request under `/api/` needs a
-token in `Authorization`, raw or after `Bearer `, except the two logins:
+uninstalled on its own over HTTP, through a management API compatible with
+the one of the Assimbly gateway, so that DIF can run the flows of the
+Fluxygen app. It excludes `--file`, `--dir`, `--url`, `--sha256` and
+`--watch`. An installed flow that is stopped or paused does not make the
+service unready, and a failed source stops only its own flow.
 
 ```sh
-# Headless login: user name and password from the environment.
-curl -s -X POST localhost:8080/api/authenticate -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"secret","rememberMe":false}'
-# {"id_token":"eyJ..."} (also in the Authorization response header)
-
-# Database login of the Fluxygen app: base64 of email:passwordDigest, no "Basic ".
-curl -s localhost:8080/api/db/authenticate -H 'db: mongo' \
-  -H "Authorization: $(printf '%s' 'a@b.c:$2a$12$...' | base64 -w0)"
-# the token, as plain text
-
-curl -s localhost:8080/api/account -H "Authorization: Bearer $TOKEN"
+dif run --gateway-address 127.0.0.1:8088 --install-dir ./installed --gateway-users ./users.json   --gateway-public "GET /api/integration/stats/flows" --gateway-public "GET /api/integration/list/flows"   --gateway-public "POST /api/integration/collectors/add" --gateway-public "DELETE /api/integration/collectors/remove"
 ```
 
-The headless login takes `DIF_GATEWAY_USERNAME` (default `admin`) and
-`DIF_GATEWAY_PASSWORD`; without a password it always fails (401). The
-database login takes `--gateway-users PATH` (`DIF_GATEWAY_USERS`,
-`gatewayUsers`), a strict JSON file
-`{"users":[{"email":"a@b.c","passwordDigest":"$2a$12$...","disabled":false}]}`
-whose digests are compared verbatim with what the client sends, so keep it
-private; an edit is read at the next login, and an edit that does not read is
-logged and leaves the previous users in place. Without it that login always
-fails. Tokens are HMAC-signed with `DIF_GATEWAY_SECRET` (at least 32 bytes);
-without it with a random key per process, so they die with a restart and
-clients log in again. Each of the three variables also has a `_FILE` variant;
-none is a flag or in the configuration. `--gateway-public "METHOD /api/path"`
-(repeatable; `DIF_GATEWAY_PUBLIC` as a JSON string array, `gatewayPublic`)
-lists requests that need no token, as Go `http.ServeMux` patterns, such as
-`--gateway-public "GET /api/integration/stats/flows"`.
-
-Installed flows live in memory only, unless `--install-dir PATH`
-(`DIF_INSTALL_DIR`, `installDir`; gateway mode only) names a directory to keep
-them in, one file per flow. A flow is installed only once its file is written;
-an uninstall, or an install whose flow does not start, deletes it (a shutdown
-never does). At startup, before the service is ready, every stored flow is
-installed again and comes back started, also one that was stopped before the
-restart: the directory keeps what is installed, not whether it runs. A stored
-flow that no longer builds or starts is logged and listed under
-`restoreFailures` in `/status`, and its file is kept: a later restart can pick
-it up, and an install or uninstall of its id replaces or deletes it; the other
-flows start. The files hold the complete flow documents as they were
-installed, option values included, so keep the directory private (it is created
-with mode 0700, its files 0600).
-
-The flows are managed with the flow calls of the Assimbly gateway. `{flowId}`
-is one path segment, escaped as a path segment is (`%20`, `%2F`):
-
-| Call | What it does | Answer |
-|---|---|---|
-| `POST /api/integration/flow/{flowId}/install` | installs the body, a DIL document with one flow whose id is `{flowId}`, in place of the flow installed under it | flow report, event `start` |
-| `DELETE /api/integration/flow/{flowId}/uninstall` | stops the flow and forgets it | flow report, event `stop` |
-| `GET /api/integration/flow/{flowId}/start` | starts the flow, or resumes it when paused; a started flow stays as it is | flow report, event `start` |
-| `GET /api/integration/flow/{flowId}/stop` | stops the flow; it stays installed | flow report, event `stop` |
-| `GET /api/integration/flow/{flowId}/restart` | stops and starts the flow | flow report, event `start` |
-| `GET /api/integration/flow/{flowId}/pause` | the started flow takes no new messages | flow report, event `pause` |
-| `GET /api/integration/flow/{flowId}/resume` | the paused flow takes messages again | flow report, event `resume` |
-| `GET /api/integration/flow/{flowId}/info` | the state of the flow | `{"flow":{"id","name","isRunning","status","version","environment","tenant","uptime"}}`, always 200; only `id`, `isRunning` and `status` when not installed |
-| `GET /api/integration/flow/{flowId}/status` | the status word of the flow | envelope with the word as `message` |
-| `GET /api/integration/flow/{flowId}/isstarted` | whether the flow is started | envelope with `true` or `false` |
-| `GET /api/integration/list/flows` | the installed flows, sorted by id; `?filterByStatus=<word>` keeps those with that status word | `[{"id":"..."}]` |
-| `GET /api/integration/list/flows/details` | the same, with the info of each | `[{"flow":{...}}]` |
-
-The status words are `started`, `suspended` (paused), `stopped` and
-`unconfigured` (nothing installed under the id). A flow report is
-`{"flow":{"id","name","version","event","time","message","status"}}`; `status`
-is `success` (HTTP 200) or `failed` (HTTP 400, 503 while the service stops),
-`message` such as `Started flow successfully`, or what failed, such as
-`Flow is not installed`. An install's report adds `installed`
-(`{"total","success","failed"}`) and `steps`, each `{"id","uri","type","status"}`
-with a `message` when its `status` is `error`, and `warnings`, what the install
-tolerated, such as a flowlink target that is not installed yet. Install,
-uninstall, stop and restart take a `timeout` header, how long in milliseconds
-the flow gets to stop gracefully before what it still does is cancelled (default
-3000, at least 100); one that is not a whole number is a 400. The body of an
-install is capped by `--max-bytes` (413 above it).
-
-```sh
-TOKEN=$(curl -s -X POST localhost:8080/api/authenticate -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"secret","rememberMe":false}' | sed 's/.*"id_token":"\([^"]*\)".*/\1/')
-curl -s -X POST localhost:8080/api/integration/flow/timer/install -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' --data-binary @testdata/timer.json
-# {"flow":{"id":"timer","name":"timer","event":"start","time":"3 milliseconds","message":"Started flow successfully",
-#  "status":"success","installed":{"total":5,"success":5,"failed":0},"steps":[{"id":"timer-source","uri":"timer:tick",...}]}}
-curl -s localhost:8080/api/integration/flow/timer/info -H "Authorization: Bearer $TOKEN"
-# {"flow":{"id":"timer","name":"timer","isRunning":true,"status":"started","uptime":"12s"}}
-curl -s localhost:8080/api/integration/flow/timer/pause -H "Authorization: Bearer $TOKEN"
-curl -s localhost:8080/api/integration/flow/timer/resume -H "Authorization: Bearer $TOKEN"
-curl -s -X DELETE localhost:8080/api/integration/flow/timer/uninstall -H "Authorization: Bearer $TOKEN" -H 'timeout: 5000'
-```
-
-What differs from the Assimbly gateway: flow reports, info and lists are always
-JSON, whatever `Accept` asks for (`status` and `isstarted` still answer plain
-text unless `Accept` is exactly `application/json`); the body of an install is
-read as JSON, XML, YAML or DIL text by what it holds, not by `Content-Type`; a
-failed install installs nothing and so lists only the steps known to have
-failed, each with `status` `error`, and a failure of no step in particular
-(a wrong flow id, two flows, a syntax error) only in `message`; step ids are
-the ids as written, not their last part; `info` leaves out a `version`,
-`environment` or `tenant` the flow does not set, and its `uptime` is `0` when
-the flow does not run; an uninstall or a call on an id nothing is installed
-under is a 400 `Flow is not installed`.
-
-The statistics calls of the Assimbly gateway count the messages of each flow.
-Boolean headers are `true` or `false` in any case; anything else is the
-default:
-
-| Call | Headers | Answer |
-|---|---|---|
-| `GET /api/integration/flow/{flowId}/stats` | `FullStats` (default `false`), `IncludeMetaData` (default `false`); `IncludeSteps` and `filter` are accepted and ignored | `{"flow":{...}}`, always 200, also for an id nothing is installed under (zero counts, status `unconfigured`) |
-| `GET /api/integration/stats/flows` | `FullStats` (default `true`) | `[{"flow":{...}}]`: every installed flow, whatever its state, sorted by id; `[]` when none |
-| `POST /api/integration/statsbyflowids` | body: flow ids separated by commas | the full stats of those flows, in the order of the body, once each; an id nothing is installed under is `unconfigured` with zero counts |
-| `POST /api/integration/flow/{flowId}/stats/reset` | any body or none | envelope `success`; also for an id nothing is installed under, as in Assimbly |
-| `POST /api/integration/stats/reset` | | resets every installed flow; envelope `success` |
-| `GET /api/integration/stats` | | the stats of the gateway itself, below |
-
-The stats of a flow always have `id`, `exchangesTotal`, `exchangesCompleted`,
-`exchangesFailed`, `exchangesPending` and the same four `transactions*`. With
-`FullStats` they add the fields below, all numbers except `status` and
-`uptime`; with `IncludeMetaData`, the `environment`, `name`, `tenant` and
-`version` the flow sets (one it does not set is left out):
-
-| Field | Value |
-|---|---|
-| `*Completed` | messages processed to the end, also those an error route handled |
-| `*Failed` | messages that failed |
-| `*Pending` | messages in flight |
-| `*Total` | completed plus failed |
-| `status` | `started`, `suspended`, `stopped` or `unconfigured` |
-| `timeout` | 3000: the default stop timeout of the gateway in milliseconds |
-| `uptime`, `uptimeMillis` | how long the flow has run since its last start, also while paused, such as `1m2s`; `0` when stopped |
-| `lastCompleted`, `lastFailed` | when the last message completed or failed, in epoch milliseconds; `0` for never |
-| `meanProcessingTime`, `maxProcessingTime`, `lastProcessingTime` | the mean, longest and most recent time a message took in the flow, in whole milliseconds |
-
-A reset sets the counts and times of a flow to zero, but not its messages in
-flight, and leaves it running. `GET /api/integration/stats` answers `status`
-(`started`), `uptime` and `uptimeMillis` (since the service became ready),
-`startedFlows` (the installed flows that are started), `startedSteps` (their
-steps as written, without those an interceptor adds), the sums of the counts
-of every installed flow, `cpuLoadLastMinute`, `cpuLoadLast5Minutes` and
-`cpuLoadLast15Minutes`, `memoryUsage` and `totalThreads`.
-
-```sh
-curl -s localhost:8080/api/integration/flow/timer/stats -H "Authorization: Bearer $TOKEN" -H 'FullStats: true'
-# {"flow":{"id":"timer","exchangesTotal":4,"exchangesCompleted":4,"exchangesFailed":0,"exchangesPending":0,
-#  "transactionsTotal":4,...,"status":"started","timeout":3000,"uptime":"4s","uptimeMillis":4012,...}}
-curl -s localhost:8080/api/integration/stats/flows   # no token when listed in --gateway-public
-curl -s -X POST localhost:8080/api/integration/flow/timer/stats/reset -H "Authorization: Bearer $TOKEN" -d '{}'
-```
-
-What a user of the statistics notices against the Assimbly gateway: DIF counts
-a message once per flow, not once per step, so `exchanges*` equal
-`transactions*`; it keeps no per-step statistics, so `IncludeSteps` adds no
-`steps`; a message an error route handled counts as completed, where Assimbly
-counts it as failed; a stopped flow keeps its counts and reads `stopped` (an
-Assimbly flow forgets them when it stops and reads `unconfigured`), and its
-`uptime` is `0`, not `null`; the counts start at zero again when a flow is
-installed again and when the process restarts. `cpuLoad*` are always `0`: the
-Go standard library has no portable load average. `memoryUsage` is the heap
-in use (the bytes of objects, live or not yet swept, and the unused space of
-the spans that hold them) as a percentage of all memory the Go runtime has
-obtained from the operating system, with at most two decimals, where Assimbly
-takes the used heap against the JVM's maximum heap. `totalThreads` is the
-number of goroutines, not of operating system threads. `camelId` and
-`camelVersion` are not sent.
+The essentials: every call under `/api/` needs a token (raw or after
+`Bearer `) from one of two logins, the app's `GET /api/db/authenticate`
+against the users file of `--gateway-users`, or `POST /api/authenticate`
+against `DIF_GATEWAY_USERNAME` (default `admin`) and `DIF_GATEWAY_PASSWORD`
+(no default); `--gateway-public` opens single calls to requests without a
+token, and the app needs exactly the four above. Tokens are signed with
+`DIF_GATEWAY_SECRET`, or a random key per process, so that they die with a
+restart. Installed flows live in memory unless `--install-dir` keeps them,
+and then come back started at the next start. The listener is plain HTTP:
+keep it on loopback or a private network, or behind a TLS proxy, and limit
+installed flows with `--sandbox` and the `--allow-*` flags. The endpoints,
+answer shapes, what the app can and cannot do with DIF, the differences from
+Assimbly and a walkthrough are in [docs/gateway.md](docs/gateway.md); an
+example configuration is [deploy/gateway.json](deploy/gateway.json).
 
 Service configuration is strict JSON, separate from DIL; see
 [deploy/service.json](deploy/service.json). Precedence is flags, environment,
@@ -3200,7 +3050,7 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links; the step catalog (`Steps`: tiers, options, capabilities, effects, examples) |
 | `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate), their schemas and their catalog examples (`examples/`); the simple language, XPath 2.0 and the jsonpath subset |
 | `keystore`         | Reads PKCS#12 keystores: server identity and trust store                 |
-| `internal/gateway` | What the management API of gateway mode needs without knowing flows: HMAC-signed tokens (HS256, HS512), the users file of the database login, and the answer envelope, flow report and flow info of the Assimbly gateway |
+| `internal/gateway` | What the management API of gateway mode needs without knowing flows: HMAC-signed tokens (HS256, HS512), the users file of the database login, and the answer envelope, flow report, flow info and statistics of the Assimbly gateway; see [docs/gateway.md](docs/gateway.md) |
 | `internal/stomp`   | STOMP 1.2 frame codec and listener that serves the channels marked served to outside clients; see [Served channels (STOMP)](#served-channels-stomp) |
 | `flows/definition` | Internal flow model (`Flow`, `Node`, `ErrorHandler`), independent of any DSL |
 | `flows/impl`       | Parses DIL JSON, validates links, builds the flow model                  |
@@ -3214,6 +3064,7 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | `engine`           | `Run` takes one message through a flow, with redelivery and the error route; `RunFrom` lets it enter at or after a step (`replay.go`); `Runner` holds the lifecycle, takes replays (`Replay`), reports every step as a transition to an optional `Recorder`, hands what leaves a step to an optional `Tap` (`tap.go`: what subscriptions listen to) and continues a redelivery from an optional `Checkpointer` (`resume.go`); `Engine` is the registry of flows by id |
 | `api`              | Public entry point: `api.Load(path, onResult)` returns a `Flow` with lifecycle methods and `Send`; `api.NewEngine()` manages several flows; `api.RegisterStep` adds steps; a `Runtime` owns channels, stores and the message history, replays messages from it (`Runtime.Replay`) and connects the [subscriptions](#subscriptions) of its flows (`subscriptions.go`) |
 | `internal/service` | The foreground service of `dif run`: loads and supervises a group of flows, reloads it with `--watch`, and serves the monitoring listener, with `POST /replay` when a replay token is set, and in gateway mode the management API |
+| `test/gateway`     | The contract test of gateway mode: a client that mirrors the Fluxygen app's `GatewayClient` replays what the app sends against a real service |
 | `cli`, `cmd/dif`   | `dif` opens the interactive shell with `load`, `run`, `send`, `log`, `list`/`ps`, `stats`, `catalog` and lifecycle commands on stdin; one log file per flow |
 
 The engine depends only on the flow model and the processor interfaces. New
