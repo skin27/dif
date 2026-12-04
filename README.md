@@ -151,8 +151,42 @@ it runs is installed, replaced, started, stopped, paused, resumed or
 uninstalled on its own while the others keep running. It excludes `--file`,
 `--dir`, `--url`, `--sha256` and `--watch`. An installed flow that is stopped or
 paused does not make the service unready, and a failed source stops only its
-own flow. The listener at that address arrives in a following change; until
-then the option only switches the mode.
+own flow.
+
+The gateway listens at that address with the management API of the Assimbly
+gateway, plain HTTP like the monitoring listener: keep it on a private network
+or behind a proxy that terminates TLS. Every request under `/api/` needs a
+token in `Authorization`, raw or after `Bearer `, except the two logins:
+
+```sh
+# Headless login: user name and password from the environment.
+curl -s -X POST localhost:8080/api/authenticate -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"secret","rememberMe":false}'
+# {"id_token":"eyJ..."} (also in the Authorization response header)
+
+# Database login of the Fluxygen app: base64 of email:passwordDigest, no "Basic ".
+curl -s localhost:8080/api/db/authenticate -H 'db: mongo' \
+  -H "Authorization: $(printf '%s' 'a@b.c:$2a$12$...' | base64 -w0)"
+# the token, as plain text
+
+curl -s localhost:8080/api/account -H "Authorization: Bearer $TOKEN"
+```
+
+The headless login takes `DIF_GATEWAY_USERNAME` (default `admin`) and
+`DIF_GATEWAY_PASSWORD`; without a password it always fails (401). The
+database login takes `--gateway-users PATH` (`DIF_GATEWAY_USERS`,
+`gatewayUsers`), a strict JSON file
+`{"users":[{"email":"a@b.c","passwordDigest":"$2a$12$...","disabled":false}]}`
+whose digests are compared verbatim with what the client sends, so keep it
+private; an edit is read at the next login, and an edit that does not read is
+logged and leaves the previous users in place. Without it that login always
+fails. Tokens are HMAC-signed with `DIF_GATEWAY_SECRET` (at least 32 bytes);
+without it with a random key per process, so they die with a restart and
+clients log in again. Each of the three variables also has a `_FILE` variant;
+none is a flag or in the configuration. `--gateway-public "METHOD /api/path"`
+(repeatable; `DIF_GATEWAY_PUBLIC` as a JSON string array, `gatewayPublic`)
+lists requests that need no token, as Go `http.ServeMux` patterns, such as
+`--gateway-public "GET /api/integration/stats/flows"`.
 
 Installed flows live in memory only, unless `--install-dir PATH`
 (`DIF_INSTALL_DIR`, `installDir`; gateway mode only) names a directory to keep
@@ -3045,6 +3079,7 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links; the step catalog (`Steps`: tiers, options, capabilities, effects, examples) |
 | `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate), their schemas and their catalog examples (`examples/`); the simple language, XPath 2.0 and the jsonpath subset |
 | `keystore`         | Reads PKCS#12 keystores: server identity and trust store                 |
+| `internal/gateway` | What the management API of gateway mode needs without knowing flows: HMAC-signed tokens (HS256, HS512), the users file of the database login and the answer envelope of the Assimbly gateway |
 | `internal/stomp`   | STOMP 1.2 frame codec and listener that serves the channels marked served to outside clients; see [Served channels (STOMP)](#served-channels-stomp) |
 | `flows/definition` | Internal flow model (`Flow`, `Node`, `ErrorHandler`), independent of any DSL |
 | `flows/impl`       | Parses DIL JSON, validates links, builds the flow model                  |
@@ -3057,7 +3092,7 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | `internal/history` | The message history: an append-only, segmented log of the state transitions of messages (changes per message key, snapshots, retention by size and age) and its lock-free reader with cursors; knows messages, not the engine; see [Message history](#message-history) and [docs/message-history.md](docs/message-history.md) |
 | `engine`           | `Run` takes one message through a flow, with redelivery and the error route; `RunFrom` lets it enter at or after a step (`replay.go`); `Runner` holds the lifecycle, takes replays (`Replay`), reports every step as a transition to an optional `Recorder`, hands what leaves a step to an optional `Tap` (`tap.go`: what subscriptions listen to) and continues a redelivery from an optional `Checkpointer` (`resume.go`); `Engine` is the registry of flows by id |
 | `api`              | Public entry point: `api.Load(path, onResult)` returns a `Flow` with lifecycle methods and `Send`; `api.NewEngine()` manages several flows; `api.RegisterStep` adds steps; a `Runtime` owns channels, stores and the message history, replays messages from it (`Runtime.Replay`) and connects the [subscriptions](#subscriptions) of its flows (`subscriptions.go`) |
-| `internal/service` | The foreground service of `dif run`: loads and supervises a group of flows, reloads it with `--watch`, and serves the monitoring listener, with `POST /replay` when a replay token is set |
+| `internal/service` | The foreground service of `dif run`: loads and supervises a group of flows, reloads it with `--watch`, and serves the monitoring listener, with `POST /replay` when a replay token is set, and in gateway mode the management API |
 | `cli`, `cmd/dif`   | `dif` opens the interactive shell with `load`, `run`, `send`, `log`, `list`/`ps`, `stats`, `catalog` and lifecycle commands on stdin; one log file per flow |
 
 The engine depends only on the flow model and the processor interfaces. New

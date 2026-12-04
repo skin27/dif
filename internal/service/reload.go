@@ -120,7 +120,7 @@ func reloadError(err error) string {
 // failure. With a watcher it also reloads the program when its files change,
 // which leaves every other case of the select live while a candidate is
 // prepared; without one those cases are nil and it waits once.
-func (s *Service) supervise(ctx context.Context, current *generation, runtime *api.Runtime, monitorFailure <-chan error, stompServer *api.STOMPServer, stompDone <-chan struct{}, w *watcher) error {
+func (s *Service) supervise(ctx context.Context, current *generation, runtime *api.Runtime, listenerFailure <-chan error, stompServer *api.STOMPServer, stompDone <-chan struct{}, w *watcher) error {
 	failures, detach := s.watchFailures(current.runners)
 	defer func() { detach() }()
 	var (
@@ -154,8 +154,8 @@ func (s *Service) supervise(ctx context.Context, current *generation, runtime *a
 			return runtime.Err()
 		case err := <-failures:
 			return err
-		case <-monitorFailure:
-			return errors.New("monitor listener failed")
+		case err := <-listenerFailure:
+			return err
 		case <-stompDone:
 			return fmt.Errorf("STOMP listener failed: %w", stompServer.Err())
 		case <-changes:

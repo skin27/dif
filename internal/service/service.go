@@ -35,8 +35,10 @@ type Service struct {
 	runtime                  *api.Runtime
 	stomp                    *api.STOMPServer
 	policy                   *api.Policy
-	replayToken              string // of POST /replay; "": the monitor has no such route
-	flows                    *flows // the installed flows of gateway mode; nil otherwise
+	replayToken              string       // of POST /replay; "": the monitor has no such route
+	flows                    *flows       // the installed flows of gateway mode; nil otherwise
+	auth                     *gatewayAuth // the logins of gateway mode; nil otherwise
+	gatewayAddr              net.Addr     // where the management API listens; nil otherwise
 }
 
 // STOMPPasswordEnv holds the passcode of the STOMP login; STOMPPasswordEnv+"_FILE"
@@ -81,6 +83,13 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		return stompErr
 	}
 	gateway := s.options.GatewayAddress != ""
+	var auth *gatewayAuth
+	if gateway {
+		var authErr error
+		if auth, authErr = s.gatewaySetup(); authErr != nil {
+			return authErr
+		}
+	}
 	var store InstallStore
 	if gateway && s.options.InstallDir != "" {
 		var storeErr error
@@ -93,6 +102,7 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	s.stomp = stompServer
 	s.policy = policy
 	s.replayToken = token
+	s.auth = auth
 	if gateway {
 		s.flows = newFlows(s, runtime, policy, store)
 	}
@@ -118,28 +128,51 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	}
 	startup, cancel := context.WithTimeout(ctx, duration(s.options.StartupTimeout))
 	defer cancel()
-	var monitor *http.Server
-	monitorErrors := make(chan error, 1)
+	var monitor, management *http.Server
+	listenerErrors := make(chan error, 2)
+	serve := func(srv *http.Server, ln net.Listener, failure error) {
+		go func() {
+			if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+				s.logger.Error(failure.Error(), "error", err.Error())
+				listenerErrors <- failure
+			}
+		}()
+	}
 	if s.options.MonitorAddress != "" {
 		ln, err := (&net.ListenConfig{}).Listen(startup, "tcp", s.options.MonitorAddress)
 		if err != nil {
 			return fmt.Errorf("monitor listener: %w", err)
 		}
 		monitor = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
-		go func() { monitorErrors <- monitor.Serve(ln) }()
+		serve(monitor, ln, errors.New("monitor listener failed"))
 	}
-	// A failed monitoring listener also cancels startup, including remote fetches.
-	monitorFailure := make(chan error, 1)
-	monitorWatchDone := make(chan struct{})
-	defer close(monitorWatchDone)
+	if gateway {
+		// Bound before the stored flows are restored, so that a taken port
+		// fails startup before any work; it serves while they are.
+		ln, err := (&net.ListenConfig{}).Listen(startup, "tcp", s.options.GatewayAddress)
+		if err != nil {
+			if monitor != nil {
+				monitor.Close()
+			}
+			return fmt.Errorf("gateway listener: %w", err)
+		}
+		s.mu.Lock()
+		s.gatewayAddr = ln.Addr()
+		s.mu.Unlock()
+		management = s.gatewayServer()
+		serve(management, ln, errors.New("gateway listener failed"))
+		s.logger.Info("gateway listener started", "address", ln.Addr().String(), "api_login", auth.password != "", "db_login", auth.users != nil, "public_patterns", len(s.options.GatewayPublic))
+	}
+	// A failed listener also cancels startup, including remote fetches.
+	listenerFailure := make(chan error, 1)
+	listenerWatchDone := make(chan struct{})
+	defer close(listenerWatchDone)
 	go func() {
 		select {
-		case err := <-monitorErrors:
-			if !errors.Is(err, http.ErrServerClosed) {
-				monitorFailure <- err
-				cancel()
-			}
-		case <-monitorWatchDone:
+		case err := <-listenerErrors:
+			listenerFailure <- err
+			cancel()
+		case <-listenerWatchDone:
 		}
 	}()
 	// Constructors are user-extensible and may not support cancellation. Bound
@@ -208,13 +241,13 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		} else {
 			s.logger.Info("service ready", "flows", len(s.runners))
 		}
-		err = s.supervise(ctx, current, runtime, monitorFailure, stompServer, stompDone, w)
+		err = s.supervise(ctx, current, runtime, listenerFailure, stompServer, stompDone, w)
 	} else if ctx.Err() != nil {
 		err = nil
 	}
 	select {
-	case <-monitorFailure:
-		err = errors.New("monitor listener failed")
+	case failure := <-listenerFailure:
+		err = failure
 	default:
 	}
 	s.mu.Lock()
@@ -225,6 +258,14 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	s.logger.Info("service draining")
 	shutdown, stop := context.WithTimeout(context.Background(), duration(s.options.ShutdownTimeout))
 	defer stop()
+	managementDone := make(chan error, 1)
+	if management != nil {
+		// Management requests end first, before the flows drain: the
+		// listener closes now (and the middleware answers 503 to a request
+		// on a connection still open); an install in flight ends when the
+		// drain stops the installed flows.
+		go func() { managementDone <- management.Shutdown(shutdown) }()
+	}
 	if stompServer != nil {
 		// Clients go first: their unacknowledged deliveries return to the
 		// channels before the flows drain them.
@@ -232,6 +273,12 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	}
 	drainErr := s.drain(shutdown, started)
 	runtime.StopViews()
+	if management != nil {
+		if closeErr := <-managementDone; closeErr != nil {
+			management.Close()
+			drainErr = errors.Join(drainErr, closeErr)
+		}
+	}
 	if monitor != nil {
 		if closeErr := monitor.Shutdown(shutdown); closeErr != nil {
 			monitor.Close()
