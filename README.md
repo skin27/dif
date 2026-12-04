@@ -168,7 +168,9 @@ token, and the app needs exactly the four above. Tokens are signed with
 restart. Installed flows live in memory unless `--install-dir` keeps them,
 and then come back started at the next start. The listener is plain HTTP:
 keep it on loopback or a private network, or behind a TLS proxy, and limit
-installed flows with `--sandbox` and the `--allow-*` flags. The endpoints,
+installed flows with `--sandbox` and the `--allow-*` flags. The listener
+serves an OpenAPI description of the API at `/openapi.json` and a Swagger UI
+page to try its calls out at `/docs`. The endpoints,
 answer shapes, what the app can and cannot do with DIF, the differences from
 Assimbly and a walkthrough are in [docs/gateway.md](docs/gateway.md); an
 example configuration is [deploy/gateway.json](deploy/gateway.json).
@@ -3050,7 +3052,7 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links; the step catalog (`Steps`: tiers, options, capabilities, effects, examples) |
 | `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate), their schemas and their catalog examples (`examples/`); the simple language, XPath 2.0 and the jsonpath subset |
 | `keystore`         | Reads PKCS#12 keystores: server identity and trust store                 |
-| `internal/gateway` | What the management API of gateway mode needs without knowing flows: HMAC-signed tokens (HS256, HS512), the users file of the database login, and the answer envelope, flow report, flow info and statistics of the Assimbly gateway; see [docs/gateway.md](docs/gateway.md) |
+| `internal/gateway` | What the management API of gateway mode needs without knowing flows: HMAC-signed tokens (HS256, HS512), the users file of the database login, the answer envelope, flow report, flow info and statistics of the Assimbly gateway, and the OpenAPI description of the API with its Swagger UI page; see [docs/gateway.md](docs/gateway.md) |
 | `internal/stomp`   | STOMP 1.2 frame codec and listener that serves the channels marked served to outside clients; see [Served channels (STOMP)](#served-channels-stomp) |
 | `flows/definition` | Internal flow model (`Flow`, `Node`, `ErrorHandler`), independent of any DSL |
 | `flows/impl`       | Parses DIL JSON, validates links, builds the flow model                  |
