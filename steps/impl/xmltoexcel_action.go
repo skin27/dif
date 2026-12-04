@@ -26,6 +26,7 @@ type xmlToExcelAction struct {
 	includeHeader, includeIndex bool
 	indexName                   string
 	order                       string // orderHeaders
+	format                      string // xlsx or xls
 	custom                      []excelWorksheet
 }
 
@@ -42,6 +43,7 @@ func newXMLToExcelAction(_ string, p stepdef.Params) (stepdef.Processor, error) 
 		includeIndex:  p["includeIndexColumn"].(bool),
 		indexName:     p["indexColumnName"].(string),
 		order:         p["orderHeaders"].(string),
+		format:        p["excelFormat"].(string),
 	}
 	if !p["useCustomWorksheets"].(bool) {
 		return a, nil
@@ -119,6 +121,16 @@ func (a xmlToExcelAction) Process(_ context.Context, m message.Message) (message
 			}
 			sheets = append(sheets, outSheet{w.Name, a.table(rows)})
 		}
+	}
+
+	if a.format == "xls" {
+		out, err := writeXLS(sheets)
+		if err != nil {
+			return nil, err
+		}
+		m[message.Body] = out
+		m[message.ContentType] = "application/vnd.ms-excel"
+		return m, nil
 	}
 
 	out, err := writeXLSX(sheets)

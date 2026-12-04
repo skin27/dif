@@ -1,0 +1,28 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:jsonata-action",
+	"title": "jsonata action",
+	"description": "Transforms a JSON body with a JSONata expression. The expression is a DIL resource (jsonata:ref:<name>) or the query option.",
+	"type": "object",
+	"properties": {
+		"resource": {
+			"title": "Query resource",
+			"description": "JSONata expression from dil.core.resources (jsonata:ref:<name>)",
+			"type": "string",
+			"default": ""
+		},
+		"query": {
+			"title": "Query",
+			"description": "Inline JSONata expression",
+			"type": "string",
+			"default": ""
+		},
+		"inBody": {
+			"title": "Sample input",
+			"description": "Optional sample input JSON carried from DIL; unused when the message body is present",
+			"type": "string",
+			"default": ""
+		}
+	},
+	"additionalProperties": false
+}

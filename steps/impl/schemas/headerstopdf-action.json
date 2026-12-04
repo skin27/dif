@@ -1,0 +1,53 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:headerstopdf-action",
+	"title": "headerstopdf action",
+	"description": "Loads a PDF AcroForm template from a URL, file path or DIL resource, fills form fields whose names match message headers, and writes the resulting PDF to the message body with Content-Type application/pdf.",
+	"type": "object",
+	"properties": {
+		"path": {
+			"title": "Template path or URL",
+			"description": "HTTP/HTTPS URL or file path of the PDF form template",
+			"type": "string",
+			"default": ""
+		},
+		"resource": {
+			"title": "Template resource",
+			"description": "Inline PDF form template from dil.core.resources (headerstopdf:ref:<name>), raw or base64",
+			"type": "string",
+			"default": ""
+		},
+		"lockFields": {
+			"title": "Lock fields",
+			"description": "Mark populated form fields as read-only",
+			"type": "boolean",
+			"default": false
+		},
+		"trustStoreFile": {
+			"title": "Trust store file",
+			"description": "PKCS#12 trust store for HTTPS template URLs",
+			"type": "string",
+			"default": ""
+		},
+		"trustStorePassword": {
+			"title": "Trust store password",
+			"description": "Password of trustStoreFile; without it, DIF_TRUSTSTORE_PASSWORD is used",
+			"type": "string"
+		},
+		"connectTimeout": {
+			"title": "Connect timeout",
+			"description": "Milliseconds to wait for a connection when fetching a template over HTTP/HTTPS",
+			"type": "integer",
+			"minimum": 0,
+			"default": 10000
+		},
+		"socketTimeout": {
+			"title": "Socket timeout",
+			"description": "Milliseconds to wait for a response when fetching a template over HTTP/HTTPS",
+			"type": "integer",
+			"minimum": 0,
+			"default": 30000
+		}
+	},
+	"additionalProperties": false
+}

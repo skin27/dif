@@ -1,7 +1,10 @@
 package impl
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/binary"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -210,7 +213,7 @@ func TestXMLToExcelInvalid(t *testing.T) {
 		o    map[string]any
 		want string
 	}{
-		"xls":        {map[string]any{"excelFormat": "xls"}, "excelFormat"},
+		"bad format": {map[string]any{"excelFormat": "csv"}, "excelFormat"},
 		"no list":    {custom(""), "option worksheets: want a JSON list of worksheets"},
 		"empty list": {custom("[]"), "needs at least one worksheet"},
 		"bad base64": {custom("RAW(!!)"), "RAW(...) is not base64"},
@@ -249,4 +252,122 @@ func TestExcelRoundTrip(t *testing.T) {
 	if got != want {
 		t.Errorf("round trip:\n got %s\nwant %s", got, want)
 	}
+}
+
+func xlsCellsOf(t *testing.T, workbook []byte) []string {
+	t.Helper()
+	sheets, err := readXLS(workbook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cells []string
+	for _, s := range sheets {
+		for r := s.from.row; r <= s.to.row; r++ {
+			for c := s.from.col; c <= s.to.col; c++ {
+				if v, ok := s.cells[cellRef{r, c}]; ok {
+					cells = append(cells, s.name+"!"+cellRef{r, c}.String()+"="+v)
+				}
+			}
+		}
+	}
+	return cells
+}
+
+func TestXMLToExcelXLS(t *testing.T) {
+	t.Run("OLE2 magic BIFF8 records and content type", func(t *testing.T) {
+		m := process(t, "xmltoexcel", map[string]any{
+			"includeHeader": true,
+			"excelFormat":   "xls",
+		}, message.New(menuXML))
+		if m[message.ContentType] != "application/vnd.ms-excel" {
+			t.Errorf("Content-Type = %v, want application/vnd.ms-excel", m[message.ContentType])
+		}
+		raw := m[message.Body].([]byte)
+		if !bytes.HasPrefix(raw, ole2Magic) {
+			t.Fatalf("missing OLE2 magic header")
+		}
+		wb, err := extractOLE2Workbook(raw)
+		if err != nil {
+			t.Fatalf("extractOLE2Workbook: %v", err)
+		}
+		seenRecs := map[uint16]int{}
+		for pos := 0; pos+4 <= len(wb); {
+			id := binary.LittleEndian.Uint16(wb[pos : pos+2])
+			ln := int(binary.LittleEndian.Uint16(wb[pos+2 : pos+4]))
+			if id == 0 && ln == 0 {
+				break
+			}
+			seenRecs[id]++
+			pos += 4 + ln
+		}
+		for _, wantRec := range []uint16{biffRecBOF, biffRecBoundSht, biffRecSST, biffRecLabelSST, biffRecNumber, biffRecEOF} {
+			if seenRecs[wantRec] == 0 {
+				t.Errorf("missing BIFF8 record 0x%04X in workbook", wantRec)
+			}
+		}
+
+		want := "Sheet1!A1=name Sheet1!B1=price Sheet1!C1=code Sheet1!A2=Food Sheet1!B2=1.5 Sheet1!C2=007 Sheet1!A3=Cake & tea Sheet1!B3=2"
+		if got := strings.Join(xlsCellsOf(t, raw), " "); got != want {
+			t.Errorf("cells:\n got %s\nwant %s", got, want)
+		}
+
+		// Round-trip through exceltoxml as well.
+		gotXML := excelToXML(t, `[{"name":"items","headerRow":true}]`, raw)
+		wantXML := `<workbook><items><row><name>Food</name><price>1.5</price><code>007</code></row><row><name>Cake &amp; tea</name><price>2</price><code/></row></items></workbook>`
+		if gotXML != wantXML {
+			t.Errorf("xls round trip:\n got %s\nwant %s", gotXML, wantXML)
+		}
+	})
+
+	t.Run("empty column on 1st line and column ordering", func(t *testing.T) {
+		xmlIn := `<products><p><a>1</a><c>3</c></p><p><a>4</a><b>5</b><c>6</c></p></products>`
+		mUnordered := process(t, "xmltoexcel", map[string]any{
+			"includeHeader": true,
+			"orderHeaders":  "unordered",
+			"excelFormat":   "xls",
+		}, message.New(xmlIn))
+		if got := strings.Join(xlsCellsOf(t, mUnordered[message.Body].([]byte)), " "); got != "Sheet1!A1=a Sheet1!B1=c Sheet1!C1=b Sheet1!A2=1 Sheet1!B2=3 Sheet1!A3=4 Sheet1!B3=6 Sheet1!C3=5" {
+			t.Errorf("unordered: got %s", got)
+		}
+
+		mAsc := process(t, "xmltoexcel", map[string]any{
+			"includeHeader": true,
+			"orderHeaders":  "ascending",
+			"excelFormat":   "xls",
+		}, message.New(xmlIn))
+		if got := strings.Join(xlsCellsOf(t, mAsc[message.Body].([]byte)), " "); got != "Sheet1!A1=a Sheet1!B1=b Sheet1!C1=c Sheet1!A2=1 Sheet1!C2=3 Sheet1!A3=4 Sheet1!B3=5 Sheet1!C3=6" {
+			t.Errorf("ascending: got %s", got)
+		}
+	})
+
+	t.Run("multi-worksheet xls", func(t *testing.T) {
+		m := process(t, "xmltoexcel", map[string]any{
+			"includeHeader":       true,
+			"excelFormat":         "xls",
+			"useCustomWorksheets": true,
+			"worksheets":          `[{"name":"Foods","xPathExpression":"/menu/item"},{"name":"Names","xPathExpression":"/menu/item/name"}]`,
+		}, message.New(menuXML))
+		want := "Foods!A1=name Foods!B1=price Foods!C1=code Foods!A2=Food Foods!B2=1.5 Foods!C2=007 Foods!A3=Cake & tea Foods!B3=2 Names!A1=name Names!A2=Food Names!A3=Cake & tea"
+		if got := strings.Join(xlsCellsOf(t, m[message.Body].([]byte)), " "); got != want {
+			t.Errorf("multi-sheet xls:\n got %s\nwant %s", got, want)
+		}
+	})
+
+	t.Run("large SST with CONTINUE records", func(t *testing.T) {
+		var rows [][]string
+		for i := 0; i < 120; i++ {
+			rows = append(rows, []string{"item-" + strconv.Itoa(i) + "-" + strings.Repeat("x", 60), strconv.Itoa(i)})
+		}
+		raw, err := writeXLS([]outSheet{{name: "Big", rows: rows}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sheets, err := readXLS(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sheets) != 1 || sheets[0].cells[cellRef{120, 1}] != rows[119][0] || sheets[0].cells[cellRef{120, 2}] != "119" {
+			t.Errorf("large SST round-trip failed: got %q / %q", sheets[0].cells[cellRef{120, 1}], sheets[0].cells[cellRef{120, 2}])
+		}
+	})
 }

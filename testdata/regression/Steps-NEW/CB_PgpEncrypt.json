@@ -1,0 +1,121 @@
+{
+	"dil": {
+		"integrations": {
+			"integration": {
+				"flows": {
+					"flow": {
+						"id": "6b06a13e48986e931bf09559",
+						"name": "CB_PgpEncrypt",
+						"type": "esb",
+						"steps": {
+							"step": [
+								{
+									"id": "f16f7235-d114-4cbd-840e-b0764ff997ce",
+									"type": "source",
+									"uri": "https://0.0.0.0:9001/regressiontests/CB_PgpEncrypt",
+									"options": {
+										"matchOnUriPrefix": false,
+										"preserveHttpHeaders": false,
+										"authenticationPreemptive": false
+									},
+									"links": {
+										"link": {
+											"id": "258562ec-6fc4-46c0-9bd7-7c857e873fd7",
+											"bound": "out",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "258562ec-6fc4-46c0-9bd7-7c857e873fd7",
+									"type": "action",
+									"uri": "setbody",
+									"options": {
+										"language": "simple"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "258562ec-6fc4-46c0-9bd7-7c857e873fd7",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "d5a44938-0279-498c-b09a-11200665f55a",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "d5a44938-0279-498c-b09a-11200665f55a",
+									"type": "action",
+									"uri": "encrypt",
+									"options": {
+										"keyUserid": "jan.devries@voorbeeld.nl",
+										"armored": false,
+										"keyFileName": "ref:eac4e447-92e4-4a21-93f2-04cd7d7857e6"
+									},
+									"links": {
+										"link": [
+											{
+												"id": "d5a44938-0279-498c-b09a-11200665f55a",
+												"bound": "in",
+												"transport": "sync"
+											},
+											{
+												"id": "377baf0d-9efa-4e20-b1be-c695ae4bb6ef",
+												"bound": "out",
+												"transport": "sync"
+											}
+										]
+									}
+								},
+								{
+									"id": "377baf0d-9efa-4e20-b1be-c695ae4bb6ef",
+									"type": "sink",
+									"uri": "log",
+									"options": {
+										"showHeaders": false,
+										"showBody": true,
+										"showException": false
+									},
+									"links": {
+										"link": {
+											"id": "377baf0d-9efa-4e20-b1be-c695ae4bb6ef",
+											"bound": "in",
+											"transport": "sync"
+										}
+									}
+								},
+								{
+									"id": "7f4edee3-c632-4752-8a7d-7fcb1eef0722",
+									"type": "error",
+									"uri": "failedexchange",
+									"options": {
+										"maximumRedeliveries": 0,
+										"redeliveryDelay": 0
+									}
+								}
+							]
+						},
+						"options": {
+							"environment": "Test",
+							"tenant": "regressiontests",
+							"version": 5
+						}
+					}
+				}
+			}
+		},
+		"core": {
+			"resources": {
+				"resource": {
+					"name": "eac4e447-92e4-4a21-93f2-04cd7d7857e6",
+					"content": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmDMEawmCkhYJKwYBBAHaRw8BAQdA/8Y3tyMwYZ2AHoheKgNBlmhLEsLXApZjJu7o\nK/hVgKO0J0phbiBkZSBWcmllcyA8amFuLmRldnJpZXNAdm9vcmJlZWxkLm5sPoi1\nBBMWCgBdFiEE6TQpygSv3F3jUr37M9pfjH1K/7wFAmsJgpIbFIAAAAAABAAObWFu\ndTIsMi41KzEuMTIsMCwzAhsDBQkDwmcABQsJCAcCAiICBhUKCQgLAgQWAgMBAh4H\nAheAAAoJEDPaX4x9Sv+8TVwA/21n8plNKQhE6CVCAAQEyW1Y2F0LjzinNJRDTdJx\nqkrTAQC2jrWZqd3PHRO/CwmzEdMyiQ1PpnW8UVY/iDSYgr6QArg4BGsJgpISCisG\nAQQBl1UBBQEBB0DRnhB2EV3IpiY7vAmr05KX1TkulapZOpWGqsy5vgV7eAMBCAeI\nlAQYFgoAPBYhBOk0KcoEr9xd41K9+zPaX4x9Sv+8BQJrCYKSGxSAAAAAAAQADm1h\nbnUyLDIuNSsxLjEyLDAsMwIbDAAKCRAz2l+MfUr/vPdqAQCWrZWzdwt9PhNHEe9J\nvtH9bp9ayjvl+EwtX3ykdU+XxgD+ISOED4Ow6RP1TQqN5BeyQjJ3e7dzKhYGwMyA\nWAfx0gA=\n=C3nU\n-----END PGP PUBLIC KEY BLOCK-----\n"
+				}
+			}
+		}
+	}
+}

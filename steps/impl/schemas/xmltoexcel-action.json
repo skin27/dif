@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$id": "dif:step:xmltoexcel-action",
 	"title": "xmltoexcel action",
-	"description": "Converts an XML body into an xlsx workbook: each child of the root is a row, each of its children a cell, as xmltocsv does for CSV. Numbers become numeric cells, all else text.",
+	"description": "Converts an XML body into an Excel workbook (xlsx or xls): each child of the root is a row, each of its children a cell, as xmltocsv does for CSV. Numbers become numeric cells, all else text.",
 	"type": "object",
 	"properties": {
 		"includeHeader": {
@@ -32,9 +32,9 @@
 		},
 		"excelFormat": {
 			"title": "Format",
-			"description": "xlsx is the only format",
+			"description": "Excel workbook format: xlsx (Office Open XML) or xls (Excel 97-2003 BIFF8)",
 			"type": "string",
-			"enum": ["xlsx"],
+			"enum": ["xlsx", "xls"],
 			"default": "xlsx"
 		},
 		"useCustomWorksheets": {

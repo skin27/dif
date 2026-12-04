@@ -220,7 +220,29 @@ var stepEffects = map[string]func(stepdef.Params) *stepdef.Effect{
 	"formtoxml/action":    fixed(converter("", stepdef.FamilyXML, "application/xml")),
 	"flv/action":          fixed(converter("", stepdef.FamilyXML, "application/xml")),
 	"exceltoxml/action":   fixed(converter("", stepdef.FamilyXML, "application/xml")),
-	"xmltoexcel/action":   fixed(converter(stepdef.FamilyXML, stepdef.FamilyBinary, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")),
+	"xmltoexcel/action": func(p stepdef.Params) *stepdef.Effect {
+		media := "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+		if optString(p, "excelFormat") == "xls" {
+			media = "application/vnd.ms-excel"
+		}
+		e := converter(stepdef.FamilyXML, stepdef.FamilyBinary, media)
+		return &e
+	},
+	"encrypt/action": func(p stepdef.Params) *stepdef.Effect {
+		if b, _ := p["armored"].(bool); b {
+			return &stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{message.ContentType},
+				Body: stepdef.BodyType{Family: stepdef.FamilyText, Media: "text/plain"}}
+		}
+		return &stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{message.ContentType},
+			Body: stepdef.BodyType{Family: stepdef.FamilyBinary, Media: "application/pgp-encrypted"}}
+	},
+	"pdftotext/action": fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{message.ContentType},
+		Body: stepdef.BodyType{Family: stepdef.FamilyText, Media: "text/plain"}}),
+	"headerstopdf/action": fixed(stepdef.Effect{Headers: stepdef.HeadersKeep, Sets: []string{message.ContentType},
+		Body: stepdef.BodyType{Family: stepdef.FamilyBinary, Media: "application/pdf"}}),
+	"jolt/action":         fixed(converter(stepdef.FamilyJSON, stepdef.FamilyJSON, "application/json")),
+	"jslt/action":         fixed(converter(stepdef.FamilyJSON, stepdef.FamilyJSON, "application/json")),
+	"jsonata/action":      fixed(converter(stepdef.FamilyJSON, stepdef.FamilyJSON, "application/json")),
 	"docconverter/action": docConverterEffect,
 
 	// Routers.

@@ -89,6 +89,10 @@ var stepCapabilities = map[string]func(stepdef.Params) []stepdef.Capability{
 	"flv/action":                  none,
 	"exceltoxml/action":           none,
 	"xmltoexcel/action":           none,
+	"pdftotext/action":            none,
+	"jolt/action":                 none,
+	"jslt/action":                 none,
+	"jsonata/action":              none,
 	"multipart/action":            none,
 	"jsonvalidator/action":        none,
 	"settenantvariable/action":    none,
@@ -114,8 +118,10 @@ var stepCapabilities = map[string]func(stepdef.Params) []stepdef.Capability{
 	"xmlvalidator/action": readsOption("path"),
 	"schematron/action":   readsOption("path"),
 	"validate/action":     readsOption("schemaFile"),
+	"encrypt/action":      encryptCapabilities,
 
 	// Actions that reach outside.
+	"headerstopdf/action":     headersToPdfCapabilities,
 	"https/action":            httpsActionCapabilities,
 	"rest/action":             restActionCapabilities,
 	"restopenapi/action":      restOpenAPIActionCapabilities,
@@ -201,6 +207,25 @@ func readsOption(option string) func(stepdef.Params) []stepdef.Capability {
 		}
 		return []stepdef.Capability{}
 	}
+}
+
+func encryptCapabilities(p stepdef.Params) []stepdef.Capability {
+	ref := strings.TrimSpace(optString(p, "keyFileName"))
+	if ref == "" || strings.Contains(ref, "-----BEGIN PGP") {
+		return []stepdef.Capability{}
+	}
+	return []stepdef.Capability{capability(stepdef.FSRead, ref)}
+}
+
+func headersToPdfCapabilities(p stepdef.Params) []stepdef.Capability {
+	raw := strings.TrimSpace(optString(p, "path"))
+	if raw == "" {
+		return []stepdef.Capability{}
+	}
+	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+		return append([]stepdef.Capability{urlTarget(raw, "80", true)}, trustStoreFile(p)...)
+	}
+	return []stepdef.Capability{template(stepdef.FSRead, raw)}
 }
 
 // fileDir is a step on the directory of the option path.

@@ -1,6 +1,7 @@
 package impl
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -66,7 +67,16 @@ func newExcelToXMLAction(_ string, p stepdef.Params) (stepdef.Processor, error) 
 }
 
 func (a excelToXMLAction) Process(_ context.Context, m message.Message) (message.Message, error) {
-	sheets, err := readXLSX(bytesOf(m[message.Body]))
+	raw := bytesOf(m[message.Body])
+	var (
+		sheets []*sheet
+		err    error
+	)
+	if bytes.HasPrefix(raw, ole2Magic) {
+		sheets, err = readXLS(raw)
+	} else {
+		sheets, err = readXLSX(raw)
+	}
 	if err != nil {
 		return nil, err
 	}

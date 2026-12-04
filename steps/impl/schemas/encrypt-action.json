@@ -1,0 +1,28 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:encrypt-action",
+	"title": "encrypt action",
+	"description": "Encrypts the message body with an OpenPGP public key. The key is a DIL resource (keyFileName: ref:<name>) or a file path; when armored is true, the body is ASCII-armored text, otherwise binary OpenPGP packets.",
+	"type": "object",
+	"properties": {
+		"keyFileName": {
+			"title": "Public key",
+			"description": "Path to a PGP public key file or inline armored key (ref:<name> from dil.core.resources)",
+			"type": "string"
+		},
+		"keyUserid": {
+			"title": "Key user ID",
+			"description": "Optional recipient user ID or email filter to match within the public key ring",
+			"type": "string",
+			"default": ""
+		},
+		"armored": {
+			"title": "ASCII armored",
+			"description": "Write an ASCII-armored PGP message instead of binary OpenPGP packets",
+			"type": "boolean",
+			"default": false
+		}
+	},
+	"required": ["keyFileName"],
+	"additionalProperties": false
+}

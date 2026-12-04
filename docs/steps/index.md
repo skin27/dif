@@ -68,12 +68,18 @@ Every other step: more protocols, formats and patterns.
 | Message Translator | [edifacttoxml](edifacttoxml.md) | action | Converts an EDIFACT interchange into structural Smooks-style XML |
 | Message Translator | [editoxml](editoxml.md) | action | Converts a delimited EDI body into XML: &lt;edi-message&gt; with a &lt;delimiters&gt; element and an element per segment, named after its first field, holding &lt;field.N&gt;, &lt;component.N&gt; and &lt;sub-component.N&gt; |
 | Message Translator | [encoder](encoder.md) | action | Converts the body from one charset to another: UTF-8, ISO-8859-1, US-ASCII or windows-1252 |
+| Message Translator | [encrypt](encrypt.md) | action | Encrypts the message body with an OpenPGP public key |
 | Message Translator | [exceltoxml](exceltoxml.md) | action | Converts an xlsx workbook (not the older xls) into XML: &lt;workbook&gt; holds an element per rule, named after the rule's name, else its worksheet, with a &lt;row&gt; per row of the rule's cells and an element per cell (field1, field2, . |
 | Message Translator | [flv](flv.md) | action | Converts a flat file of fixed-length values into XML: &lt;flv-message&gt; holds a &lt;rule&gt; for every rule and a &lt;segment&gt; for every line, which a rule cuts into its fields by their length, from the start of the line |
 | Message Translator | [formtoxml](formtoxml.md) | action | Converts a form-urlencoded body (a=1&b=2) into XML: &lt;form&gt;&lt;a&gt;1&lt;/a&gt;&lt;b&gt;2&lt;/b&gt;&lt;/form&gt;, one element per field in the order of the body |
+| Message Translator | [headerstopdf](headerstopdf.md) | action | Loads a PDF AcroForm template from a URL, file path or DIL resource, fills form fields whose names match message headers, and writes the resulting PDF to the message body with Content-Type application/pdf |
+| Message Translator | [jolt](jolt.md) | action | Transforms a JSON body with a Jolt specification chain (shift, default, remove, modify-overwrite-beta, modify-default-beta, cardinality) |
+| Message Translator | [jslt](jslt.md) | action | Transforms a JSON body with a JSLT stylesheet |
+| Message Translator | [jsonata](jsonata.md) | action | Transforms a JSON body with a JSONata expression |
 | Message Translator | [jsontoxml](jsontoxml.md) | action | Converts a JSON body to XML as json-lib does: members become elements, @name members attributes, #text text, and array items elements named elementName |
 | Message Translator | [jsontoxmlsimple](jsontoxmlsimple.md) | action | Converts a JSON body to XML as org.json does: members become elements, array items repeat the member's element, the member content becomes text |
 | Message Translator | [multipart](multipart.md) | action | Wraps the body in a multipart/form-data body, to post it as a form: a part named fname holds the body, followed by the text fields of formFields |
+| Message Translator | [pdftotext](pdftotext.md) | action | Extracts plain text from a PDF document in the message body and sets Content-Type to text/plain |
 | Message Translator | [replace](replace.md) | action | Replaces every match of a regular expression in the body |
 | Message Translator | [setbodyasstring](setbodyasstring.md) | action | Makes the body a string: bytes become their text, a decoded JSON body its JSON |
 | Message Translator | [simplereplace](simplereplace.md) | action | Evaluates the body as a simple expression: ${body} and ${header.name} in the body are replaced by their values |
@@ -83,7 +89,7 @@ Every other step: more protocols, formats and patterns.
 | Message Translator | [xmltocsv](xmltocsv.md) | action | Converts an XML body to CSV: each child of the root is a record, each of its children a field |
 | Message Translator | [xmltoedi](xmltoedi.md) | action | Converts the XML that editoxml produces back into delimited EDI, with the delimiters of its &lt;delimiters&gt; element (default LB ~ ^ !) |
 | Message Translator | [xmltoedifact](xmltoedifact.md) | action | Converts the XML form of an EDIFACT interchange, as Smooks writes it, into EDIFACT with the default delimiters |
-| Message Translator | [xmltoexcel](xmltoexcel.md) | action | Converts an XML body into an xlsx workbook: each child of the root is a row, each of its children a cell, as xmltocsv does for CSV |
+| Message Translator | [xmltoexcel](xmltoexcel.md) | action | Converts an XML body into an Excel workbook (xlsx or xls): each child of the root is a row, each of its children a cell, as xmltocsv does for CSV |
 | Message Translator | [xmltojson](xmltojson.md) | action | Converts an XML body to JSON as json-lib (Camel's xmljson) does: attributes as @name, namespace declarations as @xmlns, text beside attributes or children as #text, elements with one name and elements that hold only such elements as arrays, the root element left out |
 | Message Translator | [xmltojsonsimple](xmltojsonsimple.md) | action | Converts an XML body to JSON: {"root": ...}, attributes as @name, children by name, text beside them as jsonContent, repeated elements as arrays |
 | Message Translator | [xslt](xslt.md) | action | Transforms an XML body with an XSLT 2.0/3.0 stylesheet (XSLT 1.0 stylesheets run too) |

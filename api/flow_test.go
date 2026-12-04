@@ -188,7 +188,7 @@ func TestInvalidFlowsAreRejected(t *testing.T) {
 			"step h: setheader: missing required option name"},
 		{"unknown source", []step{{"src", "source", "carrierpigeon://example.com/in", nil}, logSink}, `step src: no processor for "carrierpigeon" (source)`},
 		{"keystore missing", []step{{"src", "source", "https://0.0.0.0:9001/in", map[string]any{"serverIdentityFile": "nope.p12"}}, logSink}, "step src: https: server identity: open nope.p12"},
-		{"unknown action", []step{timer(nil), {"x", "action", "jolt", nil}, logSink}, `step x: no processor for "jolt" (action)`},
+		{"unknown action", []step{timer(nil), {"x", "action", "nosuchaction", nil}, logSink}, `step x: no processor for "nosuchaction" (action)`},
 		{"unknown core message", []step{timer(nil), {"x", "action", "setheaders:message:x", nil}, logSink}, `step x: message "x" not found`},
 		{"timer as sink", []step{timer(nil), {"t", "sink", "timer:t", nil}}, `step t: no processor for "timer" (sink)`},
 		{"unknown placeholder", []step{timer(nil), {"x", "action", "unknown", map[string]any{"stylesheet": "<xsl/>"}}, logSink}, `step x: no processor for "unknown" (action)`},
@@ -301,4 +301,212 @@ func TestRequestExchangePattern(t *testing.T) {
 			t.Errorf("%s: the flow ended with %v, want late", uri, res.Message[Body])
 		}
 	}
+}
+
+// TestCustomStepEntrySources verifies Fluxygen custom steps / flow components
+// whose source step is setbody or setheaders: they run via Request, Send, and
+// Trace, preserve step validation and capabilities, and reject invalid options
+// or non-custom actions in the source position.
+func TestCustomStepEntrySources(t *testing.T) {
+	t.Run("setbody source via Request and Send", func(t *testing.T) {
+		path := dil(t, "custom-setbody",
+			step{"entry", "source", "setbody", map[string]any{"language": "simple", "expression": "hello ${body}"}},
+			step{"done", "sink", "setbody", map[string]any{"language": "simple", "expression": "${body} world"}},
+		)
+		f, results := start(t, path, nil)
+
+		in := f.NewMessage()
+		in[Body] = "DIF"
+		reply, err := f.Request(context.Background(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply[Body] != "hello DIF world" {
+			t.Errorf("Request body = %v, want %q", reply[Body], "hello DIF world")
+		}
+		res := await(t, results)
+		if got := strings.Join(res.Trail, " "); got != "source:source:entry action:entry sink:done" {
+			t.Errorf("trail = %q, want %q", got, "source:source:entry action:entry sink:done")
+		}
+
+		in2 := f.NewMessage()
+		in2[Body] = "Send"
+		if err := f.Send(in2); err != nil {
+			t.Fatal(err)
+		}
+		if res := await(t, results); res.Message[Body] != "hello Send world" {
+			t.Errorf("Send body = %v, want %q", res.Message[Body], "hello Send world")
+		}
+
+		traced, trace, err := f.Trace(context.Background(), Message{Body: "Trace"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if traced.Message[Body] != "hello Trace world" {
+			t.Errorf("Trace body = %v, want %q", traced.Message[Body], "hello Trace world")
+		}
+		if len(trace.Steps) != 2 || trace.Steps[0].StepID != "entry" || trace.Steps[1].StepID != "done" {
+			t.Errorf("trace steps = %+v, want [entry done]", trace.Steps)
+		}
+	})
+
+	t.Run("setbody source without expression defaults to empty string", func(t *testing.T) {
+		path := dil(t, "custom-setbody-empty",
+			step{"entry", "source", "setbody", map[string]any{"language": "simple"}},
+			step{"done", "sink", "setbody", map[string]any{"language": "simple", "expression": "[${body}]2nd"}},
+		)
+		f, results := start(t, path, nil)
+		reply, err := f.Request(context.Background(), Message{Body: "ignored"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply[Body] != "[]2nd" {
+			t.Errorf("body = %v, want %q", reply[Body], "[]2nd")
+		}
+		await(t, results)
+	})
+
+	t.Run("setheaders source via Request and Send", func(t *testing.T) {
+		doc := map[string]any{
+			"dil": map[string]any{
+				"integrations": map[string]any{
+					"integration": map[string]any{
+						"flows": map[string]any{
+							"flow": map[string]any{
+								"id": "custom-setheaders",
+								"steps": map[string]any{
+									"step": []map[string]any{
+										{
+											"id":      "entry",
+											"type":    "source",
+											"uri":     "setheaders:message:entry",
+											"options": map[string]any{"expression": "custom-setheaders", "writeAsString": false},
+											"links":   map[string]any{"link": map[string]any{"id": "done", "bound": "out"}},
+										},
+										{
+											"id":      "done",
+											"type":    "sink",
+											"uri":     "setbody",
+											"options": map[string]any{"language": "simple", "expression": "${header.greeting}:${header.who}:${body}"},
+											"links":   map[string]any{"link": map[string]any{"id": "done", "bound": "in"}},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				"core": map[string]any{
+					"messages": map[string]any{
+						"message": map[string]any{
+							"name": "entry",
+							"headers": map[string]any{
+								"header": []map[string]any{
+									{"name": "greeting", "language": "constant", "value": "hi"},
+									{"name": "who", "language": "simple", "value": "${header.caller}"},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		info, err := InspectBytes(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(info.Diagnostics) != 0 {
+			t.Errorf("unexpected diagnostics: %v", info.Diagnostics)
+		}
+		for _, s := range info.Steps {
+			if s.CapabilitiesUndeclared {
+				t.Errorf("step %s (%s) has undeclared capabilities", s.ID, s.Step)
+			}
+		}
+
+		results := make(chan outcome, 4)
+		f, err := LoadBytes(data, func(res *Result, err error) { results <- outcome{res, err} })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if f.State() != Stopped {
+				f.Stop()
+			}
+		})
+
+		reply, err := f.Request(context.Background(), Message{Body: "payload", "caller": "alice"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply[Body] != "hi:alice:payload" || reply["greeting"] != "hi" || reply["who"] != "alice" {
+			t.Errorf("Request reply = %v, want body hi:alice:payload and headers greeting=hi, who=alice", reply)
+		}
+		await(t, results)
+
+		if err := f.Send(Message{Body: "async", "caller": "bob"}); err != nil {
+			t.Fatal(err)
+		}
+		if res := await(t, results); res.Message[Body] != "hi:bob:async" {
+			t.Errorf("Send body = %v, want hi:bob:async", res.Message[Body])
+		}
+	})
+
+	t.Run("invalid custom entry source options and non-custom actions are rejected", func(t *testing.T) {
+		logSink := step{"log", "sink", "log", nil}
+		tests := []struct {
+			name  string
+			steps []step
+			want  string
+		}{
+			{"setbody bad language", []step{{"src", "source", "setbody", map[string]any{"language": "groovy"}}, logSink},
+				`step src: setbody: option language: "groovy" is not one of "constant", "simple"`},
+			{"setbody unknown option", []step{{"src", "source", "setbody", map[string]any{"bogus": 1}}, logSink},
+				`step src: setbody: unknown option bogus`},
+			{"setheaders missing message", []step{{"src", "source", "setheaders:message:missing", nil}, logSink},
+				`step src: message "missing" not found`},
+			{"setheaders unknown option", []step{{"src", "source", "setheaders", map[string]any{"headers": "[]", "bogus": true}}, logSink},
+				`step src: setheaders: unknown option bogus`},
+			{"non-custom action as source", []step{{"src", "source", "log", nil}, logSink},
+				`step src: no processor for "log" (source)`},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				_, err := Load(dil(t, "bad-custom", tt.steps...), nil)
+				if err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Errorf("err = %v, want containing %q", err, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("regression fixtures execute cleanly via Request", func(t *testing.T) {
+		f, err := Load("../testdata/regression/Steps-Custom/First Custom Step.json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if f.State() != Stopped {
+				f.Stop()
+			}
+		})
+		reply, err := f.Request(context.Background(), Message{Body: "in"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply["header"] != "value" || reply[Body] != "message body" {
+			t.Errorf("First Custom Step reply = %v, want header=value and body=%q", reply, "message body")
+		}
+	})
 }

@@ -1,0 +1,9 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:pdftotext-action",
+	"title": "pdftotext action",
+	"description": "Extracts plain text from a PDF document in the message body and sets Content-Type to text/plain.",
+	"type": "object",
+	"properties": {},
+	"additionalProperties": false
+}

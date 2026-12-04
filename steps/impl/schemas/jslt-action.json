@@ -1,0 +1,22 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:jslt-action",
+	"title": "jslt action",
+	"description": "Transforms a JSON body with a JSLT stylesheet. The stylesheet is a DIL resource (jslt:ref:<name>) or the stylesheet option.",
+	"type": "object",
+	"properties": {
+		"resource": {
+			"title": "Stylesheet resource",
+			"description": "JSLT stylesheet from dil.core.resources (jslt:ref:<name>)",
+			"type": "string",
+			"default": ""
+		},
+		"stylesheet": {
+			"title": "Stylesheet",
+			"description": "Inline JSLT stylesheet",
+			"type": "string",
+			"default": ""
+		}
+	},
+	"additionalProperties": false
+}

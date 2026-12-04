@@ -388,6 +388,16 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 		}
 	}
 
+	usedIDs := map[string]bool{}
+	for _, s := range df.Steps.Step {
+		if s.ID != "" {
+			usedIDs[s.ID] = true
+		}
+		if s.Compensate != nil && s.Compensate.ID != "" {
+			usedIDs[s.Compensate.ID] = true
+		}
+	}
+
 	for _, s := range df.Steps.Step {
 		switch s.Type {
 		case flowdef.Source, flowdef.Action, flowdef.Router, flowdef.Sink:
@@ -411,6 +421,17 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 			return nil, fmt.Errorf("step %s: unknown step type %q", s.ID, s.Type)
 		}
 
+		// Custom steps (flow components) export their first action step (setbody
+		// or setheaders) with type "source". Lower it to an action preceded by
+		// an implicit callable message source so the engine runs it on Send and
+		// Request while preserving its step ID, schema validation, capabilities,
+		// and static effects.
+		entryActionSource := s.Type == flowdef.Source && isCustomEntrySource(knownURI(s))
+		stepKind := s.Type
+		if entryActionSource {
+			stepKind = flowdef.Action
+		}
+
 		opts, uri := s.Options, s.URI
 		var conn *stepdef.Connection
 		var err error
@@ -421,9 +442,9 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 		} else {
 			opts, uri, err = resolveRefs(s, core)
 			if err == nil {
-				opts, conn, err = resolveConnection(s.Type, uri, opts, core)
+				opts, conn, err = resolveConnection(stepKind, uri, opts, core)
 			}
-			if err != nil && isUnknownStep(knownURI(s), s.Type) {
+			if err != nil && isUnknownStep(knownURI(s), stepKind) {
 				// The processor reports the unknown step; what it refers to is moot.
 				opts, uri, conn, err = s.Options, knownURI(s), nil, nil
 			}
@@ -435,7 +456,7 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 			opts = map[string]any{}
 		}
 		opts = textLists(opts)
-		n := &flowdef.Node{ID: s.ID, Kind: s.Type, URI: uri, Options: opts, Measure: s.Measure, Flow: flow}
+		n := &flowdef.Node{ID: s.ID, Kind: stepKind, URI: uri, Options: opts, Measure: s.Measure, Flow: flow}
 		if call := resolved[s.ID].call; call != "" {
 			n.Block, blocks[s.ID] = call, call
 		}
@@ -490,7 +511,25 @@ func buildResolved(df dilFlow, integration string, core coreRefs, newProcessor f
 			if source != nil {
 				return nil, fmt.Errorf("step %s: flow has more than one source", s.ID)
 			}
-			source = n
+			if entryActionSource {
+				base := "source:message"
+				if s.ID != "" {
+					base = "source:" + s.ID
+				}
+				srcNode := &flowdef.Node{
+					ID:      uniqueStepID(base, usedIDs),
+					Kind:    flowdef.Source,
+					URI:     "message",
+					Options: map[string]any{},
+					Flow:    flow,
+					Next:    []*flowdef.Node{n},
+					Links:   []stepdef.Link{{}},
+				}
+				source = srcNode
+				nodes = append(nodes, srcNode)
+			} else {
+				source = n
+			}
 		}
 		for _, l := range ins {
 			if _, dup := byInLink[l.ID]; dup {
@@ -859,6 +898,29 @@ func hasRule(key string) func(dilStep) bool {
 	}
 }
 
+// isCustomEntrySource reports whether uri names a Fluxygen custom step / flow
+// component entry action that DIL exports with type "source".
+func isCustomEntrySource(uri string) bool {
+	name, _, _ := strings.Cut(uri, ":")
+	return name == "setbody" || name == "setheaders"
+}
+
+// uniqueStepID returns base if unused, otherwise base-2, base-3, ... and
+// marks the chosen id in used.
+func uniqueStepID(base string, used map[string]bool) string {
+	if !used[base] {
+		used[base] = true
+		return base
+	}
+	for n := 2; ; n++ {
+		cand := fmt.Sprintf("%s-%d", base, n)
+		if !used[cand] {
+			used[cand] = true
+			return cand
+		}
+	}
+}
+
 // knownURI returns the step's URI; for "unknown", the URI of the step its
 // type and options identify, if any.
 func knownURI(s dilStep) string {
@@ -963,22 +1025,24 @@ func nonNegativeInt(v any) (int, error) {
 //     that message's headers as a JSON array of {name, value, language}
 //   - <scheme>:ref:<name> (such as jsonvalidator) adds the option "resource":
 //     that resource's content; the URI becomes <scheme>
-//   - option privateKeyUri "ref:<name>" (sftp) is replaced by that resource's content
+//   - option privateKeyUri or keyFileName "ref:<name>" is replaced by that resource's content
 func resolveRefs(s dilStep, core coreRefs) (map[string]any, string, error) {
 	opts, uri, err := resolveStepURI(s, core)
 	if err != nil {
 		return nil, "", err
 	}
-	if ref, ok := opts["privateKeyUri"].(string); ok {
-		if name, isRef := strings.CutPrefix(ref, "ref:"); isRef {
-			content, found := core.resources[name]
-			if !found {
-				return nil, "", fmt.Errorf("resource %q not found in dil.core.resources", name)
+	for _, opt := range []string{"privateKeyUri", "keyFileName"} {
+		if ref, ok := opts[opt].(string); ok {
+			if name, isRef := strings.CutPrefix(ref, "ref:"); isRef {
+				content, found := core.resources[name]
+				if !found {
+					return nil, "", fmt.Errorf("resource %q not found in dil.core.resources", name)
+				}
+				out := make(map[string]any, len(opts))
+				maps.Copy(out, opts)
+				out[opt] = content
+				opts = out
 			}
-			out := make(map[string]any, len(opts))
-			maps.Copy(out, opts)
-			out["privateKeyUri"] = content
-			opts = out
 		}
 	}
 	return opts, uri, nil

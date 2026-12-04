@@ -515,3 +515,62 @@ func TestParseTenantVariableValue(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCustomEntrySource(t *testing.T) {
+	t.Run("setbody source lowers behind implicit message source", func(t *testing.T) {
+		doc := flow(`{"id":"entry","type":"source","uri":"setbody","options":{"language":"simple","expression":"hi ${body}"},"links":{"link":{"id":"b","bound":"out"}}},` +
+			`{"id":"b","type":"sink","uri":"setbody","options":{"language":"simple","expression":"${body}!"},"links":{"link":{"id":"b","bound":"in"}}}`)
+		f, err := Parse([]byte(doc), newNoop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Source.Kind != flowdef.Source || f.Source.URI != "message" || f.Source.ID != "source:entry" {
+			t.Fatalf("source = %+v, want implicit message source with ID source:entry", f.Source)
+		}
+		if got := strings.Join(path(f), " "); got != "source:source:entry action:entry sink:b" {
+			t.Errorf("path = %s, want source:source:entry action:entry sink:b", got)
+		}
+		entry := f.Source.Next[0]
+		if entry.URI != "setbody" || entry.Options["expression"] != "hi ${body}" {
+			t.Errorf("entry node = %+v", entry)
+		}
+	})
+
+	t.Run("setheaders source resolves core message and avoids ID collision", func(t *testing.T) {
+		doc := `{"dil":{"integrations":{"integration":{"flows":{"flow":{"id":"f","steps":{"step":[` +
+			`{"id":"entry","type":"source","uri":"setheaders:message:m1","options":{"expression":"f"},"links":{"link":{"id":"b","bound":"out"}}},` +
+			`{"id":"source:entry","type":"sink","uri":"setbody","options":{"language":"constant","expression":"done"},"links":{"link":{"id":"b","bound":"in"}}}` +
+			`]}}}}},"core":{"messages":{"message":{"name":"m1","headers":{"header":{"name":"k","language":"constant","value":"v"}}}}}}}`
+		f, err := Parse([]byte(doc), newNoop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Source.ID != "source:entry-2" || f.Source.URI != "message" {
+			t.Fatalf("source = %+v, want deduplicated ID source:entry-2", f.Source)
+		}
+		entry := f.Source.Next[0]
+		if entry.ID != "entry" || entry.Kind != flowdef.Action {
+			t.Fatalf("entry = %+v, want action entry", entry)
+		}
+		if want := `[{"language":"constant","name":"k","value":"v"}]`; entry.Options["headers"] != want {
+			t.Errorf("entry headers = %v, want %s", entry.Options["headers"], want)
+		}
+	})
+
+	t.Run("duplicate source still rejected", func(t *testing.T) {
+		doc := flow(`{"id":"a","type":"source","uri":"setbody","links":{"link":{"id":"b","bound":"out"}}},` +
+			`{"id":"c","type":"source","uri":"setbody","links":{"link":{"id":"b","bound":"out"}}},` +
+			`{"id":"b","type":"sink","links":{"link":{"id":"b","bound":"in"}}}`)
+		if _, err := Parse([]byte(doc), newNoop); err == nil || !strings.Contains(err.Error(), "more than one source") {
+			t.Errorf("err = %v, want more than one source", err)
+		}
+	})
+
+	t.Run("setheaders source with missing core message fails", func(t *testing.T) {
+		doc := flow(`{"id":"a","type":"source","uri":"setheaders:message:nope","links":{"link":{"id":"b","bound":"out"}}},` +
+			`{"id":"b","type":"sink","links":{"link":{"id":"b","bound":"in"}}}`)
+		if _, err := Parse([]byte(doc), newNoop); err == nil || !strings.Contains(err.Error(), `step a: message "nope" not found`) {
+			t.Errorf("err = %v, want message not found", err)
+		}
+	})
+}

@@ -54,6 +54,10 @@ Use the standard library first. These dependencies are approved; add one only wh
 - `github.com/hirochachacha/go-smb2`: the `smb` and `smbenrich` steps.
 - `github.com/emersion/go-imap/v2`: the `imaps` source (its tests use its in-memory server and `github.com/emersion/go-sasl`).
 - `github.com/jackc/pgx/v5`, `github.com/go-sql-driver/mysql`, `github.com/microsoft/go-mssqldb` and `github.com/sijms/go-ora/v2`: the `database/sql` drivers of the `sql` and `sql2` steps (postgres, mysql, sql server, oracle), each in a file of its own, `steps/impl/sql_<database>.go`.
+- `github.com/ProtonMail/go-crypto`: OpenPGP encryption in the `encrypt` step, isolated in `steps/impl/pgp_action.go`.
+- `github.com/pdfcpu/pdfcpu`: PDF AcroForm inspection and filling in the `headerstopdf` step, isolated in `steps/impl/headerstopdf_action.go`.
+- `github.com/ledongthuc/pdf`: PDF text extraction in the `pdftotext` step, isolated in `steps/impl/pdftotext_action.go`.
+- `github.com/blues/jsonata-go`: JSONata expression evaluation in the `jsonata` step, isolated in `steps/impl/jsonata_action.go`.
 
 ## Testing Guidelines
 

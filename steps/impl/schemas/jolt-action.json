@@ -1,0 +1,22 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "dif:step:jolt-action",
+	"title": "jolt action",
+	"description": "Transforms a JSON body with a Jolt specification chain (shift, default, remove, modify-overwrite-beta, modify-default-beta, cardinality). The spec is a DIL resource (jolt:ref:<name>) or the template option.",
+	"type": "object",
+	"properties": {
+		"resource": {
+			"title": "Specification resource",
+			"description": "Jolt specification JSON from dil.core.resources (jolt:ref:<name>)",
+			"type": "string",
+			"default": ""
+		},
+		"template": {
+			"title": "Template",
+			"description": "Inline Jolt specification JSON",
+			"type": "string",
+			"default": ""
+		}
+	},
+	"additionalProperties": false
+}

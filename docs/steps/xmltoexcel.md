@@ -6,7 +6,7 @@ Kinds: action (extended tier). [All steps](index.md)
 
 ## xmltoexcel action
 
-Converts an XML body into an xlsx workbook: each child of the root is a row, each of its children a cell, as xmltocsv does for CSV. Numbers become numeric cells, all else text.
+Converts an XML body into an Excel workbook (xlsx or xls): each child of the root is a row, each of its children a cell, as xmltocsv does for CSV. Numbers become numeric cells, all else text.
 
 | | |
 |---|---|
@@ -19,7 +19,7 @@ Converts an XML body into an xlsx workbook: each child of the root is a row, eac
 
 | Name | Type | Default | Required | Values | Description |
 |---|---|---|---|---|---|
-| `excelFormat` | string | `xlsx` |  | `xlsx` | xlsx is the only format |
+| `excelFormat` | string | `xlsx` |  | `xlsx`, `xls` | Excel workbook format: xlsx (Office Open XML) or xls (Excel 97-2003 BIFF8) |
 | `includeHeader` | boolean | `false` |  |  | Start with a row of column names |
 | `includeIndexColumn` | boolean | `false` |  |  | Start every row with its number (1, 2, ...) |
 | `indexColumnName` | string | `line` |  |  | Header of the index column |
