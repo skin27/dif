@@ -1,0 +1,16 @@
+{
+  "gatewayAddress": "0.0.0.0:8088",
+  "installDir": "/var/lib/dif/installed",
+  "gatewayUsers": "/etc/dif/gateway-users.json",
+  "gatewayPublic": [
+    "GET /api/integration/stats/flows",
+    "GET /api/integration/list/flows",
+    "POST /api/integration/collectors/add",
+    "DELETE /api/integration/collectors/remove"
+  ],
+  "monitorAddress": "0.0.0.0:9090",
+  "startupTimeout": "30s",
+  "shutdownTimeout": "25s",
+  "maxBytes": 4194304,
+  "logFormat": "json"
+}
