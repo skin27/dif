@@ -203,6 +203,14 @@ func sinkAsAction(newSink func(string, stepdef.Params) (stepdef.Processor, error
 
 type sinkAction struct{ sink stepdef.SinkProcessor }
 
+// Stop forwards the stop hook of the sink, if it has one.
+func (a sinkAction) Stop(ctx context.Context) error {
+	if s, ok := a.sink.(stepdef.Stopper); ok {
+		return s.Stop(ctx)
+	}
+	return nil
+}
+
 func (a sinkAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	if err := a.sink.Consume(ctx, m); err != nil {
 		return nil, err

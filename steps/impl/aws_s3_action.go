@@ -166,6 +166,9 @@ func (a awsS3Action) bucketURL(bucket string) (string, error) {
 	return fmt.Sprintf("https://%s.s3.%s.amazonaws.com", bucket, a.region), nil
 }
 
+// Stop closes the idle connections of the step's client, when its flow stops.
+func (a awsS3Action) Stop(context.Context) error { return closeIdle(a.client) }
+
 func (a awsS3Action) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	bucket, err := a.resolveBucket(m)
 	if err != nil {

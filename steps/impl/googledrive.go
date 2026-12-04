@@ -74,6 +74,10 @@ func newDriveFolder(p stepdef.Params) (driveFolder, error) {
 	return f, err
 }
 
+// Stop closes the idle connections of the client of the Drive steps, when
+// their flow stops.
+func (f driveFolder) Stop(context.Context) error { return closeIdle(f.client) }
+
 // driveQuote quotes s as a string in a Drive search query.
 func driveQuote(s string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"

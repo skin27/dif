@@ -158,6 +158,19 @@ func httpsClient(p stepdef.Params) (*http.Client, error) {
 	return &http.Client{Transport: guardedTransport{transport}, Timeout: time.Duration(p["socketTimeout"].(int)) * time.Millisecond}, nil
 }
 
+// closeIdle closes the kept-alive connections of a step's own HTTP client (from
+// httpsClient): the stop hook of the steps that call out over HTTP. The client
+// stays usable; the next call connects again.
+func closeIdle(c *http.Client) error {
+	if c != nil {
+		c.CloseIdleConnections()
+	}
+	return nil
+}
+
+// Stop closes the idle connections of the step's client, when its flow stops.
+func (a httpsAction) Stop(context.Context) error { return closeIdle(a.client) }
+
 // guardedTransport asks the capability guard of a request's context whether
 // it may connect to the request's host and port before it sends it, also for
 // each redirect the client follows.
@@ -178,6 +191,14 @@ func (t guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	return t.RoundTripper.RoundTrip(req)
+}
+
+// CloseIdleConnections closes the idle connections of the transport it guards,
+// which http.Client.CloseIdleConnections does not reach through a wrapper.
+func (t guardedTransport) CloseIdleConnections() {
+	if c, ok := t.RoundTripper.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
 }
 
 // outboundRoots returns the certificates a step trusts for the servers it calls:

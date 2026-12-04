@@ -544,6 +544,9 @@ func newRestOpenAPIAction(_ string, p stepdef.Params) (stepdef.Processor, error)
 	}, nil
 }
 
+// Stop closes the idle connections of the step's client, when its flow stops.
+func (a restOpenAPIAction) Stop(context.Context) error { return closeIdle(a.client) }
+
 func (a restOpenAPIAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	if a.empty {
 		return nil, fmt.Errorf("restopenapi: OpenAPI specification is empty")

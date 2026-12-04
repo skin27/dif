@@ -790,6 +790,15 @@ Processor
   `stepdef.Logger(ctx)`, the flow's logger.
 - Processor instances are shared by all messages of a flow and are safe for
   concurrent use (today a flow still processes one message at a time).
+- A processor that keeps something between messages (a connection, a pool, a
+  timer, a goroutine) implements `stepdef.Stopper`, `Stop(ctx) error`. Each
+  time a run of the flow ends (`Stop`, `ForceStop`, cancellation), the engine
+  calls it once, after the last message, the source and the releasers have
+  finished and before the flow reports `stopped`, and waits for it at most 10
+  seconds; an error is logged with the step's id. `Stop` releases what the
+  processor holds but leaves it usable, as the flow can be started again. A
+  one-shot run (`engine.Run`, a trace, a debug session) has no stop, so such a
+  processor still closes what stays idle by itself.
 - An action position may use a sink processor (the message passes on unchanged
   after it is consumed, like Camel's `file-action`) or a router processor (one
   that passes the message on or stops it, such as `filter`), preferring the
@@ -3048,7 +3057,7 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | Package            | Role                                                                     |
 |--------------------|--------------------------------------------------------------------------|
 | `message`          | `Message`: one map with the body, headers and `metadata.*` headers        |
-| `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`) and `Definition` (with the optional `Channels`: the queues and topics a step reads from and writes to, known from its options); `NodeLog`, the log of what left the steps as a subscription reads it |
+| `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`), the optional stop hook `Stopper` and `Definition` (with the optional `Channels`: the queues and topics a step reads from and writes to, known from its options); `NodeLog`, the log of what left the steps as a subscription reads it |
 | `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links; the step catalog (`Steps`: tiers, options, capabilities, effects, examples) |
 | `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate), their schemas and their catalog examples (`examples/`); the simple language, XPath 2.0 and the jsonpath subset |
 | `keystore`         | Reads PKCS#12 keystores: server identity and trust store                 |

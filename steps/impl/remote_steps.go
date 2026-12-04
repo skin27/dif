@@ -257,6 +257,18 @@ func makeRemoteDialer(proto remoteProtocol, u remoteURI, share, user, password s
 	return nil, fmt.Errorf("unsupported scheme %q", proto.scheme)
 }
 
+// stop closes the connection the target keeps, if it keeps one: the stop hook
+// of the steps that use it.
+func (t *remoteTarget) stop() error {
+	if t.conn == nil { // a dynamic target keeps no connection
+		return nil
+	}
+	if err := t.conn.shutdown(); err != nil {
+		return fmt.Errorf("%s %s: close: %w", t.scheme, t.host, err)
+	}
+	return nil
+}
+
 // with runs f on a connection for m. For a static target it uses the step's
 // remoteConn; for a dynamic target it resolves the URI and user from m, checks
 // the capability guard before dialing, and closes the transient connection.
@@ -579,6 +591,9 @@ type remoteSink struct {
 	fileExist    string // Override, Append, Fail or Ignore
 }
 
+// Stop closes the connection the step keeps, when its flow stops.
+func (s *remoteSink) Stop(context.Context) error { return s.t.stop() }
+
 func newRemoteSink(proto remoteProtocol) func(string, stepdef.Params) (stepdef.Processor, error) {
 	return func(_ string, p stepdef.Params) (stepdef.Processor, error) {
 		t, err := newRemoteTarget(proto, p, true)
@@ -708,6 +723,9 @@ func newRemoteEnrich(proto remoteProtocol) func(string, stepdef.Params) (stepdef
 		return &remoteEnrich{remoteFiles: files, t: t, abort: p["abortMode"].(bool)}, nil
 	}
 }
+
+// Stop closes the connection the step keeps, when its flow stops.
+func (a *remoteEnrich) Stop(context.Context) error { return a.t.stop() }
 
 func (a *remoteEnrich) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	cs := a.cs

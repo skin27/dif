@@ -322,6 +322,9 @@ func sqlArg(v any) any {
 	return render(v)
 }
 
+// Stop closes the database handles the step keeps, when its flow stops.
+func (a *sqlStep) Stop(context.Context) error { return a.pool.close() }
+
 // ---- running a statement
 
 func (a *sqlStep) Process(ctx context.Context, m message.Message) (message.Message, error) {

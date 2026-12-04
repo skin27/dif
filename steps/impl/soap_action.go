@@ -138,6 +138,9 @@ func newSOAPAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	return &a, nil
 }
 
+// Stop closes the idle connections of the step's client, when its flow stops.
+func (a *soapAction) Stop(context.Context) error { return closeIdle(a.client) }
+
 func (a *soapAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	payload := strings.TrimSpace(string(bytesOf(m[message.Body])))
 	root, err := soapRoot(payload)

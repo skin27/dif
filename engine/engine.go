@@ -338,6 +338,18 @@ func (r *run) along(ctx context.Context, via *flowdef.Node, link int, n *flowdef
 // releasers returns the steps of f whose processors are stepdef.Releasers.
 func releasers(f *flowdef.Flow) []*flowdef.Node {
 	var found []*flowdef.Node
+	walkNodes(f, func(n *flowdef.Node) {
+		if _, ok := n.Processor.(stepdef.Releaser); ok {
+			found = append(found, n)
+		}
+	})
+	return found
+}
+
+// walkNodes calls visit once for every step of f: those reachable from the
+// source through Next, After and OnError links and compensation routes, and
+// those of the routes of its error handlers.
+func walkNodes(f *flowdef.Flow, visit func(*flowdef.Node)) {
 	seen := map[*flowdef.Node]bool{}
 	var walk func(n *flowdef.Node)
 	walk = func(n *flowdef.Node) {
@@ -345,9 +357,7 @@ func releasers(f *flowdef.Flow) []*flowdef.Node {
 			return
 		}
 		seen[n] = true
-		if _, ok := n.Processor.(stepdef.Releaser); ok {
-			found = append(found, n)
-		}
+		visit(n)
 		for _, next := range n.Next {
 			walk(next)
 		}
@@ -365,7 +375,6 @@ func releasers(f *flowdef.Flow) []*flowdef.Node {
 	for _, h := range f.ErrorHandlers() {
 		walk(h.Route)
 	}
-	return found
 }
 
 // run is the state of one message execution (or one parallel branch).

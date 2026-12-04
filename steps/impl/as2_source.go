@@ -101,6 +101,10 @@ func newAS2Source(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	return s, nil
 }
 
+// Stop closes the idle connections of the client the source fetches
+// certificates with (all its keys share it), when its flow stops.
+func (s *as2Source) Stop(context.Context) error { return closeIdle(s.decrypt.client) }
+
 func (s *as2Source) Run(ctx context.Context, emit stepdef.Emit) error {
 	return s.RunReady(ctx, emit, func() {})
 }

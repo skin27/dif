@@ -168,6 +168,9 @@ func isLoopback(host string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
+// Stop closes the idle connections of the step's client, when its flow stops.
+func (s *oauth2TokenSink) Stop(context.Context) error { return closeIdle(s.client) }
+
 func (s *oauth2TokenSink) Consume(ctx context.Context, _ message.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

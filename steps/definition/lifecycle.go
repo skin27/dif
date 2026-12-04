@@ -15,6 +15,21 @@ type LocalProducer interface {
 	LocalTargets() []string
 }
 
+// Stopper is implemented by a processor that keeps resources between
+// messages: connections, pools, timers, goroutines. When a long-running flow
+// (engine.Runner) ends a run, by Stop, ForceStop, cancellation or its source
+// ending, the engine calls Stop once on every processor of the flow that
+// implements it, after the run's last message has completed and its source
+// and releasers have returned, and before the flow reports Stopped. ctx bounds
+// the teardown; the engine stops waiting when it is done. A flow can be
+// started again with the same processors, so Stop releases what the processor
+// holds without disabling it: the next message opens it again. One-shot
+// execution (engine.Run, Trace, Debug) has no run to end and does not call it.
+// A processor that wraps another forwards Stop to it.
+type Stopper interface {
+	Stop(ctx context.Context) error
+}
+
 // WorkTracker accounts for accepted work across asynchronous hand-offs. BeginWork
 // returns an idempotent release function. queued distinguishes buffered messages
 // from messages being handed to or executed by a runner.

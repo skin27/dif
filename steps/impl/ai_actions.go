@@ -177,6 +177,9 @@ func (a *aiChatAction) resolveAPIKey() (string, error) {
 	return strings.TrimSpace(v), nil
 }
 
+// Stop closes the idle connections of the step's client, when its flow stops.
+func (a *aiChatAction) Stop(context.Context) error { return closeIdle(a.client) }
+
 func (a *aiChatAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	if a.model == "" {
 		return nil, fmt.Errorf("missing model: set option model (or bind a chatModel/agent connection)")
