@@ -45,7 +45,8 @@ func replayToken() (string, error) {
 	return token, nil
 }
 
-// replayRunner returns the runner of flow id in the generation that runs. It
+// replayRunner returns the runner of flow id in the generation that runs, or
+// in gateway mode of the installed flow id. It
 // has none while the service stops or replaces its flows: a message that is
 // replayed then would enter a flow that is being drained.
 func (s *Service) replayRunner(id string) (*engine.Runner, error) {
@@ -64,6 +65,10 @@ func (s *Service) replayRunner(id string) (*engine.Runner, error) {
 		}
 		ids = append(ids, r.ID())
 	}
+	if r, ok := s.flows.runner(id); ok {
+		return r, nil
+	}
+	ids = append(ids, s.flows.ids()...)
 	return nil, &engine.NotFoundError{ID: id, Suggestions: names.Matching(id, ids, 3)}
 }
 

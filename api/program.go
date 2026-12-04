@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -364,6 +365,27 @@ func (p *PreparedProgram) CheckFlowLinks(existing map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// MissingFlowLinks returns the literal flowlink targets neither the program
+// nor existing has, sorted and without duplicates: what CheckFlowLinks would
+// refuse as a missing flowlink target. A host that installs flows one at a
+// time can tolerate them by adding them to existing.
+func (p *PreparedProgram) MissingFlowLinks(existing map[string]bool) []string {
+	var missing []string
+	for _, entry := range p.resolved.Flows {
+		for _, target := range p.targets[entry.Plan.ID] {
+			if _, ok := p.bindings[target]; ok {
+				continue
+			}
+			if _, ok := existing[target]; ok {
+				continue
+			}
+			missing = append(missing, target)
+		}
+	}
+	sort.Strings(missing)
+	return slices.Compact(missing)
 }
 
 // Info returns independent metadata without option, expression, or resource values.

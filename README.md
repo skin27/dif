@@ -145,6 +145,15 @@ have run, so a file source may have created its directory; a rejected program
 is only in memory: restarted with the same broken file, the service fails at
 startup.
 
+Gateway mode (`--gateway-address`, `DIF_GATEWAY_ADDRESS` or `gatewayAddress`
+in the configuration; `run` only) starts the service without flows: every flow
+it runs is installed, replaced, started, stopped, paused, resumed or
+uninstalled on its own while the others keep running. It excludes `--file`,
+`--dir`, `--url`, `--sha256` and `--watch`. An installed flow that is stopped or
+paused does not make the service unready, and a failed source stops only its
+own flow. The listener at that address arrives in a following change; until
+then the option only switches the mode.
+
 Service configuration is strict JSON, separate from DIL; see
 [deploy/service.json](deploy/service.json). Precedence is flags, environment,
 configuration, defaults. `DIF_FILES`, `DIF_DIRS`, and `DIF_URLS` are JSON string
