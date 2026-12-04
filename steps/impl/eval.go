@@ -9,8 +9,10 @@ import (
 )
 
 // EvalExpression evaluates a simple, xpath, or jsonpath expression against a
-// copy of m without mutating m.
-func EvalExpression(ctx context.Context, language, expr string, m message.Message) (any, error) {
+// copy of m without mutating m. A simple expression's ${store:...} and
+// ${view:...} read the stores and views of rt; with a nil rt they fail with
+// errNoRuntime.
+func EvalExpression(ctx context.Context, rt *Channels, language, expr string, m message.Message) (any, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -22,7 +24,7 @@ func EvalExpression(ctx context.Context, language, expr string, m message.Messag
 	}
 	switch lang {
 	case "simple":
-		compiled, err := compileExpression("simple", expr)
+		compiled, err := (&compiler{runtime: rt}).compile(strings.TrimSpace(expr))
 		if err != nil {
 			return nil, err
 		}

@@ -62,6 +62,15 @@ func (d *defaultWiring) built() *Runtime {
 	return d.runtime
 }
 
+// defaultChannels returns the channels of the default runtime if it was built,
+// else nil; it does not build it.
+func defaultChannels() *stepimpl.Channels {
+	if rt := defaults.built(); rt != nil {
+		return rt.channels
+	}
+	return nil
+}
+
 // stepRegistry returns the step registry of every runtime.
 func stepRegistry() (*registry.Registry, error) { return defaults.registry() }
 

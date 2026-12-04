@@ -224,7 +224,7 @@ func isViewFieldToken(s string) bool {
 func (c *compiler) viewReference(b *block, rest string) (evalFn, error) {
 	name, keyAndField, ok := strings.Cut(rest, ":")
 	var views map[string]stepdef.View
-	var rt *Channels
+	rt := c.runtime
 	if c.flow != nil {
 		views, rt = c.flow.views, c.flow.channels
 	}

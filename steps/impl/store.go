@@ -209,7 +209,7 @@ func (c *compiler) noRuntime(b *block) (evalFn, error) {
 func (c *compiler) storeReference(b *block, rest string) (evalFn, error) {
 	name, keyText, ok := strings.Cut(rest, ":")
 	var stores map[string]stepdef.Store
-	var rt *Channels
+	rt := c.runtime
 	if c.flow != nil {
 		stores, rt = c.flow.stores, c.flow.channels
 	}

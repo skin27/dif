@@ -140,3 +140,47 @@ func TestTraceFlowAndMethod(t *testing.T) {
 		t.Fatalf("expected nil flow error, got %v", err)
 	}
 }
+
+// EvalExpression reads the stores of the default runtime: a value a flow
+// loaded without a runtime put in its store is there to read.
+func TestEvalExpressionReadsDefaultRuntimeStores(t *testing.T) {
+	doc := `store evalstore {}
+
+flow eval-store {
+  message
+    -> store:evalstore(operation: "put", key: "${header.k}")
+}
+`
+	f, err := LoadBytes([]byte(doc), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Stop() })
+	m := message.New("v1")
+	m["k"] = "a"
+	request(t, f, m)
+
+	if v, _, err := EvalExpression(context.Background(), "simple", "${store:evalstore:a}", nil); err != nil || v != "v1" {
+		t.Errorf("${store:evalstore:a} = %v, %v; want v1", v, err)
+	}
+	if v, _, err := defaults.built().EvalExpression(context.Background(), "simple", "${store:evalstore:a}", nil); err != nil || v != "v1" {
+		t.Errorf("Runtime.EvalExpression of the default runtime: %v, %v; want v1", v, err)
+	}
+	// Another runtime has stores of its own.
+	other := runtimeNew(t, ChannelConfig{})
+	if _, _, err := other.EvalExpression(context.Background(), "simple", "${store:evalstore:a}", nil); err == nil || !strings.Contains(err.Error(), `store "evalstore" is not declared`) {
+		t.Errorf("other runtime: err = %v, want the store undeclared", err)
+	}
+}
+
+// Without a runtime, ${store:...} and ${view:...} fail with the clear error.
+func TestEvalExpressionWithoutRuntime(t *testing.T) {
+	for _, expr := range []string{"${store:evalstore:a}", "${view:totals:a}"} {
+		if _, _, err := evalExpression(context.Background(), nil, "simple", expr, nil); err == nil || !strings.Contains(err.Error(), "no channel runtime is bound to the step") {
+			t.Errorf("%s: err = %v, want the no-runtime error", expr, err)
+		}
+	}
+}

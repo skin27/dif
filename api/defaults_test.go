@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -48,6 +50,9 @@ func TestDefaultRuntimeIsLazy(t *testing.T) {
 		t.Errorf("GetDefaultView: err = %v, want ErrViewNotFound", err)
 	}
 	StopDefaultViews()
+	if _, _, err := EvalExpression(context.Background(), "simple", "${store:s:k}", nil); err == nil || !strings.Contains(err.Error(), "no channel runtime is bound to the step") {
+		t.Errorf("EvalExpression before the default runtime: err = %v, want the no-runtime error", err)
+	}
 	if defaults.built() != nil {
 		t.Fatal("reading the default runtime made it")
 	}
