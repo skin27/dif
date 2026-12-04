@@ -17,7 +17,22 @@ import (
 
 func sinkStep(t *testing.T, e remoteEnv, dir string, extra map[string]any) stepdef.SinkProcessor {
 	t.Helper()
-	return mustProcessor(t, stepdef.Sink, e.uri(e.scheme, dir), e.opts(extra)).(stepdef.SinkProcessor)
+	return stopAtCleanup(t, mustProcessor(t, stepdef.Sink, e.uri(e.scheme, dir), e.opts(extra))).(stepdef.SinkProcessor)
+}
+
+// stopAtCleanup stops p when the test ends, as its flow would: a connection
+// it keeps is closed and its idle timer stopped, so no timer of the test
+// outlives it (and reads remoteIdle while another test sets it).
+func stopAtCleanup(t *testing.T, p stepdef.Processor) stepdef.Processor {
+	t.Helper()
+	if s, ok := p.(stepdef.Stopper); ok {
+		t.Cleanup(func() {
+			if err := s.Stop(context.Background()); err != nil {
+				t.Logf("stop the step: %v", err) // the server may be gone already
+			}
+		})
+	}
+	return p
 }
 
 func TestRemoteSink(t *testing.T) {
@@ -483,7 +498,7 @@ func TestRemoteSourceWithoutCompletion(t *testing.T) {
 
 func remoteEnrichStep(t *testing.T, e remoteEnv, dir string, extra map[string]any) stepdef.ActionProcessor {
 	t.Helper()
-	return mustProcessor(t, stepdef.Action, e.uri(e.scheme+"enrich", dir), e.opts(extra)).(stepdef.ActionProcessor)
+	return stopAtCleanup(t, mustProcessor(t, stepdef.Action, e.uri(e.scheme+"enrich", dir), e.opts(extra))).(stepdef.ActionProcessor)
 }
 
 func TestRemoteEnrich(t *testing.T) {
@@ -622,7 +637,7 @@ func TestRemoteConnectionReuse(t *testing.T) {
 func TestRemoteConnectionIdleClose(t *testing.T) {
 	old := remoteIdle
 	remoteIdle = 40 * time.Millisecond
-	defer func() { remoteIdle = old }()
+	t.Cleanup(func() { remoteIdle = old }) // after the cleanups of the subtests, which stop their steps
 	forEachProtocol(t, func(t *testing.T, e remoteEnv) {
 		kept := sinkStep(t, e, "d", map[string]any{"disconnect": false})
 		m := message.New("x")
