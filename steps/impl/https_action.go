@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -243,12 +244,18 @@ func (a httpsAction) Process(ctx context.Context, m message.Message) (message.Me
 	}
 
 	resp, err := a.send(ctx, req)
+	if timedOut(ctx, err) {
+		return nil, fmt.Errorf("%s %s: no response within socketTimeout %v: %w", a.method, target, a.client.Timeout, context.DeadlineExceeded)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	cookies.keep(req.URL, resp.Cookies())
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if timedOut(ctx, err) {
+		return nil, fmt.Errorf("%s %s: response not read within socketTimeout %v: %w", a.method, target, a.client.Timeout, context.DeadlineExceeded)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: reading response: %w", a.method, target, err)
 	}
@@ -264,6 +271,15 @@ func (a httpsAction) Process(ctx context.Context, m message.Message) (message.Me
 		delete(m, message.ContentType)
 	}
 	return m, nil
+}
+
+// timedOut reports whether err means that the call ran out of socketTimeout,
+// not out of the caller's own deadline. The error text cannot tell: because
+// guardedTransport is not a transport net/http knows, the client enforces its
+// Timeout with both a context deadline and a timer of its own, and it adds
+// "Client.Timeout exceeded" to the error only when the timer fires first.
+func timedOut(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
 }
 
 // send makes the call, again if retryRequests asks for it and the call cannot

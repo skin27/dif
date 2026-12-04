@@ -1,8 +1,10 @@
 # Repository Guidelines
 
+`CLAUDE.md` is the engineering constitution of this repository: scope, package boundaries, step contracts, Go practices, testing rules, the working rules for changes, and the verification commands. This file adds only what is specific to the layout, tooling and conventions of the repository and does not repeat those rules.
+
 ## Project Structure & Module Organization
 
-DIF is a Go integration framework that stays close to the standard library (see [Dependencies](#dependencies)). `cmd/dif/` contains the executable; `cli/` implements interactive commands; `api/` exposes the public API. `engine/` runs flows and manages lifecycle, while `message/` defines messages. `flows/definition/` holds the internal flow model and `flows/impl/` parses and builds DIL JSON flows. `internal/dilsyntax/` is DIL text (`.dil` files): it parses text and lowers it to DIL JSON, so everything after it reads one model. `internal/flowcheck/` checks flows statically from the effects steps declare (`steps/impl/effects.go`); give a new built-in step an effect only for what its code guarantees. `internal/stomp/` is the STOMP 1.2 listener that serves the channels a service configuration marks `served`; like `internal/channels/`, it depends on neither the engine, the processor contracts nor DIL. `internal/policy/` checks a program's capability manifest, what the steps declare in `steps/impl/capabilities.go` (addresses, files and environment variables they can touch), against the grants of a policy; it depends on neither the engine, the steps' implementation nor DIL. Keep the engine independent of DIL.
+DIF is a Go integration framework that stays close to the standard library (see [Dependencies](#dependencies)). `cmd/dif/` contains the executable; `cli/` implements interactive commands; `api/` exposes the public API. `engine/` runs flows and manages lifecycle, while `message/` defines messages. `flows/definition/` holds the internal flow model and `flows/impl/` parses and builds DIL JSON flows. `internal/dilsyntax/` is DIL text (`.dil` files): it parses text and lowers it to DIL JSON, so everything after it reads one model. `internal/flowcheck/` checks flows statically from the effects steps declare (`steps/impl/effects.go`); give a new built-in step an effect only for what its code guarantees. `internal/stomp/` is the STOMP 1.2 listener that serves the channels a service configuration marks `served`; like `internal/channels/`, it depends on neither the engine, the processor contracts nor DIL. `internal/policy/` checks a program's capability manifest, what the steps declare in `steps/impl/capabilities.go` (addresses, files and environment variables they can touch), against the grants of a policy; it depends on neither the engine, the steps' implementation nor DIL.
 
 `steps/definition/` defines processor contracts, `steps/registry/` registers and validates steps, and `steps/impl/` contains built-in processors and embedded schemas. `keystore/` handles PKCS#12 files. Unit tests live beside source files as `*_test.go`; tests that use only the exported API of a package live in `test/<package>/`, and `test/dil/` builds every DIL flow in `testdata/` (see `test/README.md`). Fixtures live in `testdata/`: `hello.json` and `timer.json`, `examples/` (example flows), `regression/` (flows of real use cases), `reliable/` (the service examples: durable channels, stores, message history, replay, subscriptions), and `parse/` (flows that only the parser tests read). `internal/sanitize/` replaces credentials in the fixtures, and `cmd/sanitize/` runs it. `steps/` also contains legacy designer assets and documentation.
 
@@ -13,39 +15,22 @@ Use Go 1.25 or newer from the repository root:
 - `go build ./cmd/dif` — build the CLI executable.
 - `go run ./cmd/dif` — open the interactive CLI.
 - `go run ./cmd/dif start testdata/hello.json` — load and start a sample flow; use `send hello` or `request hello` at the prompt.
-- `go test ./...` — run all tests.
-- `go vet ./...` — check for common Go mistakes.
-- `go test -race ./...` — check concurrent behavior; requires cgo and a C compiler.
+
+Formatting, vetting, testing and the race detector: see `## Verification` in `CLAUDE.md`.
 
 ## Development Workflow
 
-For non-trivial changes:
-
-1. Inspect the existing implementation first.
-2. Do not immediately modify code.
-3. Identify affected modules, classes, and files.
-4. Explain the proposed architecture.
-5. Identify compatibility and regression risks.
-6. Produce a short implementation plan.
-7. Only implement after the user explicitly approves the plan.
-
-During implementation:
-
-- Prefer minimal changes.
-- Follow existing project conventions.
-- Do not introduce dependencies without approval.
-- Run relevant tests.
-- Do not silently change architecture from the approved plan. Obtain approval before deviating.
+Follow the working rules in section 7 of `CLAUDE.md`. Once a plan is approved, do not silently change its architecture; obtain approval before deviating.
 
 ## Coding Style & Naming Conventions
 
-Format changed Go files with `gofmt`; use its tab indentation and standard Go naming conventions. Keep package names lowercase, exported identifiers in PascalCase, and implementation files descriptive, such as `file_source.go`. Use the standard library; the only dependencies are those of the SFTP client, so adding another needs approval. Keep processors pluggable without engine changes.
+Use standard Go naming conventions. Keep package names lowercase, exported identifiers in PascalCase, and implementation files descriptive, such as `file_source.go`.
 
 For new built-in steps, add a schema at `steps/impl/schemas/<name>-<kind>.json` and register the processor in `steps/impl/builtin.go`. A new step must declare its capabilities in `steps/impl/capabilities.go`, everything its code can touch outside the process (`none` if nothing), and ask the guard (`stepdef.Permit`) before it touches a target known only per message; `Register` refuses a step without a declaration. An endpoint declares its exchanges in `steps/impl/exchanges.go`. Give a new step a tier in its schema (`"tier": "core"` only for a step a newcomer needs first; without it, extended); a core step needs at least one example, `steps/impl/examples/<name>-<kind>/<n>-<slug>.dil` with `# <title>` as its first line and a `test` declaration, which `go test ./test/api` runs. Then regenerate the step pages: `go run ./cmd/dif catalog --docs docs/steps`. Keep option descriptions short and defaults consistent with implementation.
 
 ## Dependencies
 
-Use the standard library first. These dependencies are approved; add one only when the step or tool that needs it is implemented, and ask before adding any other:
+The dependency rules are in section 1 of `CLAUDE.md`. These dependencies are approved; add one only when the step or tool that needs it is implemented:
 
 - `github.com/pkg/sftp` and `golang.org/x/crypto`: the SFTP client (in use).
 - `gopkg.in/yaml.v3`: the `docconverter` step (in use).
@@ -61,7 +46,7 @@ Use the standard library first. These dependencies are approved; add one only wh
 
 ## Testing Guidelines
 
-Use Go's `testing` package with `Test<Behavior>` functions. Cover successful processing, invalid options, and error paths; lifecycle changes should cover cancellation and concurrent operations. Prefer local fixtures and temporary files over external services; mock or fake the systems a step talks to (the repository has in-process FTP, SFTP and SMTP servers). Put a test beside the code when it needs unexported identifiers or shares helpers with such tests, as most do; put it in `test/<package>/` (package `<name>_test`) when it needs only the exported API. `go test ./test/dil` builds every flow in `testdata/` (except `reliable/` and `parse/`) and fails on a credential in a fixture: a flow you add to `testdata/` must build. No numeric coverage threshold is configured.
+The testing rules are in section 6 of `CLAUDE.md`. Use Go's `testing` package with `Test<Behavior>` functions. To fake the systems a step talks to, the repository has in-process FTP, SFTP and SMTP servers. A test that shares helpers with tests needing unexported identifiers stays beside the code, as most do. `go test ./test/dil` builds every flow in `testdata/` (except `reliable/` and `parse/`) and fails on a credential in a fixture: a flow you add to `testdata/` must build. No numeric coverage threshold is configured.
 
 ## Commit & Pull Request Guidelines
 

@@ -419,8 +419,17 @@ func TestHTTPSAction(t *testing.T) {
 
 func TestHTTPSActionFailures(t *testing.T) {
 	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/slow" {
+		switch r.URL.Path {
+		case "/slow":
 			time.Sleep(300 * time.Millisecond)
+		case "/slowbody":
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			select { // until the client gives up
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			return
 		}
 		http.Error(w, "nope", http.StatusNotFound)
 	})
@@ -435,9 +444,34 @@ func TestHTTPSActionFailures(t *testing.T) {
 		t.Errorf("throwExceptionOnFailure: err = %v", err)
 	}
 
-	_, err = newHTTPSActionT(t, srv.URL+"/slow", map[string]any{"socketTimeout": 50}).Process(context.Background(), message.New(nil))
-	if err == nil || !strings.Contains(err.Error(), "Timeout") {
-		t.Errorf("timeout: err = %v", err)
+	// Running out of socketTimeout gives one error, whichever of the client's
+	// two deadlines notices it first; the caller's own deadline is not
+	// reported as socketTimeout.
+	for _, c := range []struct {
+		name, path string
+		timeout    int
+		ctxTimeout time.Duration
+		want       string
+	}{
+		{"headers", "/slow", 50, 0, "no response within socketTimeout 50ms"},
+		{"body", "/slowbody", 500, 0, "response not read within socketTimeout 500ms"},
+		{"caller deadline", "/slow", 5000, 50 * time.Millisecond, "context deadline exceeded"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			if c.ctxTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, c.ctxTimeout)
+				defer cancel()
+			}
+			_, err := newHTTPSActionT(t, srv.URL+c.path, map[string]any{"socketTimeout": c.timeout}).Process(ctx, message.New(nil))
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want %q wrapping context.DeadlineExceeded", err, c.want)
+			}
+			if c.ctxTimeout > 0 && strings.Contains(err.Error(), "socketTimeout") {
+				t.Errorf("err = %v, want the caller's deadline, not socketTimeout", err)
+			}
+		})
 	}
 
 	// A server outside the trust store is rejected.
