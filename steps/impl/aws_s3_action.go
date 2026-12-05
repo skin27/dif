@@ -281,11 +281,17 @@ func (a awsS3Action) doSigned(ctx context.Context, method, targetURL, contentTyp
 	signAWSv4(req, payload, a.region, "s3", accessKey, secretKey, sessionToken, nowFn())
 
 	resp, err := a.client.Do(req)
+	if timedOut(ctx, err) {
+		return nil, nil, fmt.Errorf("%s %s: %w", method, targetURL, clientTimeout(ctx, err, a.client, "socketTimeout", false))
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if timedOut(ctx, err) {
+		return nil, nil, fmt.Errorf("%s %s: %w", method, targetURL, clientTimeout(ctx, err, a.client, "socketTimeout", true))
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading S3 response: %w", err)
 	}

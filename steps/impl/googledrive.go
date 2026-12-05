@@ -105,10 +105,13 @@ func (f driveFolder) call(ctx context.Context, method, path string, q url.Values
 
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", method, path, err)
+		return nil, fmt.Errorf("%s %s: %w", method, path, clientTimeout(ctx, err, f.client, "socketTimeout", false))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize+1))
+	if timedOut(ctx, err) {
+		return nil, fmt.Errorf("%s %s: %w", method, path, clientTimeout(ctx, err, f.client, "socketTimeout", true))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: reading response: %w", method, path, err)
 	}

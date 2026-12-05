@@ -199,10 +199,13 @@ func (a *as2Action) Process(ctx context.Context, m message.Message) (message.Mes
 
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("as2 %s: %w", a.target, err)
+		return nil, fmt.Errorf("as2 %s: %w", a.target, clientTimeout(ctx, err, a.client, "socketTimeout", false))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize+1))
+	if timedOut(ctx, err) {
+		return nil, fmt.Errorf("as2 %s: %w", a.target, clientTimeout(ctx, err, a.client, "socketTimeout", true))
+	}
 	if err != nil || len(data) > maxBodySize {
 		return nil, fmt.Errorf("as2 %s: reading the answer failed", a.target)
 	}

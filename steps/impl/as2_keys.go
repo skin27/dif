@@ -104,6 +104,9 @@ func loadKeyMaterial(ctx context.Context, ref, password string, client *http.Cli
 			return keyMaterial{}, err
 		}
 		resp, err := client.Do(req)
+		if timedOut(ctx, err) {
+			return keyMaterial{}, fmt.Errorf("%s: %w", redactQuery(ref), clientTimeout(ctx, err, client, "socketTimeout", false))
+		}
 		if err != nil {
 			return keyMaterial{}, redactURL(ref, err)
 		}
@@ -112,6 +115,9 @@ func loadKeyMaterial(ctx context.Context, ref, password string, client *http.Cli
 			return keyMaterial{}, fmt.Errorf("%s: %s", redactQuery(ref), resp.Status)
 		}
 		if data, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20)); err != nil {
+			if timedOut(ctx, err) {
+				return keyMaterial{}, fmt.Errorf("%s: %w", redactQuery(ref), clientTimeout(ctx, err, client, "socketTimeout", true))
+			}
 			return keyMaterial{}, err
 		}
 	default:

@@ -74,11 +74,17 @@ func (a graphqlAction) Process(ctx context.Context, m message.Message) (message.
 	}
 
 	resp, err := a.client.Do(req)
+	if timedOut(ctx, err) {
+		return nil, fmt.Errorf("POST %s: %w", a.url, clientTimeout(ctx, err, a.client, "socketTimeout", false))
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if timedOut(ctx, err) {
+		return nil, fmt.Errorf("POST %s: %w", a.url, clientTimeout(ctx, err, a.client, "socketTimeout", true))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("POST %s: reading response: %w", a.url, err)
 	}

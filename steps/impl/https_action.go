@@ -271,7 +271,7 @@ func (a httpsAction) Process(ctx context.Context, m message.Message) (message.Me
 
 	resp, err := a.send(ctx, req)
 	if timedOut(ctx, err) {
-		return nil, fmt.Errorf("%s %s: no response within socketTimeout %v: %w", a.method, target, a.client.Timeout, context.DeadlineExceeded)
+		return nil, fmt.Errorf("%s %s: %w", a.method, target, clientTimeout(ctx, err, a.client, "socketTimeout", false))
 	}
 	if err != nil {
 		return nil, err
@@ -280,7 +280,7 @@ func (a httpsAction) Process(ctx context.Context, m message.Message) (message.Me
 	a.cookies.keep(req.URL, resp.Cookies())
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
 	if timedOut(ctx, err) {
-		return nil, fmt.Errorf("%s %s: response not read within socketTimeout %v: %w", a.method, target, a.client.Timeout, context.DeadlineExceeded)
+		return nil, fmt.Errorf("%s %s: %w", a.method, target, clientTimeout(ctx, err, a.client, "socketTimeout", true))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: reading response: %w", a.method, target, err)
@@ -306,6 +306,25 @@ func (a httpsAction) Process(ctx context.Context, m message.Message) (message.Me
 // "Client.Timeout exceeded" to the error only when the timer fires first.
 func timedOut(ctx context.Context, err error) bool {
 	return ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
+}
+
+// clientTimeout returns err as it is, unless err means that the call ran out
+// of the Timeout of client c, a client from httpsClient (see timedOut). Then
+// it returns one error, in the same words whichever of the client's two
+// timers noticed first, that wraps context.DeadlineExceeded: no response
+// within the timeout, or, when reading tells that the answer had begun and
+// its body was being read, response not read within it. option names the
+// option of the step that sets the timeout. A timeout is transient: the
+// engine may redeliver it.
+func clientTimeout(ctx context.Context, err error, c *http.Client, option string, reading bool) error {
+	if !timedOut(ctx, err) {
+		return err
+	}
+	what := "no response"
+	if reading {
+		what = "response not read"
+	}
+	return fmt.Errorf("%s within %s %v: %w", what, option, c.Timeout, context.DeadlineExceeded)
 }
 
 // send makes the call, again if retryRequests asks for it and the call cannot

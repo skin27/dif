@@ -307,7 +307,7 @@ func contextXPath(pattern string) string {
 func (a *schematronAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	tree, err := xdm.ParseString(string(bytesOf(m[message.Body])), xdm.ParseOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("body is not XML: %s", firstLine(err))
+		return nil, stepdef.Permanent(fmt.Errorf("body is not XML: %s", firstLine(err)))
 	}
 	report, failed, err := a.validate(ctx, tree.Root)
 	if err != nil {

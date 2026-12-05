@@ -120,6 +120,9 @@ func (a headersToPdfAction) loadTemplate(ctx context.Context, m message.Message)
 			return nil, err
 		}
 		resp, err := a.client.Do(req)
+		if timedOut(ctx, err) {
+			return nil, fmt.Errorf("template %s: %w", target, clientTimeout(ctx, err, a.client, "socketTimeout", false))
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -128,6 +131,9 @@ func (a headersToPdfAction) loadTemplate(ctx context.Context, m message.Message)
 			return nil, fmt.Errorf("template %s returned HTTP %d", target, resp.StatusCode)
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize+1))
+		if timedOut(ctx, err) {
+			return nil, fmt.Errorf("template %s: %w", target, clientTimeout(ctx, err, a.client, "socketTimeout", true))
+		}
 		if err != nil {
 			return nil, err
 		}

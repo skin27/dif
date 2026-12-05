@@ -216,10 +216,13 @@ func (s *oauth2TokenSink) renew(ctx context.Context) error {
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("token request: %w", err)
+		return fmt.Errorf("token request: %w", clientTimeout(ctx, err, s.client, "socketTimeout", false))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if timedOut(ctx, err) {
+		return fmt.Errorf("token request: %w", clientTimeout(ctx, err, s.client, "socketTimeout", true))
+	}
 	if err != nil {
 		return fmt.Errorf("token request: reading response: %w", err)
 	}

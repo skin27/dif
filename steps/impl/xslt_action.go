@@ -59,7 +59,7 @@ func newXSLTAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 func (a xsltAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	tree, err := xdm.ParseString(string(bytesOf(m[message.Body])), xdm.ParseOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("body is not XML: %s", firstLine(err))
+		return nil, stepdef.Permanent(fmt.Errorf("body is not XML: %s", firstLine(err)))
 	}
 	res, err := a.sheet.Transform(ctx, tree.Root, xslt.TransformOptions{Params: xsltParams(m)})
 	if err != nil {

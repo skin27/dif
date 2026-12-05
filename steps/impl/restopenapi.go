@@ -604,6 +604,9 @@ func (a restOpenAPIAction) Process(ctx context.Context, m message.Message) (mess
 	a.cookies.addTo(req)
 
 	resp, err := a.client.Do(req)
+	if timedOut(ctx, err) {
+		return nil, fmt.Errorf("%s %s: %w", a.method, targetURL, clientTimeout(ctx, err, a.client, "socketTimeout", false))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -611,6 +614,9 @@ func (a restOpenAPIAction) Process(ctx context.Context, m message.Message) (mess
 	a.cookies.keep(req.URL, resp.Cookies())
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if timedOut(ctx, err) {
+		return nil, fmt.Errorf("%s %s: %w", a.method, targetURL, clientTimeout(ctx, err, a.client, "socketTimeout", true))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: reading response: %w", a.method, targetURL, err)
 	}

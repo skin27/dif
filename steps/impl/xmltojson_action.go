@@ -42,7 +42,7 @@ func newXMLToJSONAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 func (a xmlToJSONAction) Process(_ context.Context, m message.Message) (message.Message, error) {
 	root, err := parseXOM(bytesOf(m[message.Body]))
 	if err != nil {
-		return nil, err
+		return nil, stepdef.Permanent(err)
 	}
 	v, err := a.read(root)
 	if err != nil {

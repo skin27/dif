@@ -276,11 +276,17 @@ func (a *aiChatAction) callOpenAI(ctx context.Context, apiKey, sysMsg string, tu
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
 	resp, err := a.client.Do(req)
+	if timedOut(ctx, err) {
+		return "", fmt.Errorf("OpenAI API: %w", clientTimeout(ctx, err, a.client, "timeout", false))
+	}
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if timedOut(ctx, err) {
+		return "", fmt.Errorf("OpenAI API: %w", clientTimeout(ctx, err, a.client, "timeout", true))
+	}
 	if err != nil {
 		return "", fmt.Errorf("reading OpenAI response: %w", err)
 	}
@@ -359,11 +365,17 @@ func (a *aiChatAction) callGemini(ctx context.Context, apiKey, sysMsg string, tu
 	req.Header.Set("x-goog-api-key", apiKey)
 
 	resp, err := a.client.Do(req)
+	if timedOut(ctx, err) {
+		return "", fmt.Errorf("Gemini API: %w", clientTimeout(ctx, err, a.client, "timeout", false))
+	}
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if timedOut(ctx, err) {
+		return "", fmt.Errorf("Gemini API: %w", clientTimeout(ctx, err, a.client, "timeout", true))
+	}
 	if err != nil {
 		return "", fmt.Errorf("reading Gemini response: %w", err)
 	}

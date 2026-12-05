@@ -61,10 +61,11 @@ func WithCapabilityGuard(ctx context.Context, g CapabilityGuard) context.Context
 }
 
 // Permit asks the guard of ctx whether the step may touch target. Without a
-// guard it permits everything.
+// guard it permits everything. A refusal is permanent (see Permanent): the
+// policy refuses the same target every time, so it is not redelivered.
 func Permit(ctx context.Context, kind, target string) error {
 	if g, ok := ctx.Value(guardKey{}).(CapabilityGuard); ok && g != nil {
-		return g.Permit(Capability{Kind: kind, Target: target})
+		return Permanent(g.Permit(Capability{Kind: kind, Target: target}))
 	}
 	return nil
 }

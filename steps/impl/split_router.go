@@ -153,7 +153,7 @@ func splitParts(flow *flowProperties, language, expression string, ns map[string
 		return dynamicParts(flow, expression, compileJSONPath, func(m message.Message, p jsonPath) ([]string, error) {
 			v, err := decodeJSON(m[message.Body])
 			if err != nil {
-				return nil, err
+				return nil, stepdef.Permanent(err)
 			}
 			values := p.eval(v)
 			if len(values) == 1 {

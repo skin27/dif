@@ -9,6 +9,7 @@ import (
 
 	flowdef "dif/flows/definition"
 	"dif/message"
+	stepdef "dif/steps/definition"
 )
 
 // Headers the engine sets on a message it sends along a compensation route.
@@ -320,6 +321,12 @@ func (r *run) runOneCompRoute(ctx context.Context, f compFrame, mode, parentStat
 		out, runErr = sub.path(ctx, f.comp.Route, attemptMsg)
 		r.trail = append(r.trail, sub.trail...)
 		if runErr == nil {
+			break
+		}
+		if stepdef.IsPermanent(runErr) { // the same message fails the same way: do not try again
+			if attempt < f.comp.Redeliveries {
+				stepdef.Logger(ctx).Printf("compensation %s: failed permanently, not redelivered: %v", f.comp.ID, runErr)
+			}
 			break
 		}
 	}

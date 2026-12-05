@@ -39,7 +39,7 @@ func (a jsonataAction) Process(_ context.Context, m message.Message) (message.Me
 	body := bytesOf(m[message.Body])
 	var input any
 	if err := json.Unmarshal(body, &input); err != nil {
-		return nil, fmt.Errorf("jsonata: body is not JSON: %w", err)
+		return nil, stepdef.Permanent(fmt.Errorf("jsonata: body is not JSON: %w", err))
 	}
 	res, err := a.expr.Eval(input)
 	if err != nil {
