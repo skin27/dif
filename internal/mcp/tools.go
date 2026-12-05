@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -333,11 +334,31 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		return ToolCallResult{}, invalidParams(fmt.Sprintf("unknown tool: %s", name))
 	}
 	payload, err := tool.run(ctx, rawArgs)
+	if failed := (*toolFailure)(nil); errors.As(err, &failed) {
+		res := toolJSONResult(failed.answer)
+		res.IsError = true
+		return res, nil
+	}
 	if err != nil {
 		return toolErrorResult(err), nil
 	}
 	return toolJSONResult(payload), nil
 }
+
+// toolFailure is the error of a tool whose failure has an answer a model
+// needs to act on, such as the diagnostics of an install: the call is a tool
+// error (isError) that carries answer as structuredContent and as text, like
+// a successful one. A plain error carries its text only.
+type toolFailure struct {
+	answer any
+	err    error
+}
+
+// failWith returns the error of a failed call that answers answer.
+func failWith(answer any, err error) error { return &toolFailure{answer: answer, err: err} }
+
+func (f *toolFailure) Error() string { return f.err.Error() }
+func (f *toolFailure) Unwrap() error { return f.err }
 
 // toolJSONResult answers v as JSON text and, when v is a JSON object, also as
 // structuredContent: the handshake revisions that know structuredContent
