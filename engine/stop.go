@@ -46,14 +46,19 @@ func stoppers(f *flowdef.Flow) []stopHook {
 }
 
 // stopProcessors calls the stop hook of every processor of the flow that has
-// one, all at once, and waits until they have returned or timeout has passed.
-// A failing hook is logged and does not keep the others from running. A hook
-// that ignores its context is left behind when the timeout passes; it no
-// longer logs after stopProcessors has returned.
-func (r *Runner) stopProcessors(ctx context.Context, timeout time.Duration) {
+// one, all at once, and waits until they have returned or timeout has passed,
+// or deadline, when it is set and comes first: the deadline of a caller of
+// StopContext, so the hooks are told to stop when that caller gives up. A
+// failing hook is logged and does not keep the others from running. A hook
+// that ignores its context is left behind when the bound passes; it no longer
+// logs after stopProcessors has returned.
+func (r *Runner) stopProcessors(ctx context.Context, timeout time.Duration, deadline time.Time) {
 	hooks := stoppers(r.flow)
 	if len(hooks) == 0 {
 		return
+	}
+	if !deadline.IsZero() {
+		timeout = max(min(timeout, time.Until(deadline)), 0)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
@@ -96,6 +101,6 @@ func (r *Runner) stopProcessors(ctx context.Context, timeout time.Duration) {
 		mu.Lock()
 		abandoned = true
 		mu.Unlock()
-		logger.Printf("flow %s: processors did not stop within %s", r.flow.ID, timeout)
+		logger.Printf("flow %s: processors did not stop within %s", r.flow.ID, timeout.Round(time.Millisecond))
 	}
 }

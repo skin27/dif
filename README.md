@@ -485,7 +485,10 @@ Engine ── flow id → Runner
   intake while in-flight messages finish; `Stop` drains accepted messages and
   joins all workers before stopping; `ForceStop` cancels in-flight message
   contexts immediately.
-- `Shutdown` stops every flow and waits until all have finished.
+- `Shutdown` stops every flow and waits until all have finished, however long
+  that takes. `ShutdownContext(ctx)` stops them all at once and returns when
+  ctx is done, naming the flows that did not stop in time; the shell exits
+  that way after at most 25 seconds.
 - The startup time is when the current run began: pausing and starting again
   keeps it, stopping clears it (`-` in `list`).
 - Every flow counts its completed and failed messages (a message the error
