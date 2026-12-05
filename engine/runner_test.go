@@ -342,9 +342,9 @@ func TestForceStopAbortsTakenMessage(t *testing.T) {
 		t.Error("force stop while stopped: want error")
 	}
 
-	must(t, r.Start()) // the next run is not aborted
+	f.Source.Next[0].Processor = failOn{} // while stopped: a running flow reads its steps
+	must(t, r.Start())                    // the next run is not aborted
 	defer r.Stop()
-	f.Source.Next[0].Processor = failOn{}
 	must(t, r.Send(message.New("ok")))
 	if got := next(t, results); got.err != nil {
 		t.Errorf("after restart: %v", got.err)
