@@ -1,12 +1,10 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -90,7 +88,7 @@ func TestStopHookRunsOnceWhenTheRunEnds(t *testing.T) {
 			s := &stopper{ctxState: make(chan string, 1)}
 			src := tt.src()
 			r := NewRunner(stopperFlow(src, s), nil)
-			r.SetLogger(log.New(&bytes.Buffer{}, "", 0))
+			r.SetLogger(slog.New(slog.DiscardHandler))
 			must(t, r.Start())
 			if _, ok := src.(failingSource); ok || src == (doneSource{}) {
 				<-r.SourceDone() // the source has ended on its own; the flow goes on
@@ -256,17 +254,17 @@ func TestStopHookErrorIsLoggedAndOthersRun(t *testing.T) {
 	act := &flowdef.Node{ID: "failing", Kind: flowdef.Action, Processor: failing, Next: []*flowdef.Node{sink}}
 	f := &flowdef.Flow{ID: "flow", Source: &flowdef.Node{ID: "s", Kind: flowdef.Source, Next: []*flowdef.Node{act}}}
 
-	var buf bytes.Buffer
+	logger, logged := newLogCapture()
 	r := NewRunner(f, nil)
-	r.SetLogger(log.New(&buf, "", 0))
+	r.SetLogger(logger)
 	must(t, r.Start())
 	must(t, r.Stop())
 	must(t, r.Wait()) // a failing hook does not make the run fail
 	if failing.stops.Load() != 1 || fine.stops.Load() != 1 {
 		t.Errorf("stops = %d and %d, want both hooks called once", failing.stops.Load(), fine.stops.Load())
 	}
-	if want := "step failing did not stop cleanly: close: broken pipe"; !strings.Contains(buf.String(), want) {
-		t.Errorf("log = %q, want %q", buf.String(), want)
+	if _, ok := logged.Find(slog.LevelWarn, "step did not stop cleanly", "flow", "flow", "step", "failing", "error", "close: broken pipe"); !ok {
+		t.Errorf("log = %q, want the failing stop hook at WARN", logged)
 	}
 }
 
@@ -298,10 +296,9 @@ func TestStopHookIsBounded(t *testing.T) {
 		act := &flowdef.Node{ID: "stuck", Kind: flowdef.Action, Processor: s, Next: []*flowdef.Node{sink}}
 		f := &flowdef.Flow{ID: "flow", Source: &flowdef.Node{ID: "s", Kind: flowdef.Source, Next: []*flowdef.Node{act}}}
 
-		var mu sync.Mutex
-		var buf bytes.Buffer
+		logger, capture := newLogCapture()
 		r := NewRunner(f, nil)
-		r.SetLogger(log.New(lockedWriter{&mu, &buf}, "", 0))
+		r.SetLogger(logger)
 		r.stopTimeout = 50 * time.Millisecond
 		must(t, r.Start())
 		stopped := make(chan error, 1)
@@ -322,28 +319,14 @@ func TestStopHookIsBounded(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("honour %v: the stop hook was never called", honour)
 		}
-		mu.Lock()
-		logged := buf.String()
-		mu.Unlock()
-		if !honour && !strings.Contains(logged, "flow flow: processors did not stop within 50ms") {
+		logged := capture.String()
+		if _, ok := capture.Find(slog.LevelWarn, "processors did not stop in time", "flow", "flow", "timeout_ms", 50); !honour && !ok {
 			t.Errorf("log = %q, want the hook that did not stop in time", logged)
 		}
 		if strings.Contains(logged, "too late") {
 			t.Errorf("log = %q: a hook left behind logged after Stop returned", logged)
 		}
 	}
-}
-
-// lockedWriter lets the test read what a logger wrote while hooks may still write.
-type lockedWriter struct {
-	mu *sync.Mutex
-	w  *bytes.Buffer
-}
-
-func (l lockedWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(p)
 }
 
 func TestStoppersVisitsEachProcessorOnce(t *testing.T) {

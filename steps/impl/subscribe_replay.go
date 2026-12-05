@@ -184,8 +184,10 @@ func (s *subscribeSource) runReplay(ctx context.Context, emit stepdef.EmitDelive
 	subs := &s.channels.subs
 	nodes := subs.nodeLog()
 	what := "subscription to " + s.sub.Node()
+	logger := stepdef.Logger(ctx).With(stepdef.LogStep, s.step, "subscribed_to", s.sub.Node()) // once per run
 	if s.sub.Name != "" {
 		what = fmt.Sprintf("subscription %q to %s", s.sub.Name, s.sub.Node())
+		logger = logger.With("subscription", s.sub.Name)
 	}
 	if nodes == nil {
 		return fmt.Errorf("%s: a subscription with a name or from: \"beginning\" reads the message history; it needs a service with channels.history (leave out both for a live subscription)", what)
@@ -237,7 +239,7 @@ func (s *subscribeSource) runReplay(ctx context.Context, emit stepdef.EmitDelive
 		}
 		data, _ := json.Marshal(savedPosition{Node: s.sub.Node(), Cursor: cursor})
 		if err := store.Put(s.sub.Name, string(data)); err != nil {
-			stepdef.Logger(ctx).Printf("%s: its position could not be saved: %v", what, err)
+			logger.Warn("subscription position not saved", stepdef.ErrorAttr(err))
 			return
 		}
 		dirty, lastSave = false, time.Now()
@@ -269,7 +271,7 @@ func (s *subscribeSource) runReplay(ctx context.Context, emit stepdef.EmitDelive
 		if errors.Is(err, stepdef.ErrCursorExpired) {
 			oldest, _, berr := nodes.Bounds()
 			if berr == nil {
-				stepdef.Logger(ctx).Printf("%s: its position %s is older than the retained message history, which starts at %s: the messages in between were dropped before it read them; it continues there", what, cursor, oldest)
+				logger.Warn("subscription position older than the retained history; the messages in between are skipped", "position", cursor, "oldest", oldest)
 				cursor, gap, dirty = oldest, true, true
 				run.count.gaps.Add(1)
 				subs.gaps.Add(1)
@@ -323,7 +325,7 @@ func (s *subscribeSource) runReplay(ctx context.Context, emit stepdef.EmitDelive
 		var wait <-chan time.Time
 		switch {
 		case err != nil:
-			stepdef.Logger(ctx).Printf("%s: the message history could not be read, trying again: %v", what, err)
+			logger.Warn("message history not read, trying again", stepdef.ErrorAttr(err))
 			wait = time.After(replayRetry)
 			changed = nil
 		case len(batch) == replayBatch:

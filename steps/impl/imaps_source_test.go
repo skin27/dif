@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
-	"log"
 	"net"
 	"strings"
 	"testing"
@@ -233,11 +232,11 @@ func TestIMAPSSourceLogsAFailedPollAndKeepsPolling(t *testing.T) {
 	s := newIMAPTestServer(t)
 	s.add(t, "INBOX", "waiting", "bob@example.com", "x", false)
 	var logged lockedBuffer
-	ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
+	ctx := stepdef.WithLogger(context.Background(), textLog(&logged))
 
 	// Wrong password, then a folder that is not there.
 	r := startRemoteCtx(ctx, s.source(t, map[string]any{"password": "wrong", "delay": 200}), nil)
-	waitForLog(t, &logged, "imaps 127.0.0.1")
+	waitForLog(t, &logged, `msg="imaps poll failed" step=test-step host=127.0.0.1`)
 	if strings.Contains(logged.String(), "wrong") {
 		t.Errorf("the log shows the password: %s", logged.String())
 	}
@@ -246,7 +245,7 @@ func TestIMAPSSourceLogsAFailedPollAndKeepsPolling(t *testing.T) {
 		t.Error("an email came with a wrong password")
 	}
 	r = startRemoteCtx(ctx, s.source(t, map[string]any{"folderName": "Nowhere", "delay": 200}), nil)
-	waitForLog(t, &logged, `folder "Nowhere"`)
+	waitForLog(t, &logged, `folder \"Nowhere\"`)
 	r.stop(t)
 
 	// A server that is not there.
@@ -256,7 +255,7 @@ func TestIMAPSSourceLogsAFailedPollAndKeepsPolling(t *testing.T) {
 	down := mustProcessor(t, stepdef.Source, "imaps:"+addr, s.opts(nil)).(stepdef.CompletionSourceProcessor)
 	logged = lockedBuffer{}
 	r = startRemoteCtx(ctx, down, nil)
-	waitForLog(t, &logged, "imaps 127.0.0.1")
+	waitForLog(t, &logged, `msg="imaps poll failed" step=test-step host=127.0.0.1`)
 	r.stop(t)
 }
 
@@ -268,7 +267,7 @@ func TestIMAPSSourceOAuth(t *testing.T) {
 	t.Cleanup(func() { tenantVars(t, tenant).remove("GMailToken") })
 
 	var logged lockedBuffer
-	ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
+	ctx := stepdef.WithLogger(context.Background(), textLog(&logged))
 	src := mustProcessor(t, stepdef.Source, "imaps:"+s.addr, s.opts(map[string]any{
 		"authenticationType": "oauth", "accessToken": "@{GMailToken}", "tenantDbName": tenant, "password": nil,
 	})).(stepdef.CompletionSourceProcessor)
@@ -276,7 +275,7 @@ func TestIMAPSSourceOAuth(t *testing.T) {
 
 	// The token is looked up for every poll: while it is stale the server
 	// refuses it, when an oauth2token step renews it the email comes.
-	waitForLog(t, &logged, "imaps 127.0.0.1")
+	waitForLog(t, &logged, `msg="imaps poll failed" step=test-step host=127.0.0.1`)
 	if len(r.msgs) != 0 {
 		t.Error("an email came with a stale token")
 	}
@@ -292,7 +291,7 @@ func TestIMAPSSourceOAuth(t *testing.T) {
 		"authenticationType": "oauth", "accessToken": "@{OauthTokenNotAvailable}", "tenantDbName": tenant,
 	})).(stepdef.CompletionSourceProcessor)
 	r = startRemoteCtx(ctx, src, nil)
-	waitForLog(t, &logged, `tenant variable "OauthTokenNotAvailable"`)
+	waitForLog(t, &logged, `tenant variable \"OauthTokenNotAvailable\"`)
 	r.stop(t)
 }
 

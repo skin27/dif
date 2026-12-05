@@ -7,7 +7,7 @@
 	"properties": {
 		"loggingLevel": {
 			"title": "Level",
-			"description": "Level written before the text; OFF writes nothing",
+			"description": "Level of the log record; TRACE is below DEBUG; OFF writes nothing",
 			"type": "string",
 			"enum": ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "OFF"],
 			"default": "INFO"

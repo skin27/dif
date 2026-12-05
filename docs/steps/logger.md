@@ -20,4 +20,4 @@ Writes an expression, such as ${body}, to the flow's log at a level, and passes 
 |---|---|---|---|---|---|
 | `expression` | string | `${body}` |  |  | What to write |
 | `language` | string | `simple` |  | `constant`, `simple` | Language of the expression |
-| `loggingLevel` | string | `INFO` |  | `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `OFF` | Level written before the text; OFF writes nothing |
+| `loggingLevel` | string | `INFO` |  | `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `OFF` | Level of the log record; TRACE is below DEBUG; OFF writes nothing |

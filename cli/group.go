@@ -231,7 +231,7 @@ func reportGroupAction(eng *api.Engine, group, verb, note string, flowLogOf func
 	for i, r := range rs {
 		names[i] = r.ID()
 		if l, err := flowLogOf(r.ID()); err == nil {
-			l.logger.Printf("flow %s %s (group %s)%s", r.ID(), r.State(), group, note)
+			l.stateChanged(r.ID(), r.State(), note != "", "group", group)
 		}
 	}
 	con.say("integration %s %s (%s: %s)%s", group, verb, plural(len(names), "flow"), strings.Join(names, ", "), note)

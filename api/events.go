@@ -2,7 +2,7 @@ package api
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 
@@ -22,11 +22,14 @@ import (
 // to every subscription or to none) and counted.
 type eventObserver struct {
 	channels *stepimpl.Channels
+	logger   *slog.Logger
 	dropped  atomic.Int64
 	logged   sync.Once
 }
 
-func newEventObserver(c *stepimpl.Channels) *eventObserver { return &eventObserver{channels: c} }
+func newEventObserver(c *stepimpl.Channels, logger *slog.Logger) *eventObserver {
+	return &eventObserver{channels: c, logger: logger}
+}
 
 func (o *eventObserver) topic(name string) *channels.Topic {
 	return o.channels.Runtime.Topic(stepdef.EventTopic(name))
@@ -45,7 +48,9 @@ func (o *eventObserver) Observe(e engine.Event) {
 		}
 		if err := topic.Publish(context.Background(), m, channels.Policy{}, nil); err != nil {
 			o.dropped.Add(1)
-			o.logged.Do(func() { log.Printf("events: dropped an event (%v); the count is Runtime.DroppedEvents", err) })
+			o.logged.Do(func() {
+				o.logger.Warn("event dropped; the count is Runtime.DroppedEvents", "event", string(e.Type), stepdef.ErrorAttr(err))
+			})
 		}
 	}
 }

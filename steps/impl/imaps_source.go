@@ -31,6 +31,7 @@ import (
 // The platform's bridgeErrorHandler, which sends a failure to connect to the
 // flow's error route, is not done: a failed poll is logged, and tried again.
 type imapsSource struct {
+	step           string // the id of the source, for its log
 	host, addr     string
 	user, password string
 	oauth          bool
@@ -48,8 +49,9 @@ type imapsSource struct {
 	tlsConfig      *tls.Config
 }
 
-func newIMAPSSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
+func newIMAPSSource(stepID string, p stepdef.Params) (stepdef.Processor, error) {
 	s := &imapsSource{
+		step:      stepID,
 		user:      p["username"].(string),
 		oauth:     p["authenticationType"] == "oauth",
 		token:     p["accessToken"].(string),
@@ -135,7 +137,7 @@ func (s *imapsSource) run(ctx context.Context, ready func(), deliver func(messag
 			return nil
 		}
 		if err != nil {
-			stepdef.Logger(ctx).Printf("imaps %s: %v", s.host, err)
+			stepdef.Logger(ctx).Warn("imaps poll failed", stepdef.LogStep, s.step, "host", s.host, stepdef.ErrorAttr(err))
 		}
 	}
 }
@@ -233,7 +235,7 @@ func (s *imapsSource) poll(ctx context.Context, deliver func(message.Message) (e
 	for _, uid := range uids {
 		m, err := s.fetch(c, uid)
 		if err != nil {
-			stepdef.Logger(ctx).Printf("imaps %s: message %d: %v", s.host, uid, err)
+			stepdef.Logger(ctx).Warn("imaps message not fetched", stepdef.LogStep, s.step, "host", s.host, "uid", uid, stepdef.ErrorAttr(err))
 			continue
 		}
 		outcome, stop := deliver(m)

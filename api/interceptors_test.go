@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +53,7 @@ func TestInterceptors(t *testing.T) {
 			"action": map[string]any{"uri": "simplevalidator", "options": map[string]any{"expression": "${body} == 'never'"}}},
 	)
 	var logged bytes.Buffer
-	f, results := start(t, path, log.New(&logged, "", 0))
+	f, results := start(t, path, textLogger(&logged))
 
 	m := f.NewMessage()
 	m[Body] = "start"
@@ -66,12 +66,12 @@ func TestInterceptors(t *testing.T) {
 	}
 
 	text := logged.String()
-	first := strings.Index(text, "step intercept:audit:one:action: INFO saw start")
-	second := strings.Index(text, "step intercept:audit:two:action: INFO saw hello")
+	first := strings.Index(text, `level=INFO msg=logger flow=intercepted step=intercept:audit:one:action text="saw start"`)
+	second := strings.Index(text, `level=INFO msg=logger flow=intercepted step=intercept:audit:two:action text="saw hello"`)
 	if first < 0 || second < first {
 		t.Errorf("log = %q\nwant the audit before step one (saw start), then before step two (saw hello)", text)
 	}
-	if !strings.Contains(text, "step intercept:boom:one: detached route to link 1 failed:") || !strings.Contains(text, "validation failed") {
+	if !strings.Contains(text, `level=WARN msg="detached route failed" flow=intercepted step=intercept:boom:one link=1 error=`) || !strings.Contains(text, "validation failed") {
 		t.Errorf("log = %q, want the failure of the failing interceptor logged", text)
 	}
 }
@@ -203,7 +203,7 @@ func TestInterceptorTransformAndFlowcheck(t *testing.T) {
 	if len(txInfo.Diagnostics) != 0 {
 		t.Errorf("with transform interceptors: unexpected diagnostics %v", txInfo.Diagnostics)
 	}
-	f, _ := start(t, txPath, log.New(&bytes.Buffer{}, "", 0))
+	f, _ := start(t, txPath, slog.New(slog.DiscardHandler))
 	reply, err := f.Request(context.Background(), f.NewMessage())
 	if err != nil || reply[Body] != "[acme:prod]@done" {
 		t.Fatalf("reply = %v, %v; want [acme:prod]@done", reply[Body], err)
@@ -214,7 +214,7 @@ func TestInterceptorTransformAndFlowcheck(t *testing.T) {
 		{"name": "badTx", "at": "before", "mode": "transform", "pointcut": map[string]any{"steps": []string{"use"}},
 			"action": map[string]any{"uri": "simplevalidator", "options": map[string]any{"expression": "false"}}},
 	}))
-	ff, _ := start(t, failPath, log.New(&bytes.Buffer{}, "", 0))
+	ff, _ := start(t, failPath, slog.New(slog.DiscardHandler))
 	reply, err = ff.Request(context.Background(), ff.NewMessage())
 	if err != nil || reply[Body] != "caught:intercept:badTx:use" {
 		t.Fatalf("failing transform reply = %v, %v; want caught:intercept:badTx:use", reply[Body], err)
@@ -263,7 +263,7 @@ func TestInterceptorGuard(t *testing.T) {
 		t.Fatalf("Inspect leaked guard expression or onDeny message: %s", rawInfo)
 	}
 
-	f, _ := start(t, path, log.New(&bytes.Buffer{}, "", 0))
+	f, _ := start(t, path, slog.New(slog.DiscardHandler))
 
 	// 1. Denied by entry guard: work must not run, caught by *GuardError handler.
 	m1 := f.NewMessage()
@@ -346,7 +346,7 @@ func TestInterceptorAfterObserveAndTransform(t *testing.T) {
 			"action": map[string]any{"uri": "setheader", "options": map[string]any{"name": "afterTarget", "value": "${header.metadata.step.target}"}}},
 	)
 	var logged bytes.Buffer
-	f, _ := start(t, path, log.New(&logged, "", 0))
+	f, _ := start(t, path, textLogger(&logged))
 
 	reply, err := f.Request(context.Background(), f.NewMessage())
 	if err != nil {
@@ -415,7 +415,7 @@ func TestInterceptorOnErrorAndPolicy(t *testing.T) {
 	}}
 	path := writeDILDoc(t, dir, "onerror.json", doc)
 	var logged bytes.Buffer
-	f, _ := start(t, path, log.New(&logged, "", 0))
+	f, _ := start(t, path, textLogger(&logged))
 
 	m := f.NewMessage()
 	m[Body] = "bad"

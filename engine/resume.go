@@ -125,7 +125,7 @@ func (r *Runner) resumeDelivery(ctx context.Context, e envelope, stepObs *stepOb
 	}
 	cp, found, cerr := ref.Checkpoint(r.flow.ID, id, path)
 	if cerr != nil {
-		stepdef.Logger(ctx).Printf("message %s: delivery %v starts again: its checkpoint cannot be read: %v", id, delivery, cerr)
+		stepdef.Logger(ctx).Warn("checkpoint not read, the delivery starts again", append(stepdef.MessageAttrs(e.msg), "delivery", delivery, stepdef.ErrorAttr(cerr))...)
 		return nil, nil, false
 	}
 	if !found || cp.Message == nil || cp.Next < 0 || cp.Next > len(path) || (cp.Next == 0 && !cp.Finished) {
@@ -144,7 +144,7 @@ func (r *Runner) resumeDelivery(ctx context.Context, e envelope, stepObs *stepOb
 				at = pos.Node
 			}
 		}
-		stepdef.Logger(ctx).Printf("message %s: %s completed before; it runs no step", id, cause)
+		stepdef.Logger(ctx).Info("delivery completed before, it runs no step", append(stepdef.MessageAttrs(e.msg), "delivery", delivery)...)
 		msg := cp.Message
 		delete(msg, message.Redelivery)
 		addTrail(msg, "resume:"+at.ID)
@@ -158,7 +158,7 @@ func (r *Runner) resumeDelivery(ctx context.Context, e envelope, stepObs *stepOb
 		return nil, nil, false
 	}
 	entry.opts = ReplayOptions{Original: cp.Entry, Cause: cause, Resumed: true}
-	stepdef.Logger(ctx).Printf("message %s: %s resumes after step %s", id, cause, path[cp.Next-1])
+	stepdef.Logger(ctx).Info("delivery resumes after a step", append(stepdef.MessageAttrs(e.msg), "delivery", delivery, stepdef.LogStep, path[cp.Next-1])...)
 	res, err = runFrom(ctx, r.flow, entry, cp.Message, stepObs, hist, tap)
 	return res, err, true
 }

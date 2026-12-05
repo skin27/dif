@@ -1,11 +1,10 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -117,8 +116,8 @@ func TestHandlerRedeliveryPerHandler(t *testing.T) {
 }
 
 func TestHandlerRedeliveryLogsItsDelay(t *testing.T) {
-	var logged bytes.Buffer
-	ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
+	logger, logged := newLogCapture()
+	ctx := stepdef.WithLogger(context.Background(), logger)
 	var ran []string
 	h := handlerTo("1", &ran, always)
 	h.Redeliveries, h.RedeliveryDelay, h.Backoff = 2, time.Millisecond, 2
@@ -127,9 +126,9 @@ func TestHandlerRedeliveryLogsItsDelay(t *testing.T) {
 	if _, err := Run(ctx, handled(flaky{&calls, 5}, []*flowdef.ErrorHandler{h}, nil), message.New("-")); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"step x: redelivery 1 of 2 in 1ms after: flaky", "step x: redelivery 2 of 2 in 2ms after: flaky"} {
-		if !strings.Contains(logged.String(), want) {
-			t.Errorf("log = %q, want containing %q", logged.String(), want)
+	for i, delay := range []int{1, 2} {
+		if _, ok := logged.Find(slog.LevelWarn, "step failed, redelivering", "step", "x", "redelivery", i+1, "redeliveries", 2, "delay_ms", delay, "error", "flaky"); !ok {
+			t.Errorf("log = %q, want redelivery %d after %d ms", logged, i+1, delay)
 		}
 	}
 }

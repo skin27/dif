@@ -2,8 +2,7 @@ package api
 
 import (
 	"context"
-	"io"
-	"log"
+	"log/slog"
 	"testing"
 )
 
@@ -81,7 +80,7 @@ func TestControlFlow(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f, _ := start(t, writeDIL(t, "control", tt.steps), log.New(io.Discard, "", 0))
+			f, _ := start(t, writeDIL(t, "control", tt.steps), slog.New(slog.DiscardHandler))
 			m := f.NewMessage()
 			m[Body] = tt.body
 			reply, err := f.Request(context.Background(), m)

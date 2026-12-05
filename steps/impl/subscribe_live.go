@@ -2,7 +2,7 @@ package impl
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
@@ -35,6 +35,7 @@ type Taps struct {
 	listeners []*liveListener
 	dropped   atomic.Int64
 	logged    sync.Once
+	logger    *slog.Logger // nil: slog.Default()
 }
 
 type tapBucket struct {
@@ -105,7 +106,12 @@ func (t *Taps) Emit(f *flowdef.Flow, n *flowdef.Node, status string, link int, m
 		if !s.offer(subscriptionMessage(rec, "", "", false, false)) {
 			t.dropped.Add(1)
 			t.logged.Do(func() {
-				log.Printf("subscriptions: a live subscription of flow %s to %s is full (%d messages): messages are dropped for it; the count is droppedTaps in /status", s.flow, s.sub.Node(), cap(s.items))
+				logger := t.logger
+				if logger == nil {
+					logger = slog.Default()
+				}
+				logger.Warn("live subscription full, messages are dropped; the count is droppedTaps in /status",
+					stepdef.LogFlow, s.flow, "subscribed_to", s.sub.Node(), "capacity", cap(s.items))
 			})
 		}
 	}

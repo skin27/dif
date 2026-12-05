@@ -80,13 +80,16 @@ func TestErrorsCommand(t *testing.T) {
     -> simplevalidator(expression: "${body} !contains 'poison'") as check
 }
 `), 0o644))
+	// The registry of the default runtime lives as long as the process: a
+	// repeated run (-count) finds the records of the runs before it.
+	before := len(api.Errors("errshell", 0))
 	stdin, w := io.Pipe()
 	var stdout, stderr bytes.Buffer
 	done := make(chan int)
 	go func() { done <- Run(nil, stdin, &stdout, &stderr) }()
 	fmt.Fprintf(w, "run %s\nrequest errshell decline\nrequest errshell poison\n", path)
 	// The reply comes before the exchange ends; wait until both are recorded.
-	for deadline := time.Now().Add(10 * time.Second); len(api.Errors("errshell", 0)) < 2 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); len(api.Errors("errshell", 0)) < before+2 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 	}
 	fmt.Fprint(w, "errors errshell\nerrors errshell --last 1 --output json\nerrors nope\nerrors --last x\nhelp errors\nexit\n")
 	w.Close()
@@ -98,7 +101,7 @@ func TestErrorsCommand(t *testing.T) {
 		"\nTIME       FLOW       STEP     CLASS                 HANDLER   TRIES   OUTCOME   MESSAGE-ID\n",
 		"   errshell   charge   *errors.errorString   catch-1       3   handled   ",
 		"   errshell   check    *errors.errorString   -             1   failed    ",
-		"\n2 errors; use --output json",
+		fmt.Sprintf("\n%d errors; use --output json", before+2),
 	} {
 		if !strings.Contains(table, want) {
 			t.Errorf("errors = %q\nwant containing %q", table, want)

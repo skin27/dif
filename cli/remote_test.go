@@ -3,9 +3,12 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -68,23 +71,49 @@ func TestRemoteServiceCallIsBounded(t *testing.T) {
 }
 
 // TestRemoteServiceStopsReadingAtTheLimit checks that an oversized answer is
-// cut at the limit: the service cannot write all of it.
+// cut at the limit: call reads at most limit+1 bytes of the body, which an
+// io.LimitReader guarantees, of the 64 MiB the service offers, and fails.
+// What is measured is what the client read, not whether a write of the
+// service failed, which depends on the operating system.
 func TestRemoteServiceStopsReadingAtTheLimit(t *testing.T) {
-	const chunks = 1024 // of 64 KiB: 64 MiB in all
-	complete := make(chan bool, 1)
+	const (
+		chunks = 1024      // of 64 KiB: 64 MiB in all
+		limit  = 1 << 10   // what call may keep
+		bound  = limit + 1 // what call may read: the limit and one byte to see it is passed
+	)
+	stop := make(chan struct{})
+	handled := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handled)
+		rc := http.NewResponseController(w)
 		chunk := make([]byte, 64<<10)
 		for range chunks {
+			select {
+			case <-stop:
+				return
+			case <-r.Context().Done():
+				return
+			default:
+			}
+			// A write the client no longer reads returns at the deadline.
+			if err := rc.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+				return
+			}
 			if _, err := w.Write(chunk); err != nil {
-				complete <- false
 				return
 			}
 		}
-		complete <- true
 	}))
+	release := sync.OnceFunc(func() { close(stop) })
 	defer srv.Close()
+	defer release() // before Close, which waits for the handler
+
+	transport := &http.Transport{}
+	defer transport.CloseIdleConnections()
+	var read atomic.Int64
 	s := newRemoteService("service", 10*time.Second)
-	s.limit = 1 << 10
+	s.client.Transport = countingTransport{transport, &read}
+	s.limit = limit
 	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -92,9 +121,43 @@ func TestRemoteServiceStopsReadingAtTheLimit(t *testing.T) {
 	if _, _, err := s.call(req); err == nil || !strings.Contains(err.Error(), "larger than 1024 bytes") {
 		t.Fatalf("err = %v, want larger than 1024 bytes", err)
 	}
-	if <-complete {
-		t.Error("the whole answer was read; want it cut at the limit")
+	// It reads more than the limit, to see the answer is too large, and stops there.
+	if n := read.Load(); n <= limit || n > bound {
+		t.Errorf("call read %d bytes of the answer, want more than %d and at most %d: it must stop at the limit", n, limit, bound)
 	}
+	release()
+	select {
+	case <-handled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service's handler did not end within 10s after the client stopped reading")
+	}
+}
+
+// countingTransport counts in n the bytes read from the bodies of the
+// answers of rt.
+type countingTransport struct {
+	rt http.RoundTripper
+	n  *atomic.Int64
+}
+
+func (c countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := c.rt.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	res.Body = countingBody{res.Body, c.n}
+	return res, nil
+}
+
+type countingBody struct {
+	io.ReadCloser
+	n *atomic.Int64
+}
+
+func (b countingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.n.Add(int64(n))
+	return n, err
 }
 
 func TestNewRemoteServiceReadsAtMostTheSharedCap(t *testing.T) {

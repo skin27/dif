@@ -123,7 +123,7 @@ func reportStatus(err error) int {
 // an option.
 func (s *Service) logFlowCall(r *http.Request, action, id string, rep gateway.FlowReport, began time.Time) {
 	user, _ := gatewayUser(r)
-	s.logger.Info("gateway flow call", "action", action, "flow_id", logName(id), "user", logName(user.Name),
+	s.logger.Info("gateway flow call", "action", action, "flow", logName(id), "user", logName(user.Name),
 		"outcome", rep.Flow.Status, "duration_ms", time.Since(began).Milliseconds())
 }
 

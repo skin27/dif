@@ -73,7 +73,7 @@ func (r *Runner) stopProcessors(ctx context.Context, timeout time.Duration, dead
 		mu.Lock()
 		defer mu.Unlock()
 		if !abandoned {
-			logger.Printf("step %s did not stop cleanly: %v", step, err)
+			logger.Warn("step did not stop cleanly", stepdef.LogStep, step, stepdef.ErrorAttr(err))
 		}
 	}
 	for _, h := range hooks {
@@ -101,6 +101,6 @@ func (r *Runner) stopProcessors(ctx context.Context, timeout time.Duration, dead
 		mu.Lock()
 		abandoned = true
 		mu.Unlock()
-		logger.Printf("flow %s: processors did not stop within %s", r.flow.ID, timeout.Round(time.Millisecond))
+		logger.Warn("processors did not stop in time", stepdef.Millis("timeout_ms", timeout))
 	}
 }

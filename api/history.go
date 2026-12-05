@@ -2,7 +2,7 @@ package api
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,6 +12,7 @@ import (
 	"dif/internal/analytics"
 	"dif/internal/channels"
 	"dif/internal/history"
+	stepdef "dif/steps/definition"
 )
 
 // HistoryConfig is the history block of a ChannelConfig: it turns on the
@@ -63,7 +64,7 @@ var (
 
 // openHistory opens the history the configuration of c asks for; nil when it
 // asks for none.
-func openHistory(c *channels.Runtime) (*history.Writer, bool, error) {
+func openHistory(c *channels.Runtime, logger *slog.Logger) (*history.Writer, bool, error) {
 	cfg, dir, ok := c.History()
 	if !ok {
 		return nil, false, nil
@@ -76,7 +77,7 @@ func openHistory(c *channels.Runtime) (*history.Writer, bool, error) {
 		SyncEveryExchange: cfg.Sync == channels.HistorySyncExchange,
 		IndexKeys:         cfg.IndexKeys,
 		OnError: func(err error) {
-			log.Printf("message history: recording stopped, the flows go on without it: %v", err)
+			logger.Error("message history recording stopped, the flows go on without it", stepdef.ErrorAttr(err))
 		},
 	})
 	return w, cfg.Record == channels.HistoryRecordMarked, err

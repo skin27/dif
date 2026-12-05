@@ -263,6 +263,7 @@ func idOf(data []byte, err error) (string, error) {
 // logged and tried again; if moving a file fails, it is consumed again.
 type driveSource struct {
 	driveFolder
+	step          string // the id of the source, for its log
 	fileName      string // consume only files with this name; "" for all
 	moveTo        string
 	convertGSuite bool
@@ -270,13 +271,14 @@ type driveSource struct {
 	delay         time.Duration
 }
 
-func newDriveSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
+func newDriveSource(stepID string, p stepdef.Params) (stepdef.Processor, error) {
 	f, err := newDriveFolder(p)
 	if err != nil {
 		return nil, err
 	}
 	s := driveSource{
 		driveFolder:   f,
+		step:          stepID,
 		moveTo:        p["moveTo"].(string),
 		convertGSuite: p["gSuiteFiles"] == "Convert",
 		initialDelay:  time.Duration(p["initialDelay"].(int)) * time.Millisecond,
@@ -303,7 +305,7 @@ func (s driveSource) RunReady(ctx context.Context, emit stepdef.Emit, ready func
 			return nil
 		}
 		if err != nil {
-			stepdef.Logger(ctx).Printf("googledrive %s: %v", s.id, err)
+			stepdef.Logger(ctx).Warn("googledrive poll failed", stepdef.LogStep, s.step, "folder", s.id, stepdef.ErrorAttr(err))
 		}
 	}
 }

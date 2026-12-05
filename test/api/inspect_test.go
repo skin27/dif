@@ -5,8 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,7 +63,7 @@ func TestTemplatesLoadAndHelloRequest(t *testing.T) {
 				t.Fatalf("template does not load: %v", err)
 			}
 			if name == "hello" {
-				flow.SetLogger(log.New(io.Discard, "", 0))
+				flow.SetLogger(slog.New(slog.DiscardHandler))
 				if err := flow.Start(); err != nil {
 					t.Fatal(err)
 				}

@@ -274,7 +274,7 @@ func (f *fakeTap) emit(flow, step string, m message.Message) {
 
 func TestManagerLiveTapAndReplaceViews(t *testing.T) {
 	tap := &fakeTap{}
-	mgr := NewManager(nil, nil, tap, stubCompiler{})
+	mgr := NewManager(nil, nil, tap, stubCompiler{}, nil)
 	spec := sampleSpec(false)
 	spec.Start = flowimpl.ViewStartLatest
 	if _, err := mgr.Register(spec); err != nil {

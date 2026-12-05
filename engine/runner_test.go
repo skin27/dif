@@ -1,10 +1,9 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -356,24 +355,27 @@ func TestForceStopAbortsTakenMessage(t *testing.T) {
 type logs struct{}
 
 func (logs) Process(ctx context.Context, m message.Message) (message.Message, error) {
-	stepdef.Logger(ctx).Printf("processed %v", m[message.Body])
+	stepdef.Logger(ctx).Info("processed", "body", m[message.Body])
 	return m, nil
 }
 
+// TestSetLogger: the processors log to the logger of the flow, which adds
+// the flow id to their records.
 func TestSetLogger(t *testing.T) {
-	var buf bytes.Buffer
+	logger, logged := newLogCapture()
 	results := make(chan result, 1)
 	f := flow(nil)
+	f.ID = "logged"
 	f.Source.Next[0].Processor = logs{}
 	r := NewRunner(f, func(res *Result, err error) { results <- result{res, err} })
-	r.SetLogger(log.New(&buf, "", 0))
+	r.SetLogger(logger)
 
 	must(t, r.Start())
 	must(t, r.Send(message.New("a")))
 	next(t, results)
 	must(t, r.Stop())
-	if buf.String() != "processed a\n" {
-		t.Errorf("log = %q, want processed a", buf.String())
+	if got := logged.String(); got != "INFO processed flow=logged body=a\n" {
+		t.Errorf("log = %q, want processed a with the flow", got)
 	}
 }
 
@@ -421,15 +423,17 @@ type failingSource struct{}
 func (failingSource) Run(context.Context, stepdef.Emit) error { return errors.New("port in use") }
 
 func TestSourceErrorIsLogged(t *testing.T) {
-	var buf bytes.Buffer
-	r := NewRunner(flow(failingSource{}), nil)
-	r.SetLogger(log.New(&buf, "", 0))
+	logger, logged := newLogCapture()
+	f := flow(failingSource{})
+	f.ID = "failing"
+	r := NewRunner(f, nil)
+	r.SetLogger(logger)
 	must(t, r.Start())
 	must(t, r.Stop()) // waits for the source, which logged its error before ending
 	if err := r.Wait(); err == nil || err.Error() != "port in use" {
 		t.Errorf("Wait = %v, want the source's error", err)
 	}
-	if !strings.Contains(buf.String(), "source stopped: port in use") {
-		t.Errorf("log = %q, want the source error", buf.String())
+	if _, ok := logged.Find(slog.LevelError, "source stopped", "flow", "failing", "error", "port in use"); !ok {
+		t.Errorf("log = %q, want the source error at ERROR", logged)
 	}
 }

@@ -194,6 +194,15 @@ Service logs go to stdout as JSON by default (`--log-format=text` is available).
 No automatic result payload logging or local log files are enabled. Explicit
 `log`/`logger` steps still log what their flow options request. Runtime failures
 are logged per flow; individual message failures do not terminate the service.
+Every record is one object (or line) with a constant `msg` and fields: `flow`
+(the flow id) on everything about a flow, its own lines and those of its steps
+alike, `step`, `message_id`, `trace_id`, `error` (the error's text) and
+durations in milliseconds (`duration_ms`, `delay_ms`, `timeout_ms`). A redelivery
+is a WARN record `step failed, redelivering` with `flow`, `step`, `message_id`,
+`trace_id`, `error`, `redelivery`, `redeliveries` and `delay_ms`; a source that
+stops with an error is an ERROR record `source stopped`. Records hold no body,
+header value or secret. The flow field was `flow_id`, and the step field of
+`message failed` was `step_id`, before this version.
 Exit codes are 0 for orderly termination, 1 for startup/runtime/drain failure,
 and 2 for invalid arguments or service configuration.
 
@@ -311,7 +320,11 @@ across runs):
 - redeliveries of failing steps
 - the lines of the flow's `log` steps
 
-Read it with `log <flow>` or any other tool.
+A line is the time, the level unless it is INFO, a constant message and then
+the fields as `key=value` (`flow`, `step`, `message_id`, `trace_id`, `error`,
+…; the keys of a group such as the `log` step's `headers` prefixed with its
+name); a value with a space, a quote or `=` is quoted. Read it with
+`log <flow>` or any other tool.
 
 ```text
 $ go run ./cmd/dif
@@ -350,16 +363,16 @@ TOTAL           3        0       3
 
 > log timer
 following logs/timer.log; press Enter to stop
-2026/10/02 13:37:40.104371 flow timer loaded from testdata/timer.json
-2026/10/02 13:37:40.105789 flow timer started (loaded from testdata/timer.json)
-2026/10/02 13:37:45.106427 step timer-log: traceid=c98d… headers={metadata.step=timer-log, metadata.timestamp=…, metadata.trail=flow:timer source:timer-source action:timer-setbody action:timer-setheader sink:timer-log, source=timer} body=tick 1
-2026/10/02 13:37:45.106427 message 1: {"body":"tick 1",…} trail: source:timer-source -> action:timer-setbody -> action:timer-setheader -> sink:timer-log (0 ms)
-2026/10/02 13:37:50.107112 step timer-log: traceid=84cf… headers={metadata.step=timer-log, …, source=timer} body=tick 2
-2026/10/02 13:37:50.109383 message 2: {"body":"tick 2",…} trail: … (1 ms)
+2026/10/02 13:37:40.104371 flow loaded flow=timer from=testdata/timer.json
+2026/10/02 13:37:40.105789 flow state changed flow=timer state=started from=testdata/timer.json
+2026/10/02 13:37:45.106427 message flow=timer step=timer-log message_id=5b1e… trace_id=c98d… headers.metadata.step=timer-log headers.metadata.timestamp=… headers.metadata.trail="flow:timer source:timer-source action:timer-setbody action:timer-setheader sink:timer-log" headers.source=timer body="tick 1"
+2026/10/02 13:37:45.106427 message processed flow=timer seq=1 message="{\"body\":\"tick 1\",…}" trail="source:timer-source -> action:timer-setbody -> action:timer-setheader -> sink:timer-log" duration_ms=0
+2026/10/02 13:37:50.107112 message flow=timer step=timer-log message_id=0a7d… trace_id=84cf… headers.metadata.step=timer-log … headers.source=timer body="tick 2"
+2026/10/02 13:37:50.109383 message processed flow=timer seq=2 message="{\"body\":\"tick 2\",…}" trail="…" duration_ms=1
 
 stopped following logs/timer.log
 > log hello --lines 1
-2026/10/02 13:37:40.106536 message 1: {"body":"HELLO WORLD","greeting":"hello",…} trail: source:hello-source -> action:hello-action -> sink:hello-sink (0 ms)
+2026/10/02 13:37:40.106536 message processed flow=hello seq=1 message="{\"body\":\"HELLO WORLD\",\"greeting\":\"hello\",…}" trail="source:hello-source -> action:hello-action -> sink:hello-sink" duration_ms=0
 > stop timer --force
 flow timer stopped (forced)
 > pause helo
@@ -433,8 +446,10 @@ Started | Paused --Stop|ForceStop--> Stopped
   it runs with is cancelled, so the engine abandons it before its next step
   (and processors that honour the context stop at once). The message is reported
   as failed (`aborted by forced stop`) and may be lost.
-- Processors log to the flow's logger (`Runner.SetLogger`), which they get from
-  their context; the CLI points it at the flow's log file.
+- The flow and its processors log to the flow's `*slog.Logger`
+  (`Runner.SetLogger`, without one `slog.Default()`), which processors get from
+  their context; every record has the field `flow`, the flow id. The service
+  passes its own logger, the CLI one that writes the flow's log file.
 - A failing message is reported and the flow continues with the next one; see
   [Error handling](#error-handling) for retries and error routes.
 - A stopped flow can be started again. Starting a started flow, pausing a paused
@@ -789,8 +804,22 @@ Processor
   the error once the message has been processed.
 - Processors return errors to the engine and never retry; error handling
   (redelivery, error routes) is the engine's job. They honour `ctx`. A message the flow has taken completes even
-  when the flow is stopped meanwhile, unless the stop is forced. They log with
-  `stepdef.Logger(ctx)`, the flow's logger.
+  when the flow is stopped meanwhile, unless the stop is forced.
+- A processor logs with `stepdef.Logger(ctx)`, the flow's `*slog.Logger`
+  (`slog.Default()` when the context has none), a constant message with
+  attributes, never a message built with `fmt`:
+  `stepdef.Logger(ctx).Warn("poll failed", stepdef.LogStep, id, "host", host, stepdef.ErrorAttr(err))`.
+  The keys are fixed (constants in `steps/definition/log.go`): `flow` (the
+  runner adds it), `step`, `message_id` and `trace_id` (`stepdef.MessageAttrs(m)`
+  gives both), `error` (`stepdef.ErrorAttr(err)`, the error's text) and
+  durations in whole milliseconds under a key ending in `_ms`, such as
+  `duration_ms` (`stepdef.Millis`). WARN is a failure the runtime handles or
+  retries, ERROR one an operator has to act on (a source that stopped), INFO
+  normal progress. A body, a header value or a secret never goes into a log
+  record, nor into the text of an error a processor builds; only the steps
+  whose purpose is to log them (`log`, `logger`, `xsl:message`) write them, as
+  their flow asks. Attributes are built at the log call only, so nothing is
+  added per message when nothing is logged.
 - An error is transient unless the processor marks it with
   `stepdef.Permanent(err)`: the same message will fail the same way, so the
   engine does not redeliver it (`stepdef.IsPermanent` finds the mark through
@@ -1077,7 +1106,7 @@ the generated pages do not have.
 | `timer:<name>` | source | `period` ms (1000), `repeatCount` (0 or less = unlimited) | Emits the counter 1, 2, 3… as body every period |
 | `file:<dir>` | source | `fileName` (all files), `charset` utf-8, `autoCreate` (true), `recursive` (false), `delete` (false), `initialDelay` ms (1000), `delay` ms (500) | Polls the directory; body is the file content, header `file.name` its path relative to the directory, `Content-Type` by its extension (`.json`, `.xml`, `.csv`, `.txt`, `.zip`). Consumed files are deleted or moved to `<dir>/.done`. Names starting with a dot are skipped |
 | `file:<dir>` | sink | `fileName` (header `file.name`, else the trace id), `charset` utf-8, `autoCreate` (true), `fileExist` Override\|Append\|Fail\|Ignore (Override) | Writes the body to the file |
-| `log` | action | `showHeaders` (false), `showBody` (false), `showException` (no effect yet) | Logs `step <id>: traceid=… headers={…} body=…` to the flow's log. The values of credential headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-Csrf-Token`, `X-Xsrf-Token`, in any case) are shown as `***`; their names stay |
+| `log` | action | `showHeaders` (false), `showBody` (false), `showException` (no effect yet) | Writes one INFO record `message` to the flow's log with `step`, `message_id` and `trace_id`, the group `headers` with `showHeaders` and `body` with `showBody`. The values of credential headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-Csrf-Token`, `X-Xsrf-Token`, in any case) are shown as `***`; their names stay |
 | `setbody` | action | `language` constant\|simple (constant), `expression` ("") | Sets the body |
 | `setheader` | action | `name` (required), `language` constant\|simple (simple), `value` ("") | Sets one header; not `body` or `metadata.*` |
 | `passthrough` | action | – | Passes the message on unchanged |
@@ -1122,12 +1151,12 @@ the generated pages do not have.
 | `setbodybyheader` | action | `headerName` (required) | Replaces the body with the header's value, as it is (empty if not set) |
 | `setheaderbybody` | action | `headerName` (required; not `body` or `metadata.*`) | Sets the header to the body, as it is |
 | `delay` | action | `milliseconds` (5000) | Holds the message, then passes it on; a forced stop does not wait |
-| `logger` | action | `loggingLevel` TRACE\|DEBUG\|INFO\|WARN\|ERROR\|OFF (INFO), `language` constant\|simple (simple), `expression` (`${body}`) | Writes `step <id>: <level> <text>` to the flow's log (nothing with OFF) and passes the message on |
+| `logger` | action | `loggingLevel` TRACE\|DEBUG\|INFO\|WARN\|ERROR\|OFF (INFO), `language` constant\|simple (simple), `expression` (`${body}`) | Writes a record `logger` with `step`, `text` (the expression's value), `message_id` and `trace_id` to the flow's log at the level (TRACE is below DEBUG; a log that leaves out the level leaves out the record; nothing with OFF) and passes the message on |
 | `simplevalidator` | action | `expression` (required: a simple condition) | Passes the message on when the condition holds, else fails it with `validation failed: <condition>` |
 | `guard` | action | `language` simple\|xpath\|jsonpath (simple), `expression` (required), `message` (""), `interceptor` (""), `targetStep` ("") | Passes the message on when the condition holds, else fails with `*definition.GuardError` |
 | `wastebin` | action or sink | – | Drops the message: the steps after it never get it |
 | `jsonvalidator:ref:<resource>` | action | – (the schema is the DIL resource) | Validates a JSON body against the JSON Schema in `dil.core.resources`, as `validate` does |
-| `xslt:ref:<resource>` | action | – (the stylesheet is the DIL resource), `path` (a stylesheet file instead, read when the flow is built) | Transforms an XML body with an XSLT 2.0/3.0 stylesheet (1.0 stylesheets run too, as a literal `html xsl:version="1.0"` stylesheet does), by `github.com/knroy/go-xml`. The headers of the message that are text, numbers or booleans are the values of the top-level `xsl:param` of the same name, as in Camel. `xsl:include`, `xsl:import`, `document()` and `unparsed-text()` are closed. The output follows Saxon where go-xml follows the specification: indented by three spaces, and `<!DOCTYPE HTML>` before an `html` result without `version` or `html-version`. A stylesheet that does not compile fails the build; a body that is no XML, or `xsl:message terminate="yes"`, fails the message; `xsl:message` goes to the flow's log |
+| `xslt:ref:<resource>` | action | – (the stylesheet is the DIL resource), `path` (a stylesheet file instead, read when the flow is built) | Transforms an XML body with an XSLT 2.0/3.0 stylesheet (1.0 stylesheets run too, as a literal `html xsl:version="1.0"` stylesheet does), by `github.com/knroy/go-xml`. The headers of the message that are text, numbers or booleans are the values of the top-level `xsl:param` of the same name, as in Camel. `xsl:include`, `xsl:import`, `document()` and `unparsed-text()` are closed. The output follows Saxon where go-xml follows the specification: indented by three spaces, and `<!DOCTYPE HTML>` before an `html` result without `version` or `html-version`. A stylesheet that does not compile fails the build; a body that is no XML, or `xsl:message terminate="yes"`, fails the message; `xsl:message` goes to the flow's log, as an INFO record `xsl:message` with `step` and `text` |
 | `velocity:ref:<resource>` | action | – (the template is the DIL resource), `path` (a template file instead, read when the flow is built) | Replaces the body with the result of a Velocity template, as Camel's velocity component does. DIF has its own interpreter for a subset of the language: `##`, `#* *#` and `#[[ ]]#`; the references `$x`, `${x}`, `$!x` with `.property`, `[index]` and the methods `length size isEmpty trim toUpperCase toLowerCase toString equals equalsIgnoreCase startsWith endsWith indexOf replace substring contains get containsKey keySet values`; `#set($x = expression)`; `#if`, `#elseif`, `#else`; `#foreach($x in list)` with `$foreach.index\|count\|hasNext\|first\|last` and `$velocityCount`; expressions with strings (`"..."` expand references, `'...'` do not), numbers, lists `[a, b]`, ranges `[1..3]`, `! * / % + - < <= > >= == != && \|\|`. `#macro`, `#parse`, `#include`, `#define`, `#evaluate`, `#break`, `#stop` and any other method fail the build, naming the line. Variables: `$body` (text), `$headers` (the headers; names are not told apart by case, as in Camel), `$in` and `$request` (both `body` and `headers`). A reference without a value is written as it stands, as in Velocity; a line with only a directive leaves no line behind; the result is limited to 64 MB |
 | `schematron:ref:<resource>` | action | – (the schema is the DIL resource), `path` (a schema file instead, read when the flow is built) | Checks an XML body against ISO Schematron rules, as Camel's schematron component does. The body goes on unchanged; the header `CamelSchematronValidationStatus` is `SUCCESS`, or `FAILED` when an assert does not hold, and `CamelSchematronValidationReport` holds the report in SVRL (failed asserts and successful reports with their location and text). A body that is not XML fails the message. The tests and contexts are XPath 2.0 (`xs:` is predeclared, `ns` declares other prefixes). Supported: `ns`, `let` (schema, pattern and rule), `pattern`, `rule` (a node fires only the first matching rule of a pattern), `assert`, `report`, `value-of` and `name` in the text. A report that holds is no failure. Abstract patterns and rules (`is-a`, `extends`), `include` and phases fail the build |
 | `xmlvalidator:ref:<resource>` | action | – (the schema is the DIL resource), `path` (a schema file instead, read when the flow is built) | Validates an XML body against an XML Schema (1.0 and 1.1, by `github.com/knroy/go-xml`). A valid message passes on unchanged. As on the platform an invalid one does not fail: its body becomes `org.apache.camel.processor.validation.SchemaValidationException: Validation failed with N errors:` and one line per problem (code, path, line and column), so that a router after the step can test the body for `SchemaValidationException`. A body that is no XML is invalid too. `xs:import` and `xs:include` are closed. A schema that does not load fails the build (a type written without a prefix that names nothing is only found when a message is validated) |
@@ -2036,7 +2065,7 @@ flow replay-orders(resume: true) {
 ```
 
 ```text
-level=INFO msg="message 0c2b6bf32dc47888481dd3771680b698: delivery 2 resumes after step charge" flow_id=replay-orders
+level=INFO msg="delivery resumes after a step" flow=replay-orders message_id=0c2b6bf32dc47888481dd3771680b698 trace_id=5f0e8c1d9a7b4e2f8c3d6a1b0e9f7c2d delivery=2 step=charge
 ```
 
 The checkpoint is the message history: the flow has to be recorded (a service

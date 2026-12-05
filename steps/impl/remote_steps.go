@@ -401,6 +401,7 @@ func stampOf(e remoteEntry) remoteStamp { return remoteStamp{e.size, e.modTime.U
 // remoteSource polls a remote directory.
 type remoteSource struct {
 	remoteFiles
+	step                string // the id of the source, for its log
 	t                   *remoteTarget
 	moveFailed          string
 	max                 int // files per poll; 0 for all
@@ -413,7 +414,7 @@ type remoteSource struct {
 }
 
 func newRemoteSource(proto remoteProtocol) func(string, stepdef.Params) (stepdef.Processor, error) {
-	return func(_ string, p stepdef.Params) (stepdef.Processor, error) {
+	return func(stepID string, p stepdef.Params) (stepdef.Processor, error) {
 		t, err := newRemoteTarget(proto, p, false)
 		if err != nil {
 			return nil, err
@@ -423,6 +424,7 @@ func newRemoteSource(proto remoteProtocol) func(string, stepdef.Params) (stepdef
 			return nil, err
 		}
 		s := &remoteSource{
+			step:         stepID,
 			remoteFiles:  files,
 			t:            t,
 			moveFailed:   rawOpt(p, "moveFailed"),
@@ -482,7 +484,7 @@ func (s *remoteSource) run(ctx context.Context, ready func(), deliver func(messa
 			return nil
 		}
 		if err != nil {
-			stepdef.Logger(ctx).Printf("%s %s: %v", s.t.scheme, s.t.host, err)
+			stepdef.Logger(ctx).Warn("poll failed", stepdef.LogStep, s.step, "protocol", s.t.scheme, "host", s.t.host, stepdef.ErrorAttr(err))
 		}
 	}
 }
@@ -528,7 +530,7 @@ func (s *remoteSource) poll(ctx context.Context, deliver func(message.Message) (
 		}
 		if err := s.finish(ctx, f.remoteEntry, outcome); err != nil {
 			s.stuck[f.rel] = stampOf(f.remoteEntry)
-			stepdef.Logger(ctx).Printf("%s %s: %s: consumed, but not moved or deleted, so it is not consumed again until it changes: %v", s.t.scheme, s.t.host, f.rel, err)
+			stepdef.Logger(ctx).Error("file consumed, but not moved or deleted; it is not consumed again until it changes", stepdef.LogStep, s.step, "protocol", s.t.scheme, "host", s.t.host, "file", f.rel, stepdef.ErrorAttr(err))
 		}
 	}
 	return false, nil

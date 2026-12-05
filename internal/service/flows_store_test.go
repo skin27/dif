@@ -248,7 +248,7 @@ func TestRestoreReportsBadFlowAndStartsOthers(t *testing.T) {
 			t.Fatalf("failure %d: %+v, want %+v", i, got, want)
 		}
 	}
-	if out := logs.String(); !strings.Contains(out, `"flow_id":"broken","stage":"resolve"`) || !strings.Contains(out, `"restored":1,"failed":3`) {
+	if out := logs.String(); !strings.Contains(out, `"flow":"broken","stage":"resolve"`) || !strings.Contains(out, `"restored":1,"failed":3`) {
 		t.Fatalf("logs:\n%s", out)
 	}
 	// What did not come back stays stored.

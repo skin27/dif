@@ -3,7 +3,8 @@ package impl
 import (
 	"bytes"
 	"context"
-	"log"
+	"encoding/json"
+	"log/slog"
 	"maps"
 	"reflect"
 	"strings"
@@ -13,63 +14,88 @@ import (
 	stepdef "dif/steps/definition"
 )
 
+// logRecords runs the log step with opts on m under a JSON logger and
+// returns the records it wrote, decoded, and the output as it was.
+func logRecords(t *testing.T, opts map[string]any, m message.Message) ([]map[string]any, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	ctx := stepdef.WithLogger(context.Background(), slog.New(slog.NewJSONHandler(&buf, nil)))
+	p := mustProcessor(t, stepdef.Action, "log", opts).(stepdef.ActionProcessor)
+	out, err := p.Process(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out, m) {
+		t.Errorf("message = %v, want it passed on", out)
+	}
+	var recs []map[string]any
+	dec := json.NewDecoder(bytes.NewReader(buf.Bytes()))
+	for dec.More() {
+		var r map[string]any
+		if err := dec.Decode(&r); err != nil {
+			t.Fatalf("record %q: %v", buf.String(), err)
+		}
+		recs = append(recs, r)
+	}
+	return recs, buf.String()
+}
+
 func TestLog(t *testing.T) {
+	headers := map[string]any{"greeting": "hello", "metadata.timestamp": "now", "n": "42"}
 	tests := []struct {
-		name      string
-		opts      map[string]any
-		want, not []string
+		name    string
+		opts    map[string]any
+		headers any // nil: no headers attribute
+		body    any // nil: no body attribute
 	}{
-		{"defaults", nil,
-			[]string{"step test-step: traceid=abc\n"}, []string{"headers=", "body="}},
-		{"headers", map[string]any{"showHeaders": true},
-			[]string{"traceid=abc headers={greeting=hello, metadata.timestamp=now, n=42}\n"}, []string{"body="}},
-		{"body", map[string]any{"showBody": "true"},
-			[]string{"traceid=abc body=hi\n"}, []string{"headers="}},
-		{"both", map[string]any{"showHeaders": true, "showBody": true, "showException": true},
-			[]string{"headers={greeting=hello, metadata.timestamp=now, n=42} body=hi\n"}, nil},
+		{"defaults", nil, nil, nil},
+		{"headers", map[string]any{"showHeaders": true}, headers, nil},
+		{"body", map[string]any{"showBody": "true"}, nil, "hi"},
+		{"both", map[string]any{"showHeaders": true, "showBody": true, "showException": true}, headers, "hi"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			buf := captureLog(t)
 			in := message.Message{message.TraceID: "abc", message.Timestamp: "now", message.Body: "hi", message.OriginalBody: "hi", "greeting": "hello", "n": 42}
 			want := maps.Clone(in)
-
-			out := process(t, "log", tt.opts, in)
-
-			if !reflect.DeepEqual(out, want) {
-				t.Errorf("message = %v, want it unchanged: %v", out, want)
+			recs, out := logRecords(t, tt.opts, in)
+			if !reflect.DeepEqual(in, want) {
+				t.Errorf("message = %v, want it unchanged: %v", in, want)
 			}
-			for _, w := range tt.want {
-				if !strings.Contains(buf.String(), w) {
-					t.Errorf("log = %q, want containing %q", buf, w)
-				}
+			if len(recs) != 1 {
+				t.Fatalf("records = %q, want one", out)
 			}
-			for _, n := range tt.not {
-				if strings.Contains(buf.String(), n) {
-					t.Errorf("log = %q, want not containing %q", buf, n)
-				}
+			r := recs[0]
+			if r["level"] != "INFO" || r["msg"] != "message" || r["step"] != "test-step" || r["trace_id"] != "abc" {
+				t.Errorf("record = %v, want INFO message of step test-step with trace_id abc", r)
+			}
+			if !reflect.DeepEqual(r["headers"], tt.headers) {
+				t.Errorf("headers = %v, want %v", r["headers"], tt.headers)
+			}
+			if !reflect.DeepEqual(r["body"], tt.body) {
+				t.Errorf("body = %v, want %v", r["body"], tt.body)
 			}
 		})
 	}
 }
 
-// TestLogMasksCredentials checks that showHeaders shows the names of
+// TestLogMasksCredentials: with showHeaders the log step shows the names of
 // credential headers but not their values, nor the inbound record that
 // repeats them.
 func TestLogMasksCredentials(t *testing.T) {
-	buf := captureLog(t)
 	in := message.Message{message.TraceID: "abc", message.Body: "hi", "Authorization": "Bearer s3cret", "cookie": "session=s3cret",
 		"Set-Cookie": "id=s3cret", "Proxy-Authorization": "Basic s3cret", "X-Api-Key": "s3cret", "X-Request-Id": "req-1"}
 	in.RecordInbound()
-	process(t, "log", map[string]any{"showHeaders": true}, in)
-	got := buf.String()
-	if strings.Contains(got, "s3cret") || strings.Contains(got, message.Inbound) {
-		t.Errorf("log = %q, shows a credential", got)
+	recs, out := logRecords(t, map[string]any{"showHeaders": true}, in)
+	if strings.Contains(out, "s3cret") || strings.Contains(out, message.Inbound) {
+		t.Errorf("log = %q, shows a credential", out)
 	}
-	for _, w := range []string{"Authorization=***", "cookie=***", "Set-Cookie=***", "Proxy-Authorization=***", "X-Api-Key=***", "X-Request-Id=req-1"} {
-		if !strings.Contains(got, w) {
-			t.Errorf("log = %q, want containing %q", got, w)
-		}
+	if len(recs) != 1 {
+		t.Fatalf("records = %q, want one", out)
+	}
+	got, _ := recs[0]["headers"].(map[string]any)
+	want := map[string]any{"Authorization": "***", "cookie": "***", "Set-Cookie": "***", "Proxy-Authorization": "***", "X-Api-Key": "***", "X-Request-Id": "req-1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("headers = %v, want %v", got, want)
 	}
 }
 
@@ -81,16 +107,16 @@ func TestLogInvalid(t *testing.T) {
 func TestLogUsesFlowLogger(t *testing.T) {
 	global := captureLog(t)
 	var flow bytes.Buffer
-	ctx := stepdef.WithLogger(context.Background(), log.New(&flow, "", 0))
+	ctx := stepdef.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&flow, &slog.HandlerOptions{ReplaceAttr: dropTime})))
 
 	p := mustProcessor(t, stepdef.Action, "log", map[string]any{"showBody": true}).(stepdef.ActionProcessor)
 	if _, err := p.Process(ctx, message.Message{message.TraceID: "abc", message.Body: "hi"}); err != nil {
 		t.Fatal(err)
 	}
-	if flow.String() != "step test-step: traceid=abc body=hi\n" {
-		t.Errorf("flow log = %q", flow.String())
+	if want := "level=INFO msg=message step=test-step trace_id=abc body=hi\n"; flow.String() != want {
+		t.Errorf("flow log = %q, want %q", flow.String(), want)
 	}
 	if global.Len() != 0 {
-		t.Errorf("standard log = %q, want nothing", global.String())
+		t.Errorf("default log = %q, want nothing", global.String())
 	}
 }

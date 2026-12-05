@@ -141,7 +141,7 @@ func TestServiceGuardsDynamicTargets(t *testing.T) {
 		hits  int64
 		log   string
 	}{
-		{"127.0.0.1:1", 0, `"step_id":"call"`},
+		{"127.0.0.1:1", 0, `"step":"call"`},
 		{srv.Listener.Addr().String(), 1, `"msg":"source completed"`},
 	} {
 		hits.Store(0)

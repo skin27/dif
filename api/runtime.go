@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -66,11 +67,15 @@ func NewRuntime(config ChannelConfig) (*Runtime, error) {
 	}
 	// The history comes after the channels: their lock on the directory is
 	// what makes this runtime its only writer.
-	w, marked, err := openHistory(r.Runtime)
+	logger := config.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	w, marked, err := openHistory(r.Runtime, logger)
 	if err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
-	rt := &Runtime{channels: r, events: newEventObserver(r), errors: engine.NewErrorRegistry(0), history: w, historyMarked: marked, started: started}
+	rt := &Runtime{channels: r, events: newEventObserver(r, logger), errors: engine.NewErrorRegistry(0), history: w, historyMarked: marked, started: started}
 	var nl stepdef.NodeLog
 	if w != nil {
 		// What the subscriptions and history-backed views read.
@@ -78,7 +83,7 @@ func NewRuntime(config ChannelConfig) (*Runtime, error) {
 		r.SetNodeLog(nl)
 		rt.startAnalytics()
 	}
-	vm := views.NewManager(r.Runtime, nl, r.Taps(), simpleViewCompiler{})
+	vm := views.NewManager(r.Runtime, nl, r.Taps(), simpleViewCompiler{}, logger)
 	r.SetViews(vm)
 	rt.views = vm
 	return rt, nil

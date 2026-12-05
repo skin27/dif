@@ -175,7 +175,7 @@ func (s *Service) serveReplay(w http.ResponseWriter, r *http.Request, token stri
 // never the token.
 func replayLogAttrs(r *http.Request, req api.ReplayRequest) []any {
 	attrs := []any{"remote", r.RemoteAddr, "dry_run", req.DryRun}
-	for _, f := range [][2]string{{"flow_id", req.Flow}, {"message_id", req.MessageID}, {"status", req.Status}, {"step", req.Step},
+	for _, f := range [][2]string{{"flow", req.Flow}, {"message_id", req.MessageID}, {"status", req.Status}, {"step", req.Step},
 		{"from", req.From}, {"state", req.State}} {
 		if f[1] != "" {
 			attrs = append(attrs, f[0], f[1])

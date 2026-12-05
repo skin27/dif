@@ -110,7 +110,7 @@ func (r enrichRouter) Gather(ctx context.Context, m message.Message, outcomes []
 		if r.failOnEnrichError {
 			return nil, o.Err
 		}
-		stepdef.Logger(ctx).Printf("step %s: enrichment failed, the message continues without it: %v", r.id, o.Err)
+		stepdef.Logger(ctx).Warn("enrichment failed, the message continues without it", append([]any{stepdef.LogStep, r.id, stepdef.ErrorAttr(o.Err)}, stepdef.MessageAttrs(m)...)...)
 		return []stepdef.Route{{Next: r.main, Message: m}}, nil
 	}
 	merged, err := r.merge(ctx, m, o.Message)

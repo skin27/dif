@@ -2,11 +2,13 @@ package cli
 
 import (
 	"bytes"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"dif/api"
 )
 
 // logDir is the directory holding the flows' log files, <logDir>/<flow id>.log.
@@ -16,7 +18,7 @@ var logDir = "logs"
 // log is followed, passed to the follower too.
 type flowLog struct {
 	path   string
-	logger *log.Logger // writes timestamped lines to the log
+	logger *slog.Logger // writes a timestamped line per record to the log (lineHandler)
 
 	mu     sync.Mutex
 	file   *os.File
@@ -35,8 +37,17 @@ func openFlowLog(id string) (*flowLog, error) {
 		return nil, err
 	}
 	l := &flowLog{path: path, file: f}
-	l.logger = log.New(l, "", log.LstdFlags|log.Lmicroseconds)
+	l.logger = slog.New(newLineHandler(l))
 	return l, nil
+}
+
+// stateChanged logs that flow id is in state now; forced is a forced stop.
+func (l *flowLog) stateChanged(id string, state api.State, forced bool, attrs ...any) {
+	attrs = append([]any{"flow", id, "state", string(state)}, attrs...)
+	if forced {
+		attrs = append(attrs, "forced", true)
+	}
+	l.logger.Info("flow state changed", attrs...)
 }
 
 // Write appends one log line; the logger calls it once per line.

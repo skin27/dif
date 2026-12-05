@@ -155,7 +155,7 @@ func (s *Service) serveResetFlowStats(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("flowId")
 	err := s.installed().ResetStats(id)
 	user, _ := gatewayUser(r)
-	s.logger.Info("gateway stats reset", "flow_id", logName(id), "user", logName(user.Name), "installed", err == nil)
+	s.logger.Info("gateway stats reset", "flow", logName(id), "user", logName(user.Name), "installed", err == nil)
 	gateway.Write(w, r.Header.Get("Accept"), http.StatusOK, "/integration/flow/{flowId}/stats/reset", "success")
 }
 
