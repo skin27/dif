@@ -73,6 +73,7 @@ type Runner struct {
 	checkpointer atomic.Pointer[checkpointerRef] // knows how far a redelivered message got; nil: it starts again
 
 	stopTimeout time.Duration // bounds the stop hooks of the processors when a run ends; see stopProcessors
+	stopBy      time.Time     // the earliest deadline a StopContext gave the current run; zero: none
 }
 
 // NewRunner returns a Stopped runner for f. Messages come from the source
@@ -204,6 +205,7 @@ func (r *Runner) start(wait context.Context, strict bool) error {
 	done := make(chan struct{})
 	r.state, r.ctx, r.cancel, r.abort, r.done, r.err, r.since = Started, ctx, cancel, abort, done, nil, time.Now()
 	r.sourceCancel, r.sourceDone, r.sourceErr, r.sourceState, r.accepting = sourceCancel, make(chan struct{}), nil, "starting", true
+	r.stopBy = time.Time{}
 	r.sourceFailed = make(chan struct{})
 	var failureOnce sync.Once
 	sourceCtx = stepdef.WithSourceFailureReporter(sourceCtx, func(err error) {
@@ -288,12 +290,17 @@ func (r *Runner) SourceError() error {
 }
 
 // StopContext bounds the wait for graceful completion. On timeout it requests
-// forced cancellation and returns even if a custom processor ignores it.
+// forced cancellation and returns even if a custom processor ignores it; the
+// run then ends in the background once that processor returns. The stop hooks
+// of the processors get ctx's deadline when it comes before their own bound.
 func (r *Runner) StopContext(ctx context.Context) error {
 	r.mu.Lock()
 	if r.state == Stopped {
 		r.mu.Unlock()
 		return nil
+	}
+	if d, ok := ctx.Deadline(); ok && (r.stopBy.IsZero() || d.Before(r.stopBy)) {
+		r.stopBy = d
 	}
 	r.accepting = false
 	r.cancel()
@@ -657,7 +664,10 @@ func (r *Runner) loop(ctx, sourceCtx, msgCtx context.Context, done, ready chan s
 
 	// Nothing of the run uses the processors any more: let them release what
 	// they keep between messages.
-	r.stopProcessors(ctx, r.stopTimeout)
+	r.mu.Lock()
+	stopBy := r.stopBy
+	r.mu.Unlock()
+	r.stopProcessors(ctx, r.stopTimeout, stopBy)
 
 	r.mu.Lock()
 	r.state, r.err, r.resume, r.since = Stopped, err, nil, time.Time{}

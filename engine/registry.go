@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -159,7 +160,9 @@ func (e *Engine) ListFlows(state State) []FlowStatus {
 }
 
 // Shutdown stops every running flow, waits until they have finished and
-// returns the errors of their sources.
+// returns the errors of their sources. It is unbounded: a step that ignores
+// its context keeps it waiting for ever. A host with a deadline uses
+// ShutdownContext.
 func (e *Engine) Shutdown() error {
 	var errs []error
 	for _, r := range e.runners() {
@@ -170,6 +173,30 @@ func (e *Engine) Shutdown() error {
 			errs = append(errs, fmt.Errorf("flow %s: %w", r.ID(), err))
 		}
 	}
+	return errors.Join(errs...)
+}
+
+// ShutdownContext stops every running flow at the same time, each with
+// Runner.StopContext, and waits until they have finished or ctx is done. It
+// returns the errors of their sources and, for a flow that did not stop in
+// time, ctx's error, each with the flow's id. Such a flow is cancelled and
+// ends in the background once the step that holds it returns; ShutdownContext
+// itself leaves no goroutine behind.
+func (e *Engine) ShutdownContext(ctx context.Context) error {
+	rs := e.runners()
+	sort.Slice(rs, func(i, j int) bool { return rs[i].ID() < rs[j].ID() })
+	errs := make([]error, len(rs))
+	var wg sync.WaitGroup
+	for i, r := range rs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := r.StopContext(ctx); err != nil {
+				errs[i] = fmt.Errorf("flow %s: %w", r.ID(), err)
+			}
+		}()
+	}
+	wg.Wait()
 	return errors.Join(errs...)
 }
 

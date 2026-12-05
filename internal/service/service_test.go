@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -310,8 +311,30 @@ func TestMonitoringAndMissingConsumer(t *testing.T) {
 }
 
 func TestStartupDeadlineIncludesProcessorConstruction(t *testing.T) {
+	// The startup deadline also covers resolving and loading the flow file,
+	// which under load can take longer than a short deadline: then the
+	// constructor is never reached and the attempt proves nothing. Each such
+	// attempt is repeated with twice the deadline, so the outcome does not
+	// depend on how fast the machine is.
+	for timeout := 100 * time.Millisecond; timeout <= 30*time.Second; timeout *= 2 {
+		if startupDeadlineDuringConstruction(t, timeout) {
+			return
+		}
+	}
+	t.Fatal("the startup deadline always passed before the constructor started")
+}
+
+// startupDeadlineDuringConstruction starts a service whose only source has a
+// constructor that blocks until released, with a startup deadline of timeout.
+// It reports false when the deadline passed before the constructor started;
+// else it checks that startup failed with the deadline while the constructor
+// ran, and that nothing partial was published.
+func startupDeadlineDuringConstruction(t *testing.T, timeout time.Duration) bool {
+	t.Helper()
 	dir := t.TempDir()
 	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(release) }) // a constructor started late returns too
 	name := fmt.Sprintf("slowconstructor%d", processorID.Add(1))
 	if err := api.RegisterStep(stepdef.Definition{Name: name, Kind: stepdef.Source, Schema: []byte(`{"type":"object"}`), New: func(string, stepdef.Params) (stepdef.Processor, error) {
 		close(entered)
@@ -322,22 +345,37 @@ func TestStartupDeadlineIncludesProcessorConstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFlow(t, dir, "slow.json", "slow", name, nil, nil)
-	s := New(options(t, "--dir", dir, "--startup-timeout=100ms", "--shutdown-timeout=100ms"), io.Discard)
+	s := New(options(t, "--dir", dir, "--startup-timeout="+timeout.String(), "--shutdown-timeout=100ms"), io.Discard)
 	_, done := startService(t, s)
+	var err error
 	select {
 	case <-entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("constructor did not start")
+		err = finish(t, done) // the constructor holds startup until the deadline
+	case err = <-done:
+		select {
+		case <-entered: // it started just as the deadline passed
+		default:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("startup before the constructor: %v", err)
+			}
+			return false
+		}
 	}
-	if err := finish(t, done); !errors.Is(err, context.DeadlineExceeded) {
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("startup: %v", err)
 	}
-	close(release)
+	select {
+	case <-finished:
+		t.Fatal("startup waited for the constructor")
+	default:
+	}
+	once.Do(func() { close(release) })
 	<-finished
 	_, started, _, flows := s.snapshot()
 	if started || len(flows) != 0 {
 		t.Fatal("partial preparation published")
 	}
+	return true
 }
 
 type failingCleanupSource struct{ fail <-chan struct{} }

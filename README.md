@@ -485,7 +485,10 @@ Engine ── flow id → Runner
   intake while in-flight messages finish; `Stop` drains accepted messages and
   joins all workers before stopping; `ForceStop` cancels in-flight message
   contexts immediately.
-- `Shutdown` stops every flow and waits until all have finished.
+- `Shutdown` stops every flow and waits until all have finished, however long
+  that takes. `ShutdownContext(ctx)` stops them all at once and returns when
+  ctx is done, naming the flows that did not stop in time; the shell exits
+  that way after at most 25 seconds.
 - The startup time is when the current run began: pausing and starting again
   keeps it, stopping clears it (`-` in `list`).
 - Every flow counts its completed and failed messages (a message the error
@@ -889,7 +892,9 @@ does not validate (`validate`). The error handler is chosen and its error route
 runs at once, with the same headers as after the last redelivery, and the log
 says `step x: failed permanently, not redelivered: <error>`. Every other
 failure, such as a timeout, a connection that fails or an error status, is
-redelivered as the handler says.
+redelivered as the handler says. A durable queue does not deliver a message
+that failed permanently again either; see
+[Durable channels and backpressure](#durable-channels-and-backpressure).
 
 A failure on a branch of a router goes to the error route with that branch's
 message; a detached route (wire tap) never does. A forced stop never takes the
@@ -1530,7 +1535,9 @@ not acknowledge early. A successful error route is terminal success. Unhandled
 errors redeliver the original stored message after the retry delay, preserving
 identity. Each delivery also gets the flow's existing step retries. Exhausted
 deliveries move atomically to the durable dead-letter queue, preserving the body
-and adding `error.message` and `error.queue`. An unspecified dead-letter queue
+and adding `error.message` and `error.queue`. A [permanent failure](#error-handling)
+is not delivered again: it moves to the dead-letter queue (or is parked) at its
+first failure, as if its deliveries were used up. An unspecified dead-letter queue
 defaults to `<queue>.DLQ` and is created automatically. An automatically created
 DLQ parks messages if its own consumer exhausts five attempts, preventing endless
 dead-letter chains. Parked records remain stored and visible in monitoring. With a

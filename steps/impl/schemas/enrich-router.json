@@ -7,7 +7,7 @@
 	"properties": {
 		"enrichType": {
 			"title": "Enrich type",
-			"description": "How the enrichment is merged: override (replaces the message), xml (appends root element), json (merges object members), zip (adds enrichment as a ZIP entry) or attachment (stores enrichment as a message attachment)",
+			"description": "How the enrichment is merged: override (replaces the message), xml (appends root element), json (merges object members), zip (adds enrichment as a ZIP entry; an entry of a ZIP body may expand to at most 32 MiB) or attachment (stores enrichment as a message attachment)",
 			"type": "string",
 			"enum": ["override", "xml", "json", "zip", "attachment"],
 			"default": "xml"

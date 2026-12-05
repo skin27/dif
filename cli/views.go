@@ -214,19 +214,12 @@ func runRemoteView(opt viewOptions, token string, stdout, stderr io.Writer) int 
 		endpoint = u
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return fail(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fail(err)
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+	res, body, err := newRemoteService(opt.address, 30*time.Second).call(req)
 	if err != nil {
 		return fail(err)
 	}

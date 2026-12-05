@@ -525,18 +525,51 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 
 	<-quit
 	running := eng.ListFlows("")
-	srcErr := eng.Shutdown()
-	if srcErr != nil {
-		con.fail("%v", srcErr)
+	srcErrs, late := shutdownFlows(eng, shellShutdownTimeout)
+	for _, err := range srcErrs {
+		con.fail("%v", err)
+	}
+	if len(late) > 0 {
+		con.fail("flows did not stop within %s: %s", shellShutdownTimeout, strings.Join(late, ", "))
 	}
 	closeLogs(running)
 	completed, failed := totals(eng.ListFlows(""))
 	con.close("exit: %d messages processed, %d failed", completed+failed, failed)
 
-	if srcErr != nil || failed > 0 {
+	if len(srcErrs) > 0 || len(late) > 0 || failed > 0 {
 		return 1
 	}
 	return 0
+}
+
+// shellShutdownTimeout bounds how long the shell waits for its flows to stop
+// when it exits; it is the default --shutdown-timeout of dif run.
+const shellShutdownTimeout = 25 * time.Second
+
+// shutdownFlows stops every flow of eng, waiting at most timeout. It returns
+// the errors of the flows' sources and the ids of the flows that were still
+// running when timeout passed: a step of theirs ignores its context.
+func shutdownFlows(eng *api.Engine, timeout time.Duration) (srcErrs []error, late []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	err := eng.ShutdownContext(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		for _, f := range eng.ListFlows("") {
+			if f.State != api.Stopped {
+				late = append(late, f.ID)
+			}
+		}
+	}
+	errs := []error{err}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs = joined.Unwrap()
+	}
+	for _, err := range errs {
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) { // the late flows say that
+			srcErrs = append(srcErrs, err)
+		}
+	}
+	return srcErrs, late
 }
 
 // runShellUtility executes development commands without opening

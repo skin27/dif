@@ -177,7 +177,11 @@ func (s queueSource) RunDelivery(ctx context.Context, emit stepdef.EmitDelivery,
 		}
 		completed := make(chan error, 1)
 		err = emit(e.m, nil, func(processingErr error) error {
-			err := s.q.core.Complete(e.id, processingErr)
+			complete := s.q.core.Complete
+			if stepdef.IsPermanent(processingErr) {
+				complete = s.q.core.CompletePermanent // another delivery fails the same way
+			}
+			err := complete(e.id, processingErr)
 			if err != nil {
 				stepdef.ReportSourceFailure(ctx, err)
 			}

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -219,22 +218,15 @@ func postReplay(cmd replayCommand, token string) (*api.ReplayReport, error) {
 	url := replayURL(cmd.address)
 	// The service bounds a replay itself; a little longer here, so that its
 	// answer is not cut off.
-	ctx, cancel := context.WithTimeout(context.Background(), 11*time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("the address %s: %w", cmd.address, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
+	res, data, err := newRemoteService(cmd.address, 11*time.Minute).call(req)
 	if err != nil {
-		return nil, fmt.Errorf("the service at %s cannot be reached: %w", cmd.address, err)
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
-	if err != nil {
-		return nil, fmt.Errorf("the answer of the service at %s: %w", cmd.address, err)
+		return nil, err
 	}
 	said := firstLine(strings.TrimSpace(string(data)))
 	switch res.StatusCode {

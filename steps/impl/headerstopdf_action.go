@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
@@ -146,7 +145,7 @@ func (a headersToPdfAction) loadTemplate(ctx context.Context, m message.Message)
 	if err := stepdef.Permit(ctx, stepdef.FSRead, target); err != nil {
 		return nil, err
 	}
-	return os.ReadFile(target)
+	return readFileBounded(target, maxFileSize)
 }
 
 func fillPDFFormFromHeaders(ctx context.Context, tpl []byte, m message.Message, lock bool) ([]byte, error) {

@@ -51,6 +51,7 @@ type fileSource struct {
 	delete       bool
 	initialDelay time.Duration
 	delay        time.Duration
+	maxSize      int64 // the largest file it reads; maxFileSize
 }
 
 func newFileSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
@@ -61,6 +62,7 @@ func newFileSource(_ string, p stepdef.Params) (stepdef.Processor, error) {
 		delete:       p["delete"].(bool),
 		initialDelay: time.Duration(p["initialDelay"].(int)) * time.Millisecond,
 		delay:        time.Duration(p["delay"].(int)) * time.Millisecond,
+		maxSize:      maxFileSize,
 	}
 	s.fileName, _ = p["fileName"].(string)
 	if s.dir == "" {
@@ -103,7 +105,7 @@ func (s fileSource) RunReady(ctx context.Context, emit stepdef.Emit, ready func(
 				return nil
 			}
 			path := filepath.Join(s.dir, rel)
-			data, err := os.ReadFile(path)
+			data, err := readFileBounded(path, s.maxSize)
 			if err != nil {
 				return err
 			}
