@@ -231,14 +231,7 @@ func (s *Server) toolFlowGet(ctx context.Context, raw json.RawMessage) (any, err
 	}
 	if info := st.Info; info != nil {
 		answer.Name, answer.Integration = info.Name, info.Integration
-		steps, _ := capped(info.Steps, maxListed)
-		for _, n := range steps {
-			step := stepAnswer{ID: n.ID, Kind: n.Kind, Step: n.Step}
-			for _, l := range n.Links {
-				step.Links = append(step.Links, l.Target)
-			}
-			answer.Steps = append(answer.Steps, step)
-		}
+		answer.Steps = stepsOf(info)
 	}
 	if s.errors != nil {
 		recent, _ := lastItems(s.errors.Errors(ctx, f.ID, ""), recentFlowErrors)
@@ -247,6 +240,21 @@ func (s *Server) toolFlowGet(ctx context.Context, raw json.RawMessage) (any, err
 		}
 	}
 	return answer, nil
+}
+
+// stepsOf returns the steps of an installed flow, at most maxListed: never
+// their options.
+func stepsOf(info *api.FlowInfo) []stepAnswer {
+	nodes, _ := capped(info.Steps, maxListed)
+	steps := make([]stepAnswer, 0, len(nodes))
+	for _, n := range nodes {
+		step := stepAnswer{ID: n.ID, Kind: n.Kind, Step: n.Step}
+		for _, l := range n.Links {
+			step.Links = append(step.Links, l.Target)
+		}
+		steps = append(steps, step)
+	}
+	return steps
 }
 
 // unknownFlow is the error of dif_flow_get for an id no flow has: it names

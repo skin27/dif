@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,12 @@ type Config struct {
 	Flows   FlowReader
 	Errors  ErrorReader
 	History HistorySearcher
+
+	// Operator changes the flows of a gateway: it registers dif_flow_install,
+	// dif_flow_control and dif_flow_uninstall. Optional, as the readers are;
+	// a read-only endpoint, and one of a service that does not install flows,
+	// leaves it nil.
+	Operator FlowOperator
 }
 
 // Server is a DIF Model Context Protocol server. It keeps no state between
@@ -64,6 +71,7 @@ type Server struct {
 	errors          ErrorReader
 	history         HistorySearcher
 	historyDeadline time.Duration
+	operator        FlowOperator
 }
 
 // New validates cfg and constructs a Server with its tools registered.
@@ -112,14 +120,15 @@ func New(cfg Config) (*Server, error) {
 		errors:          cfg.Errors,
 		history:         cfg.History,
 		historyDeadline: HistorySearchDeadline,
+		operator:        cfg.Operator,
 	}
-	runtime := s.runtimeTools()
-	for _, t := range append(s.authoringTools(), runtime...) {
+	runtime, operate := s.runtimeTools(), s.operateTools()
+	for _, t := range slices.Concat(s.authoringTools(), runtime, operate) {
 		if err := s.registerTool(t.def, t.run); err != nil {
 			return nil, fmt.Errorf("register MCP tool: %w", err)
 		}
 	}
-	s.instructions = instructions(runtime)
+	s.instructions = instructions(runtime, operate)
 	return s, nil
 }
 
