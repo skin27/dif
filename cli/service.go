@@ -96,6 +96,7 @@ func runServiceCommand(args []string, stdout, stderr io.Writer, validation bool)
 		}
 		return 0
 	}
+	o.Version = Version // what the MCP endpoint reports
 	if err := service.New(o, stdout).Run(ctx); err != nil {
 		fmt.Fprintln(stderr, "Error:", err)
 		return 1

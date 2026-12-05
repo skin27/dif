@@ -6,6 +6,7 @@ package service
 import (
 	"bytes"
 	"dif/api"
+	"dif/internal/mcp"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -40,6 +41,11 @@ const Usage = `Usage: dif run [options]
   --gateway-public PATTERN Gateway mode: a request that needs no token, as
                            "METHOD /api/path" (repeatable; run only); the
                            Fluxygen app needs four, see docs/gateway.md
+  --mcp-address ADDR       MCP endpoint /mcp for AI agents, in any mode; needs
+                           DIF_MCP_TOKEN; disabled by default (run only)
+  --mcp-allowed-origin ORIGIN
+                           Browser origin the MCP endpoint accepts, as
+                           scheme://host[:port] (repeatable; run only)
   --startup-timeout 30s    Total input loading and startup budget
   --shutdown-timeout 25s   Total drain and shutdown budget
   --fetch-timeout 10s      Per-document HTTP timeout
@@ -69,7 +75,11 @@ and DIF_GATEWAY_PUBLIC (a JSON string array). Its login POST /api/authenticate
 takes DIF_GATEWAY_USERNAME (default admin) and DIF_GATEWAY_PASSWORD (no default:
 without it that login always fails); tokens are signed with DIF_GATEWAY_SECRET
 (at least 32 bytes; without it a random key per process, so tokens die with a
-restart). Each of these three also as a _FILE variable. See docs/gateway.md.`
+restart). Each of these three also as a _FILE variable. See docs/gateway.md.
+The MCP endpoint also reads DIF_MCP_ADDRESS and DIF_MCP_ALLOWED_ORIGINS (a JSON
+string array). It requires a bearer token of at least 32 bytes in DIF_MCP_TOKEN
+(or DIF_MCP_TOKEN_FILE), never a flag: without one the service does not start.
+See docs/mcp.md.`
 
 type Options struct {
 	MappingLimits   api.MappingLimits  `json:"mappingLimits,omitempty"`
@@ -109,6 +119,16 @@ type Options struct {
 	// with GatewayAddress.
 	GatewayUsers  string   `json:"gatewayUsers"`
 	GatewayPublic []string `json:"gatewayPublic"`
+
+	// MCPAddress enables the MCP endpoint, /mcp, on a listener of its own, in
+	// any run mode; its bearer token is MCPTokenEnv, never an option.
+	// MCPAllowedOrigins are the browser origins it accepts, each
+	// scheme://host[:port]; only with MCPAddress.
+	MCPAddress        string   `json:"mcpAddress"`
+	MCPAllowedOrigins []string `json:"mcpAllowedOrigins"`
+
+	// Version is the version of dif the MCP endpoint reports; the CLI sets it.
+	Version string `json:"-"`
 
 	// Permissions are the capabilities granted to the program, by kind; when
 	// present (even empty), or with Sandbox, everything else is denied.
@@ -235,6 +255,7 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 	lists := map[string]*[]string{"DIF_FILES": &o.Files, "DIF_DIRS": &o.Dirs, "DIF_URLS": &o.URLs}
 	if !validation {
 		lists["DIF_GATEWAY_PUBLIC"] = &o.GatewayPublic
+		lists["DIF_MCP_ALLOWED_ORIGINS"] = &o.MCPAllowedOrigins
 	}
 	for name, dst := range lists {
 		if value := getenv(name); value != "" {
@@ -275,9 +296,14 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		if value := getenv("DIF_GATEWAY_USERS"); value != "" {
 			o.GatewayUsers = value
 		}
+		if value := getenv("DIF_MCP_ADDRESS"); value != "" {
+			o.MCPAddress = value
+		}
 	} else {
-		// validate has no gateway mode, whatever a shared configuration says.
+		// validate has no gateway mode and no MCP endpoint, whatever a shared
+		// configuration says.
 		o.GatewayAddress, o.InstallDir, o.GatewayUsers, o.GatewayPublic = "", "", "", nil
+		o.MCPAddress, o.MCPAllowedOrigins = "", nil
 	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -301,6 +327,8 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		fs.StringVar(&o.InstallDir, "install-dir", o.InstallDir, "directory")
 		fs.StringVar(&o.GatewayUsers, "gateway-users", o.GatewayUsers, "file")
 		fs.Var(&listFlag{values: &o.GatewayPublic}, "gateway-public", "pattern")
+		fs.StringVar(&o.MCPAddress, "mcp-address", o.MCPAddress, "address")
+		fs.Var(&listFlag{values: &o.MCPAllowedOrigins}, "mcp-allowed-origin", "origin")
 	}
 	fs.BoolVar(&o.Sandbox, "sandbox", o.Sandbox, "sandbox")
 	for name, kind := range allowFlags {
@@ -373,6 +401,9 @@ func (o Options) Validate() error {
 			return err
 		}
 	}
+	if err := o.validateMCP(); err != nil {
+		return err
+	}
 	if o.GatewayAddress != "" {
 		if strings.TrimSpace(o.GatewayAddress) == "" {
 			return errors.New("gateway-address must not be blank")
@@ -423,6 +454,23 @@ func (o Options) Validate() error {
 		digest, err := hex.DecodeString(o.SHA256)
 		if err != nil || len(digest) != 32 {
 			return errors.New("sha256 must contain 64 hexadecimal characters")
+		}
+	}
+	return nil
+}
+
+// validateMCP checks the options of the MCP endpoint; its token is checked
+// when the service starts, since it is not an option.
+func (o Options) validateMCP() error {
+	if len(o.MCPAllowedOrigins) > 0 && o.MCPAddress == "" {
+		return errors.New("mcp-allowed-origin requires mcp-address: only the MCP endpoint takes origins")
+	}
+	if o.MCPAddress != "" && strings.TrimSpace(o.MCPAddress) == "" {
+		return errors.New("mcp-address must not be blank")
+	}
+	for _, origin := range o.MCPAllowedOrigins {
+		if err := mcp.ValidateOrigin(origin); err != nil {
+			return fmt.Errorf("mcp-allowed-origin %q must be scheme://host[:port], such as https://app.example: %v", origin, err)
 		}
 	}
 	return nil
