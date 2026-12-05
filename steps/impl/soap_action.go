@@ -215,10 +215,13 @@ func (a *soapAction) addHeaders(req *http.Request) {
 func (a *soapAction) do(req *http.Request) ([]byte, *http.Response, error) {
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("soap %s: %w", req.URL, err)
+		return nil, nil, fmt.Errorf("soap %s: %w", req.URL, clientTimeout(req.Context(), err, a.client, "socketTimeout", false))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize+1))
+	if timedOut(req.Context(), err) {
+		return nil, nil, fmt.Errorf("soap %s: %w", req.URL, clientTimeout(req.Context(), err, a.client, "socketTimeout", true))
+	}
 	if err == nil && len(data) > maxBodySize {
 		err = fmt.Errorf("more than %d bytes", maxBodySize)
 	}
