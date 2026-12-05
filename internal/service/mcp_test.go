@@ -418,7 +418,7 @@ func TestMCPEndpointInGatewayMode(t *testing.T) {
 	counter := register(t, stepdef.Action, countAction{count: &count})
 	install(t, f, "installed", flowDoc(t, 0, "installed", "message:manual", nil, []map[string]any{action(counter, nil)}))
 
-	if got, want := c.tools(), withTools("dif_runtime_status", "dif_flow_get", "dif_errors"); !slices.Equal(got, want) {
+	if got, want := c.tools(), withTools("dif_runtime_status", "dif_flow_get", "dif_errors", "dif_flow_install", "dif_flow_control", "dif_flow_uninstall"); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
 	var status mcpStatus
