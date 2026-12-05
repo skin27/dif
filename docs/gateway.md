@@ -101,7 +101,9 @@ installed flows may do (see [Security notes](#security-notes));
 `--monitor-address` adds the read-only monitoring listener, whose `/status`
 lists the installed flows and the stored ones that did not come back
 (`restoreFailures`); `--mcp-address` adds an MCP endpoint for AI agents on a
-listener of its own, see [docs/mcp.md](mcp.md).
+listener of its own, see [docs/mcp.md](mcp.md). Through it an agent has the
+same lifecycle as these calls (install, start, stop, restart, pause, resume,
+uninstall), on the same core, unless `--mcp-read-only`.
 
 ### The install directory
 

@@ -180,10 +180,13 @@ serves the authoring tools (catalog, validate, test, trace, diagram, export)
 over stdio on a developer machine, and `--mcp-address` (`DIF_MCP_ADDRESS`,
 `mcpAddress`; `run` only, in every mode) serves them at `/mcp` of a running
 service over Streamable HTTP, with tools that read the service's flows,
-errors and message history. The endpoint needs a bearer token of at least 32
-bytes in `DIF_MCP_TOKEN` (or `DIF_MCP_TOKEN_FILE`); without one the service
-does not start. Configuration, tools, what they never return and a
-walkthrough are in [docs/mcp.md](docs/mcp.md).
+errors and message history and, in gateway mode, tools that install,
+start, stop, restart, pause, resume and uninstall flows, on the same core as
+the gateway's REST calls; `--mcp-read-only` leaves those out. The endpoint
+needs a bearer token of at least 32 bytes in `DIF_MCP_TOKEN` (or
+`DIF_MCP_TOKEN_FILE`); without one the service does not start. Configuration,
+tools, what they never return and a walkthrough are in
+[docs/mcp.md](docs/mcp.md).
 
 Service configuration is strict JSON, separate from DIL; see
 [deploy/service.json](deploy/service.json). Precedence is flags, environment,

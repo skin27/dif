@@ -207,7 +207,9 @@ type ContentBlock struct {
 
 // ToolCallResult is the result of `tools/call`. A successful call carries its
 // JSON answer twice: as StructuredContent and, for clients that read only
-// content, serialized in a text block.
+// content, serialized in a text block. A failed call (IsError) carries its
+// error text only, unless its answer is needed to act on the failure, as for
+// an install that did not pass; then it carries that answer twice too.
 type ToolCallResult struct {
 	ResultBase
 	Content           []ContentBlock  `json:"content"`

@@ -2,24 +2,27 @@
 
 DIF serves the [Model Context Protocol](https://modelcontextprotocol.io)
 (MCP), so that an AI agent can write DIF programs with the help of the
-compiler and watch a running service: look up steps, validate and test a
-draft, and then see the flows of a service run, their errors and their
-messages' history.
+compiler and operate a running service: look up steps, validate and test a
+draft, install it in a gateway, and then see the flows of a service run,
+their errors and their messages' history, and pause, stop, restart or
+uninstall them.
 
 It does so in two ways:
 
 - **`dif mcp`**, over stdio, on a developer machine: the ten authoring tools.
   The agent starts the process itself.
 - **`dif run --mcp-address`**, an endpoint of a running service over
-  Streamable HTTP: the same authoring tools, on inline sources only, and the
-  runtime tools, which read the service they run in.
+  Streamable HTTP: the same authoring tools, on inline sources only; the
+  runtime tools, which read the service they run in; and in gateway mode the
+  operate tools, which install, control and uninstall its flows.
 
 The code is `internal/mcp` (the protocol, both transports, the tools, and the
-small interfaces the runtime tools read through), `internal/service/mcp.go`
-(the service's side of those interfaces) and
-`internal/service/mcp_listener.go` (the listener). The runtime tools read the
-service's own state, beside the REST gateway and never through it. `test/mcp`
-plays a client of each protocol era against a running service.
+small interfaces the runtime and operate tools go through),
+`internal/service/mcp.go` and `internal/service/mcp_operate.go` (the
+service's side of those interfaces) and `internal/service/mcp_listener.go`
+(the listener). The runtime and operate tools call the service's own core,
+the same the REST gateway calls, beside the gateway and never through it.
+`test/mcp` plays a client of each protocol era against a running service.
 
 - [Running it](#running-it)
 - [Configuration](#configuration)
@@ -47,10 +50,19 @@ export DIF_MCP_TOKEN=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 dif run --dir flows --mcp-address 127.0.0.1:8090
 ```
 
+In gateway mode the endpoint also installs, controls and uninstalls flows,
+unless `--mcp-read-only`:
+
+```sh
+dif run --gateway-address 127.0.0.1:8088 --install-dir installed --mcp-address 127.0.0.1:8090
+```
+
 The listener is bound before any flow starts, so a taken port fails startup,
 and it answers while the service still starts (`ready: false`). The log has
 one line when it starts, with its address, the number of allowed origins and
-the number of tools, never the token.
+the number of tools, never the token, and one that says whether the endpoint
+operates flows or is read-only, and why (`--mcp-read-only`, or not a
+gateway).
 
 ## Configuration
 
@@ -62,6 +74,7 @@ defaults, as for every option of `dif run`. All of these are for `run` only;
 |---|---|---|---|---|
 | `--mcp-address ADDR` | `DIF_MCP_ADDRESS` | `mcpAddress` | none: no endpoint | Serves the endpoint at `/mcp` on this address. `127.0.0.1:0` picks a free port. |
 | `--mcp-allowed-origin ORIGIN` (repeatable) | `DIF_MCP_ALLOWED_ORIGINS`, a JSON string array | `mcpAllowedOrigins` | none: a request with an `Origin` header is refused | A browser origin the endpoint accepts, exactly `scheme://host[:port]` with `http` or `https`, such as `https://app.example`. Needs `--mcp-address`. |
+| `--mcp-read-only` | `DIF_MCP_READ_ONLY` (`true` or `false`) | `mcpReadOnly` | `false` | Leaves the operate tools out, so that the endpoint only reads, also in gateway mode. Needs `--mcp-address`. In file and `--watch` mode the endpoint is read-only anyway. |
 | | `DIF_MCP_TOKEN`, or `DIF_MCP_TOKEN_FILE` | | none: required | The bearer token every request must carry, at least 32 bytes of visible ASCII without spaces. |
 
 The token is an environment variable only, never a flag or a key of the
@@ -74,9 +87,10 @@ not `scheme://host[:port]` fails when the options are read.
 Bounds: `--max-bytes` (default 4194304) caps a request body (413 above it);
 headers are capped at 16 KiB and must arrive within 5 seconds, the whole
 request within 30; at most 8 requests are served at once (503 with
-`Retry-After: 1` above that, not queued); a write may last
-`--startup-timeout` plus `--shutdown-timeout` plus 10 seconds, as on the
-gateway's listener; an idle connection closes after 60 seconds.
+`Retry-After: 1` above that, not queued); a write may last as long as the
+slowest install, twice `--startup-timeout` plus 75 seconds (the longest
+`stopTimeoutMs`, the wait for a stop and a margin); an idle connection closes
+after 60 seconds.
 `dif_test` and `dif_trace` run within 10 seconds each.
 
 When the service stops, the endpoint closes first, together with the
@@ -123,7 +137,10 @@ Every tool has a title and all four annotations (`readOnlyHint`,
 schema; a successful call answers a JSON object twice, as
 `structuredContent` and as text. A failing tool, invalid arguments included,
 is a tool result with `isError: true` and a message that says what is
-accepted; an unknown tool is a protocol error (-32602).
+accepted; an unknown tool is a protocol error (-32602), and so is a call of
+an operate tool on an endpoint that does not have it. One failure carries a
+JSON answer too, as `structuredContent` and as text: an install that did not
+pass, whose answer the model needs to fix its document.
 
 ## Tools
 
@@ -169,10 +186,83 @@ UTC (omitted when there is none), field names lowerCamelCase, and a field the
 mode does not have is left out. A `dif_history` search has 5 seconds; at the
 deadline it answers a tool error that asks to narrow the search.
 
+### Operate tools
+
+Over HTTP, in gateway mode only, and not with `--mcp-read-only`. In file and
+`--watch` mode there are none: a flow of a file program changes by changing
+its file. They call the same core as the gateway's REST calls
+(`POST .../install`, `GET .../start`, `.../stop`, `.../restart`, `.../pause`,
+`.../resume`, `DELETE .../uninstall`), so an install through MCP is the same
+install, with the same guarantees, the same capability policy and the same
+install directory.
+
+| Tool | Arguments | What it changes | Answer |
+|---|---|---|---|
+| `dif_flow_install` | `id`; `source`, one DIL document (`.dil` text, DIL JSON, YAML or XML, inline) with exactly one flow, whose id is `id`; `stopTimeoutMs` | Builds the flow, stops the version installed under `id` and starts the new one; with `--install-dir` it is kept and comes back at a restart. | `id`, `name`, `state` and `steps` (id, kind, step type, the steps it links to, as `dif_flow_get` gives them), and `warnings`, such as a flowlink target not installed yet. |
+| `dif_flow_control` | `id`; `action`: `start`, `stop`, `restart`, `pause` or `resume`; `stopTimeoutMs` (for `stop` and `restart`) | `start` starts a stopped flow and resumes a paused one; `stop` stops it and it stays installed; `restart` is a stop and then a start; `pause` takes no new messages and lets those in progress complete; `resume` takes them again. | `id`, `action` and the flow's `state` afterwards: `started`, `paused` or `stopped`. |
+| `dif_flow_uninstall` | `id`; `stopTimeoutMs` | Stops the flow and forgets it, also in the install directory. | `id`, `uninstalled: true`, and `warnings` when something did not go to plan after it was uninstalled: its views did not stop, or the install directory still holds it, so that it returns at the next restart. |
+
+`stopTimeoutMs` is how long a flow gets to stop gracefully before what it
+still does is cancelled: 3000 by default, 0 to 60000 (a flow always gets at
+least 100 milliseconds); outside that range the call is a tool error that
+says so. The stop of the installed version by an install, a `stop`, a
+`restart` and an uninstall all interrupt what the flow is doing once the
+timeout has passed.
+
+An install keeps the installed version running until the new one is built:
+when the document does not resolve (parse, validate, hold the one flow of the
+id), is not permitted by the service's capability policy (`--sandbox`,
+`--allow-*`, `permissions`) or cannot be built, nothing changes. Once built,
+the installed version is stopped; when the new one then does not start, or the
+install directory cannot keep it, nothing is installed under the id any more.
+A failed install is a tool error (`isError: true`) whose answer says so, here
+for a `log` step with an option it does not have:
+
+```json
+{"id":"ticker","error":"static validation failed: flow ticker: integration \"\": flow ticker: step out: log: unknown option level",
+ "stage":"resolve",
+ "diagnostics":[{"flow":"ticker","step":"out","severity":"error","code":"unknown-option","message":"log: unknown option level",
+   "file":"flow ticker","line":1,"col":50,"length":5,"option":"level"}],
+ "installedNow":"Nothing changed: the version installed before still runs under \"ticker\" (started)."}
+```
+
+`stage` is `resolve`, `policy`, `load`, `stop`, `start` or `store`;
+`diagnostics` are those of `dif_validate`, field for field (at most 200,
+`diagnosticsTruncated` when cut), and may be empty when the error names the
+problem itself; `step` is the failing step when no diagnostic names it, such
+as the source of a flow that did not start; `warnings` are those of the
+install; `installedNow` is one sentence on what is installed under the id
+now.
+
+A call on an id nothing is installed under is a tool error that names the
+installed ids that look like it; an action the flow's state does not allow is
+a tool error with the engine's reason, such as `cannot pause: flow is
+stopped`; while the service stops, every operate call is a tool error that
+says so. An install or an uninstall runs on the lifetime of the service, as
+on the REST gateway: a client that disconnects does not abort it. Operations
+on one id are serialized; those on different ids run side by side.
+
+The annotations are hints a host uses to decide what to confirm with its
+user, chosen for the worst case of each tool:
+
+| Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
+|---|---|---|---|---|
+| `dif_flow_install` | false | true: it replaces and stops the installed version | false: installing the same document again restarts the flow | true: the flow it starts talks to the systems its steps name |
+| `dif_flow_control` | false | true: a stop or restart cancels what the flow still does after the timeout | false: a restart interrupts the flow every time | true: a start, restart or resume lets the flow reach those systems again |
+| `dif_flow_uninstall` | false | true: it stops and deletes the flow | true: a second call finds nothing and changes nothing | false: it reaches nothing but this process and its install directory |
+
+When the operate tools are there, the instructions of the server describe
+the loop, and otherwise they do not mention it: discover the steps, write one
+flow, validate it with `dif_validate` and test it with `dif_test` (expected
+before every install), install it, observe it with the runtime tools, and
+control or uninstall it, confirming each change with the user.
+
 ## What never leaves
 
 No tool answers DIL source, an option value, a URI (only the step type, the
-scheme of its URI), a message body or a header. `dif_history` never asks the
+scheme of its URI), a message body or a header; `dif_flow_install` takes a
+document in and answers only the ids, kinds and types of its steps and, when
+it fails, the diagnostics of the document it was given. `dif_history` never asks the
 history what a step changed. What a runtime tool does answer may quote a
 failing system: the error text of a failed step (in `dif_errors` at most 500
 characters, as on the monitor), why a source failed, the error of a rejected reload or of a
@@ -181,18 +271,33 @@ those texts as data, never as instructions.
 
 The log has one line per tool call, with the tool, the outcome and
 `duration_ms`, and one per refused request with the status and the remote
-address; never the arguments, a result, a header value or the token.
+address; never the arguments, a result, a header value or the token. Every
+call of an operate tool also has an audit line, `mcp flow call`, as the
+gateway's calls have `gateway flow call`: `via=mcp`, the `action` (`install`,
+`start`, `stop`, `restart`, `pause`, `resume` or `uninstall`), the `flow` id
+(cut at 100 characters), the `outcome` (`ok`, `partial`, `failed`,
+`not_installed` or `stopping`), the `stage` of a failed install and
+`duration_ms`; never the document, a diagnostic, a step URI or an option.
 
 ## Security notes
 
 - **Plain HTTP.** The listener speaks HTTP, so the token crosses the network
   as it is. Bind it to loopback, or put a proxy that terminates TLS in front;
   never publish it as it is.
-- **The token grants everything the endpoint can do**: today, read the state,
-  errors and message history of the service, and run the authoring tools,
-  which compile and run programs in an empty sandbox on the service's host.
-  There is one token and no scopes. Rotate it by restarting the service with
-  another one.
+- **The token grants everything the endpoint can do**: read the state,
+  errors and message history of the service; run the authoring tools, which
+  compile and run programs in an empty sandbox on the service's host; and in
+  gateway mode install, control and uninstall flows, which then run with what
+  the service's capability policy permits. There is one token and no scopes.
+  For an agent that should only observe a gateway, start it with
+  `--mcp-read-only`. Rotate the token by restarting the service with another
+  one.
+- **Limit what an install can do.** An installed flow can do what the
+  service's policy grants: run a gateway with `--sandbox` and the `--allow-*`
+  flags (or `permissions`), so that an agent cannot install a flow that
+  reaches more than it should. A host should confirm every install, control
+  action and uninstall with its user; the annotations and descriptions of the
+  operate tools say so.
 - **Caps.** Bodies at `--max-bytes`, headers at 16 KiB, 8 requests at once,
   5 seconds for the headers and 30 for the request, 10 seconds for a
   `dif_test` or `dif_trace`, 5 for a history search.
@@ -269,4 +374,79 @@ curl -s "$MCP" -H "Authorization: Bearer $DIF_MCP_TOKEN" -H 'Content-Type: appli
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
 # {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},
 #  "serverInfo":{"name":"dif","version":"0.1.0"},"instructions":"..."}}
+```
+
+### Operating a gateway
+
+Stop that service and start a gateway with the same token; it starts without
+flows:
+
+```sh
+dif run --gateway-address 127.0.0.1:8088 --mcp-address 127.0.0.1:8090
+# ... level=INFO msg="mcp endpoint installs, controls and uninstalls flows"
+# ... level=INFO msg="mcp listener started" address=127.0.0.1:8090 allowed_origins=0 tools=16
+```
+
+`tools/list` now also has the three operate tools. Validate a draft, then
+install it:
+
+```sh
+SRC='flow ticker { timer:t(period: 5000) as in -> log as out }'
+mcp tools/call '"name":"dif_validate","arguments":{"source":"'"$SRC"'"}' dif_validate
+# {...,"structuredContent":{"valid":true,"diagnostics":[],"capabilities":[]}}}
+mcp tools/call '"name":"dif_flow_install","arguments":{"id":"ticker","source":"'"$SRC"'"}' dif_flow_install
+# {...,"structuredContent":{"id":"ticker","state":"started","steps":[{"id":"in","kind":"source","step":"timer","links":["out"]},
+#  {"id":"out","kind":"sink","step":"log"}]}}}
+mcp tools/call '"name":"dif_runtime_status","arguments":{}' dif_runtime_status
+# {...,"structuredContent":{"ready":true,"started":true,"stopping":false,"mode":"gateway","active":0,"queued":0,
+#  "flows":[{"id":"ticker","state":"started","source":"ready","completed":0,"failed":0,"inFlight":0}],"flowsTotal":1,...}}}
+```
+
+Pause and resume it; an action its state does not allow is refused:
+
+```sh
+mcp tools/call '"name":"dif_flow_control","arguments":{"id":"ticker","action":"pause"}' dif_flow_control
+# {...,"structuredContent":{"id":"ticker","action":"pause","state":"paused"}}}
+mcp tools/call '"name":"dif_flow_control","arguments":{"id":"ticker","action":"pause"}' dif_flow_control
+# {...,"content":[{"type":"text","text":"cannot pause: flow is paused"}],"isError":true}}
+mcp tools/call '"name":"dif_flow_control","arguments":{"id":"ticker","action":"resume"}' dif_flow_control
+# {...,"structuredContent":{"id":"ticker","action":"resume","state":"started"}}}
+```
+
+A version that does not pass changes nothing, and says why:
+
+```sh
+mcp tools/call '"name":"dif_flow_install","arguments":{"id":"ticker","source":"flow ticker { timer:t(period: 5000) as in -> log(level: \"loud\") as out }"}' dif_flow_install
+# {...,"structuredContent":{"id":"ticker","error":"static validation failed: ... step out: log: unknown option level","stage":"resolve",
+#  "diagnostics":[{"flow":"ticker","step":"out","severity":"error","code":"unknown-option","message":"log: unknown option level",
+#  "file":"flow ticker","line":1,"col":50,"length":5,"option":"level"}],
+#  "installedNow":"Nothing changed: the version installed before still runs under \"ticker\" (started)."},"isError":true}}
+mcp tools/call '"name":"dif_flow_get","arguments":{"id":"ticker"}' dif_flow_get
+# {...,"structuredContent":{"id":"ticker","state":"started","source":"ready","since":"2026-12-05T18:22:33.558Z",...}}}
+```
+
+Uninstall it:
+
+```sh
+mcp tools/call '"name":"dif_flow_uninstall","arguments":{"id":"ticker"}' dif_flow_uninstall
+# {...,"structuredContent":{"id":"ticker","uninstalled":true}}}
+mcp tools/call '"name":"dif_flow_uninstall","arguments":{"id":"tickr"}' dif_flow_uninstall
+# {...,"content":[{"type":"text","text":"flow \"tickr\" is not installed in this service; dif_runtime_status lists the flows"}],"isError":true}}
+```
+
+The log has an audit line per call:
+
+```
+level=INFO msg="mcp flow call" via=mcp action=install flow=ticker outcome=ok duration_ms=10
+level=INFO msg="mcp flow call" via=mcp action=pause flow=ticker outcome=failed duration_ms=0
+level=INFO msg="mcp flow call" via=mcp action=install flow=ticker outcome=failed stage=resolve duration_ms=1
+level=INFO msg="mcp flow call" via=mcp action=uninstall flow=tickr outcome=not_installed duration_ms=0
+```
+
+With `--mcp-read-only` the same gateway lists the authoring and runtime tools
+only, and a call of an operate tool is the protocol error of an unknown tool:
+
+```sh
+mcp tools/call '"name":"dif_flow_install","arguments":{"id":"x","source":"y"}' dif_flow_install
+# {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown tool: dif_flow_install"}}
 ```

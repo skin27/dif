@@ -33,8 +33,9 @@ type mcpEndpoint struct {
 // mcpSetup builds the MCP endpoint of --mcp-address, or returns nil without
 // one. It reads the token, and fails without a valid one, before any listener
 // is bound or flow started; the error names the variable, never a value. The
-// endpoint lists dif_history only when runtime keeps a message history, which
-// does not change while the service runs.
+// endpoint lists dif_history only when runtime keeps a message history, and
+// the operate tools only in gateway mode without --mcp-read-only: neither
+// changes while the service runs.
 func (s *Service) mcpSetup(runtime *api.Runtime) (*mcpEndpoint, error) {
 	if s.options.MCPAddress == "" {
 		return nil, nil
@@ -50,6 +51,17 @@ func (s *Service) mcpSetup(runtime *api.Runtime) (*mcpEndpoint, error) {
 	cfg := mcp.Config{Version: s.options.Version, Flows: reader, Errors: reader}
 	if runtime.History() != nil {
 		cfg.History = mcpHistory{s}
+	}
+	// Only a gateway installs flows: a flow of a file program changes by
+	// changing its file.
+	switch {
+	case s.options.GatewayAddress == "":
+		s.logger.Info("mcp endpoint is read-only: only a gateway installs flows")
+	case s.options.MCPReadOnly:
+		s.logger.Info("mcp endpoint is read-only: --mcp-read-only")
+	default:
+		cfg.Operator = mcpOperator{s}
+		s.logger.Info("mcp endpoint installs, controls and uninstalls flows")
 	}
 	server, err := mcp.New(cfg)
 	if err != nil {
@@ -86,10 +98,9 @@ func (s *Service) listenMCP(ctx context.Context, e *mcpEndpoint, failures chan<-
 	s.mcpAddr = ln.Addr()
 	s.mu.Unlock()
 	// A slow upload holds a slot of the endpoint's concurrency cap until
-	// ReadTimeout; writes may last as long as a management request of the
-	// gateway does.
+	// ReadTimeout; a write may last the slowest install.
 	e.srv = &http.Server{Handler: e.handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
-		WriteTimeout: s.managementWriteTimeout(), IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+		WriteTimeout: s.mcpWriteTimeout(), IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	e.served = make(chan struct{})
 	go func() {
 		defer close(e.served)
@@ -100,6 +111,14 @@ func (s *Service) listenMCP(ctx context.Context, e *mcpEndpoint, failures chan<-
 	}()
 	s.logger.Info("mcp listener started", "address", ln.Addr().String(), "allowed_origins", len(s.options.MCPAllowedOrigins), "tools", e.tools)
 	return nil
+}
+
+// mcpWriteTimeout bounds the writes of the MCP listener: they may last the
+// slowest install, which builds the flow within the startup budget, gives
+// the version it replaces mcp.MaxStopTimeout to stop and then the time a stop
+// waits for it, and starts the new one within the startup budget again.
+func (s *Service) mcpWriteTimeout() time.Duration {
+	return 2*duration(s.options.StartupTimeout) + mcp.MaxStopTimeout + stopWait + 10*time.Second
 }
 
 // shutdown begins to shut the listener of e down within ctx: it closes now,

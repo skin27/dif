@@ -46,6 +46,9 @@ const Usage = `Usage: dif run [options]
   --mcp-allowed-origin ORIGIN
                            Browser origin the MCP endpoint accepts, as
                            scheme://host[:port] (repeatable; run only)
+  --mcp-read-only          The MCP endpoint only reads: in gateway mode it
+                           leaves out the tools that install, control and
+                           uninstall flows (run only)
   --startup-timeout 30s    Total input loading and startup budget
   --shutdown-timeout 25s   Total drain and shutdown budget
   --fetch-timeout 10s      Per-document HTTP timeout
@@ -76,10 +79,12 @@ takes DIF_GATEWAY_USERNAME (default admin) and DIF_GATEWAY_PASSWORD (no default:
 without it that login always fails); tokens are signed with DIF_GATEWAY_SECRET
 (at least 32 bytes; without it a random key per process, so tokens die with a
 restart). Each of these three also as a _FILE variable. See docs/gateway.md.
-The MCP endpoint also reads DIF_MCP_ADDRESS and DIF_MCP_ALLOWED_ORIGINS (a JSON
-string array). It requires a bearer token of at least 32 bytes in DIF_MCP_TOKEN
-(or DIF_MCP_TOKEN_FILE), never a flag: without one the service does not start.
-See docs/mcp.md.`
+The MCP endpoint also reads DIF_MCP_ADDRESS, DIF_MCP_ALLOWED_ORIGINS (a JSON
+string array) and DIF_MCP_READ_ONLY (true or false). It requires a bearer token
+of at least 32 bytes in DIF_MCP_TOKEN (or DIF_MCP_TOKEN_FILE), never a flag:
+without one the service does not start. In gateway mode, unless read-only, the
+token also grants installing, controlling and uninstalling flows; in other
+modes the endpoint only reads. See docs/mcp.md.`
 
 type Options struct {
 	MappingLimits   api.MappingLimits  `json:"mappingLimits,omitempty"`
@@ -127,6 +132,11 @@ type Options struct {
 	MCPAddress        string   `json:"mcpAddress"`
 	MCPAllowedOrigins []string `json:"mcpAllowedOrigins"`
 
+	// MCPReadOnly leaves the tools that change flows (install, control,
+	// uninstall) out of the MCP endpoint of a gateway; only with MCPAddress.
+	// The endpoint of a service that does not install flows has none anyway.
+	MCPReadOnly bool `json:"mcpReadOnly"`
+
 	// Version is the version of dif the MCP endpoint reports; the CLI sets it.
 	Version string `json:"-"`
 
@@ -163,7 +173,7 @@ var allowFlags = map[string]string{
 
 // boolFlags are the flags that take no value, so that they do not take the
 // next argument as theirs.
-var boolFlags = map[string]bool{"sandbox": true, "watch": true}
+var boolFlags = map[string]bool{"sandbox": true, "watch": true, "mcp-read-only": true}
 
 // Policy returns the policy of the permissions and the sandbox; nil when
 // there is neither, so that nothing is enforced.
@@ -299,11 +309,18 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		if value := getenv("DIF_MCP_ADDRESS"); value != "" {
 			o.MCPAddress = value
 		}
+		if value := getenv("DIF_MCP_READ_ONLY"); value != "" {
+			readOnly, err := strconv.ParseBool(value)
+			if err != nil {
+				return o, errors.New("DIF_MCP_READ_ONLY must be true or false")
+			}
+			o.MCPReadOnly = readOnly
+		}
 	} else {
 		// validate has no gateway mode and no MCP endpoint, whatever a shared
 		// configuration says.
 		o.GatewayAddress, o.InstallDir, o.GatewayUsers, o.GatewayPublic = "", "", "", nil
-		o.MCPAddress, o.MCPAllowedOrigins = "", nil
+		o.MCPAddress, o.MCPAllowedOrigins, o.MCPReadOnly = "", nil, false
 	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -329,6 +346,7 @@ func ParseOptions(args []string, getenv func(string) string, validation bool) (O
 		fs.Var(&listFlag{values: &o.GatewayPublic}, "gateway-public", "pattern")
 		fs.StringVar(&o.MCPAddress, "mcp-address", o.MCPAddress, "address")
 		fs.Var(&listFlag{values: &o.MCPAllowedOrigins}, "mcp-allowed-origin", "origin")
+		fs.BoolVar(&o.MCPReadOnly, "mcp-read-only", o.MCPReadOnly, "read-only")
 	}
 	fs.BoolVar(&o.Sandbox, "sandbox", o.Sandbox, "sandbox")
 	for name, kind := range allowFlags {
@@ -464,6 +482,9 @@ func (o Options) Validate() error {
 func (o Options) validateMCP() error {
 	if len(o.MCPAllowedOrigins) > 0 && o.MCPAddress == "" {
 		return errors.New("mcp-allowed-origin requires mcp-address: only the MCP endpoint takes origins")
+	}
+	if o.MCPReadOnly && o.MCPAddress == "" {
+		return errors.New("mcp-read-only requires mcp-address: only the MCP endpoint has tools to leave out")
 	}
 	if o.MCPAddress != "" && strings.TrimSpace(o.MCPAddress) == "" {
 		return errors.New("mcp-address must not be blank")

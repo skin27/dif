@@ -399,6 +399,31 @@ func TestToolHandlerSeesCancellation(t *testing.T) {
 	}
 }
 
+func TestToolFailureWithAnswer(t *testing.T) {
+	s := newTestServer(t)
+	for name, err := range map[string]error{
+		"test_answered": fmt.Errorf("wrapped: %w", failWith(map[string]any{"stage": "load", "error": "no such step"}, errors.New("no such step"))),
+		"test_plain":    errors.New("plain failure"),
+	} {
+		if err := s.registerTool(Tool{Name: name, Title: name, Description: name, InputSchema: closedSchema(map[string]any{}), Annotations: readOnlyLocal()},
+			func(context.Context, json.RawMessage) (any, error) { return nil, err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := callTool(t, context.Background(), s, "test_answered", nil)
+	if want := `{"error":"no such step","stage":"load"}`; !res.IsError || res.Content[0].Text != want || string(res.StructuredContent) != want {
+		t.Errorf("answered failure: %+v, want isError with %s as text and structuredContent", res, want)
+	}
+	res = callTool(t, context.Background(), s, "test_plain", nil)
+	if !res.IsError || res.Content[0].Text != "plain failure" || res.StructuredContent != nil {
+		t.Errorf("plain failure: %+v, want isError with the text only", res)
+	}
+	raw := mustJSON(t, handle(t, s, RequestInfo{}, methodToolsCall, map[string]any{"name": "test_answered"}).Result)
+	if !strings.Contains(raw, `"structuredContent":{"error":"no such step","stage":"load"},"isError":true`) {
+		t.Errorf("on the wire: %s", raw)
+	}
+}
+
 func TestConcurrentToolCalls(t *testing.T) {
 	s := newTestServer(t)
 	const flow = "flow greet {\n  message as in\n    -> setbody(language: \"simple\", expression: \"Hi ${body}\") as fmt\n}\n"
