@@ -427,7 +427,11 @@ gateway for an environment:
    401, and the app only logs a warning.
 3. **No flow logs and no tracing** for flows on DIF: the collectors are a
    no-op, so nothing reaches Elasticsearch, and the log and transaction views
-   of those flows stay empty. DIF's own logs go to its stdout.
+   of those flows stay empty. DIF's own logs go to its stdout, one JSON
+   object per record (see the README's service section): everything about a
+   flow, the gateway's lines (`gateway flow call`, `install failed`, …) and
+   those of the flow's steps alike, has the field `flow`, the flow id (it was
+   `flow_id` before), and a record about a step the field `step`.
 4. **The uniqueness check of inbound HTTP and AS2 endpoints** in the designer
    answers 404 (`installedFlowsByEndpoint`, relayed as it is).
 5. **Disabling a tenant** (super admin) asks every environment for the
