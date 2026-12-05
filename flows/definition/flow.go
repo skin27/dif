@@ -86,7 +86,7 @@ type Flow struct {
 type Compensation struct {
 	ID              string        // compensation id, for history and trail
 	Route           *Node         // first step of the compensation route
-	Redeliveries    int           // times a failing compensation route is retried
+	Redeliveries    int           // times a failing compensation route is retried, unless its failure is permanent
 	RedeliveryDelay time.Duration // wait before each retry
 	Backoff         float64       // multiplies delay of each retry (1 or less: constant)
 	MaxDelay        time.Duration // upper bound on retry delay (0: unbounded)
@@ -165,7 +165,7 @@ func (f *Flow) ErrorHandlers() []*ErrorHandler {
 // and if it keeps failing, send the message along the error route.
 type ErrorHandler struct {
 	ID              string        // the error step, for the trail
-	Redeliveries    int           // times a failing step is tried again
+	Redeliveries    int           // times a failing step is tried again, unless its failure is permanent
 	RedeliveryDelay time.Duration // wait before each new try
 	Route           *Node         // first step of the error route; nil if there is none
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"testing"
@@ -144,5 +145,71 @@ func TestRunNoErrorRouteWhenCancelled(t *testing.T) {
 	}
 	if d := time.Since(start); d > time.Second || calls != 1 || len(ran) != 0 {
 		t.Errorf("took %v, calls = %d, ran = %v; want one try, no wait, no error route", d, calls, ran)
+	}
+}
+
+// scripted is an action that fails with errs[i] at its i-th call, and with the
+// last of errs after them.
+type scripted struct {
+	calls *int
+	errs  []error
+}
+
+func (s scripted) Process(_ context.Context, m message.Message) (message.Message, error) {
+	i := min(*s.calls, len(s.errs)-1)
+	*s.calls++
+	return nil, s.errs[i]
+}
+
+// TestPermanentFailureIsNotRedelivered: with 3 redeliveries a transient
+// failure is tried 4 times; a permanent one, also wrapped, once and without
+// waiting, and the error route gets it with the same error headers; a step
+// that fails transiently and then permanently stops at the permanent failure.
+func TestPermanentFailureIsNotRedelivered(t *testing.T) {
+	bad := func() error { return errors.New("bad input") }
+	tests := []struct {
+		name  string
+		errs  []error
+		delay time.Duration
+		calls int
+		log   string
+	}{
+		{"transient", []error{bad()}, time.Millisecond, 4, "step x: redelivery 3 of 3 in 1ms after: bad input"},
+		{"permanent", []error{stepdef.Permanent(bad())}, time.Minute, 1, "step x: failed permanently, not redelivered: bad input"},
+		{"wrapped permanent", []error{fmt.Errorf("%w", stepdef.Permanent(bad()))}, time.Minute, 1, "step x: failed permanently, not redelivered: bad input"},
+		{"transient then permanent", []error{bad(), stepdef.Permanent(bad())}, time.Millisecond, 2, "step x: failed permanently, not redelivered: bad input"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logged bytes.Buffer
+			ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
+			var ran []string
+			calls := 0
+			f := withError(&ran, scripted{&calls, tt.errs}, 3)
+			f.Error.RedeliveryDelay = tt.delay
+			start := time.Now()
+			res, err := Run(ctx, f, message.New("-"))
+			if d := time.Since(start); d > 10*time.Second {
+				t.Errorf("took %v", d)
+			}
+			if err != nil {
+				t.Fatalf("the error route did not handle the failure: %v", err)
+			}
+			if calls != tt.calls {
+				t.Errorf("calls = %d, want %d", calls, tt.calls)
+			}
+			var se *StepError
+			if !errors.As(res.Err, &se) || se.Attempts != tt.calls {
+				t.Errorf("Result.Err = %v, want a StepError of %d attempts", res.Err, tt.calls)
+			}
+			m := res.Message
+			if m[message.Body] != "-z" || m[ErrorMessage] != "bad input" || m[ErrorStep] != "x" || m[ErrorClass] != "*errors.errorString" {
+				t.Errorf("body = %v, error.message = %v, error.step = %v, error.class = %v; want the error route with the headers of the failure",
+					m[message.Body], m[ErrorMessage], m[ErrorStep], m[ErrorClass])
+			}
+			if !strings.Contains(logged.String(), tt.log) {
+				t.Errorf("log = %q, want containing %q", logged.String(), tt.log)
+			}
+		})
 	}
 }

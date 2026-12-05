@@ -965,8 +965,9 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 
 // retry calls do, and while it fails calls it again, as often as the error
 // handler for the failure allows redeliveries, after its delay. The handler is
-// chosen again after every failure. It stops when ctx is done. It returns how
-// often it called do.
+// chosen again after every failure. It stops when ctx is done, and at a
+// permanent failure (stepdef.IsPermanent), which no redelivery can cure. It
+// returns how often it called do.
 func (r *run) retry(ctx context.Context, n *flowdef.Node, do func() error) (int, error) {
 	r.pendingUndo = nil
 	err := do()
@@ -980,6 +981,10 @@ func (r *run) retry(ctx context.Context, n *flowdef.Node, do func() error) (int,
 	for i := 1; err != nil && ctx.Err() == nil; i++ {
 		h := r.handlerFor(n.ID, n.URI, err)
 		if h == nil || i > h.Redeliveries {
+			break
+		}
+		if stepdef.IsPermanent(err) { // the same message fails the same way: the error route takes it now
+			stepdef.Logger(ctx).Printf("step %s: failed permanently, not redelivered: %v", n.ID, err)
 			break
 		}
 		delay := redeliveryDelay(h, i)

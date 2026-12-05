@@ -464,3 +464,46 @@ func TestRunnerManualRollbackAndLocate(t *testing.T) {
 		t.Fatalf("last recorded status = %q, want %q", last.Status, StatusExchangeRolledBack)
 	}
 }
+
+// TestPermanentCompensationFailureIsNotRetried: a compensation route whose
+// step fails transiently is tried 1 + Redeliveries times; one whose step fails
+// permanently is tried once.
+func TestPermanentCompensationFailureIsNotRetried(t *testing.T) {
+	tests := []struct {
+		name  string
+		err   error
+		tries int32
+	}{
+		{"transient", errors.New("undo failed"), 4},
+		{"permanent", stepdef.Permanent(errors.New("undo failed")), 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var tries atomic.Int32
+			undo := &flowdef.Node{ID: "undo", Kind: flowdef.Sink, URI: "mock:undo",
+				Processor: rbSink(func(context.Context, message.Message) error {
+					tries.Add(1)
+					return tt.err
+				})}
+			fail := &flowdef.Node{ID: "fail", Kind: flowdef.Sink, URI: "mock:fail",
+				Processor: rbSink(func(context.Context, message.Message) error { return errors.New("failed") })}
+			step := &flowdef.Node{ID: "step", Kind: flowdef.Action, URI: "mock:step", Next: []*flowdef.Node{fail},
+				Compensate: &flowdef.Compensation{ID: "c", Route: undo, Redeliveries: 3, RedeliveryDelay: time.Millisecond},
+				Processor:  rbAction(func(_ context.Context, m message.Message) (message.Message, error) { return m, nil })}
+			src := &flowdef.Node{ID: "in", Kind: flowdef.Source, URI: "message", Next: []*flowdef.Node{step}}
+
+			r := NewRunner(&flowdef.Flow{ID: "comp", Source: src}, nil)
+			r.SetRecorder(&rbRecorder{})
+			if err := r.Start(); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer r.Stop()
+			if _, err := r.Request(context.Background(), message.New("x")); err == nil {
+				t.Fatal("want an error")
+			}
+			if got := tries.Load(); got != tt.tries {
+				t.Errorf("compensation tries = %d, want %d", got, tt.tries)
+			}
+		})
+	}
+}
