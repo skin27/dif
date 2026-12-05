@@ -788,6 +788,16 @@ Processor
   (redelivery, error routes) is the engine's job. They honour `ctx`. A message the flow has taken completes even
   when the flow is stopped meanwhile, unless the stop is forced. They log with
   `stepdef.Logger(ctx)`, the flow's logger.
+- An error is transient unless the processor marks it with
+  `stepdef.Permanent(err)`: the same message will fail the same way, so the
+  engine does not redeliver it (`stepdef.IsPermanent` finds the mark through
+  `%w` and `errors.Join`; the text and the class of the error stay). Mark only
+  what the code guarantees: the message breaks the step's contract (a body that
+  is not well-formed JSON or XML for a step that needs it, a document that does
+  not validate) or a policy refuses the action (`stepdef.Permit` marks its
+  refusals itself). Leave I/O errors, timeouts and remote failures and answers
+  transient. A wrongly permanent error silently takes away a redelivery a flow
+  relies on.
 - Processor instances are shared by all messages of a flow and are safe for
   concurrent use (today a flow still processes one message at a time).
 - A processor that keeps something between messages (a connection, a pool, a
@@ -869,6 +879,17 @@ It works like Camel's dead letter channel:
    `(error route handled: <error>)`.
 3. Without an error route, or when the error route fails too, the message
    fails (`step x: …; error route: step y: …`).
+
+A permanent failure is not redelivered: trying the same message again cannot
+cure it. These are a refusal of the [policy](#policy) (`*definition.CapabilityError`),
+a body that a step needs as JSON or XML but is not (`validate`, `schematron`,
+`xslt`, `jolt`, `jslt`, `jsonata`, the converters `jsontoxml`, `xmltojson`,
+`jsontoxmlsimple`, `xmltojsonsimple`, and `split` by jsonpath), and a body that
+does not validate (`validate`). The error handler is chosen and its error route
+runs at once, with the same headers as after the last redelivery, and the log
+says `step x: failed permanently, not redelivered: <error>`. Every other
+failure, such as a timeout, a connection that fails or an error status, is
+redelivered as the handler says.
 
 A failure on a branch of a router goes to the error route with that branch's
 message; a detached route (wire tap) never does. A forced stop never takes the
@@ -2583,8 +2604,8 @@ flow checkout(history: true, rollback: "auto") {
   `rollback.failedStep`, `rollback.error`, `rollback.targetState`, and
   `rollback.mode` (`"auto"` or `"manual"`). Compensation routes support retry
   options (`maximumRedeliveries`, `redeliveryDelay`, `backoffMultiplier`,
-  `maximumRedeliveryDelay`) and perform best-effort unwind even if one
-  compensation fails.
+  `maximumRedeliveryDelay`), which do not retry a permanent failure, and
+  perform best-effort unwind even if one compensation fails.
 - **Automatic `store` undo:** `store:<name>(operation: "put" | "remove", ...,
   compensate: true)` captures the prior key value (or absence) before mutating
   the store and restores/removes it automatically on rollback.
@@ -3061,7 +3082,7 @@ The MCP server exposes the same transpiler as the `dif_export` tool.
 | Package            | Role                                                                     |
 |--------------------|--------------------------------------------------------------------------|
 | `message`          | `Message`: one map with the body, headers and `metadata.*` headers        |
-| `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`), the optional stop hook `Stopper` and `Definition` (with the optional `Channels`: the queues and topics a step reads from and writes to, known from its options); `NodeLog`, the log of what left the steps as a subscription reads it |
+| `steps/definition` | Processor contracts (`SourceProcessor`, `ActionProcessor`, `RouterProcessor` with `Route` and `Link`, `Gatherer` with `Outcome`, `Releaser`, `Looper`, `SinkProcessor`), the optional stop hook `Stopper`, the mark of a permanent error (`Permanent`, `IsPermanent`) and `Definition` (with the optional `Channels`: the queues and topics a step reads from and writes to, known from its options); `NodeLog`, the log of what left the steps as a subscription reads it |
 | `steps/registry`   | Processor registry by URI scheme and kind; JSON Schema validation of step options; gives routers their links; the step catalog (`Steps`: tiers, options, capabilities, effects, examples) |
 | `steps/impl`       | Built-in steps (timer, repeater, counter, file, https, log, setbody, setheader, setheaders, removeheaders, replace, simplereplace, base64totext, base64tobinary, texttobase64, binarytobase64, setbodyasstring, zip, unzip, throttle, encoder, passthrough, message, queue, deadletter, flowlink, setuuid, setbodybyheader, setheaderbybody, delay, logger, simplevalidator, wastebin, rest, graphql, smtp, smtps, jsonvalidator, xmlvalidator, schematron, xslt, velocity, fileenrich, settenantvariable, gettenantvariable, removetenantvariable, store, oauth2token, googledrive, setcookie, removecookie, multipart, the converters xmltojson, jsontoxml, xmltojsonsimple, jsontoxmlsimple, csvtoxml, xmltocsv, docconverter, editoxml, xmltoedi, xmltoedifact, formtoxml, flv, exceltoxml, xmltoexcel, and the routers wiretap, recipient, content, if, loop, dowhile, filter, split, enrich, aggregate, splitandaggregate), their schemas and their catalog examples (`examples/`); the simple language, XPath 2.0 and the jsonpath subset |
 | `keystore`         | Reads PKCS#12 keystores: server identity and trust store                 |
@@ -3428,9 +3449,9 @@ source and `fileenrich` on their directory, and the `file` sink for each file it
 writes, whose name comes from a header and may lead out of its directory. A
 refusal is an ordinary step error, `net.connect evil.example:443 is not
 permitted by the policy`, of the class `*definition.CapabilityError`: it goes
-down the flow's error route like any other, and an error handler can take it
-with `errorClass`. Without a policy the guard is one context lookup and
-changes nothing.
+down the flow's error route like any other, but at once: it is permanent and not
+redelivered. An error handler can take it with `errorClass`. Without a policy
+the guard is one context lookup and changes nothing.
 
 In Go: `api.NewPolicy(grants)` makes a policy, `Runtime.SetPolicy` makes
 `PreparedProgram.Load` (and `Runtime.LoadBytes`) refuse what it does not grant,
