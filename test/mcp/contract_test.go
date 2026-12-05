@@ -308,8 +308,16 @@ func session(t *testing.T, c *client) {
 	}
 }
 
+// httpClient opens a connection per request. A pooled transport may dial a
+// connection it then does not use; the server's shutdown waits up to 5 seconds
+// for a connection that never sent a request, longer than these services get
+// to stop.
+func httpClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+}
+
 func newClient(t *testing.T, url, version string) *client {
-	return &client{t: t, url: url, version: version, http: &http.Client{Timeout: 30 * time.Second}}
+	return &client{t: t, url: url, version: version, http: httpClient()}
 }
 
 func TestStatelessClient(t *testing.T) {
@@ -378,7 +386,7 @@ func TestEndpointRefusals(t *testing.T) {
 			if tc.auth != "" {
 				req.Header.Set("Authorization", tc.auth)
 			}
-			res, err := http.DefaultClient.Do(req)
+			res, err := httpClient().Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
