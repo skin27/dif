@@ -159,11 +159,16 @@ func (s *Service) GatewayAddr() net.Addr {
 	return s.gatewayAddr
 }
 
-// gatewayServer returns the server of the management API. Its writes may
-// last an install: a build and a start, and the stop of the flow it replaces.
+// gatewayServer returns the server of the management API.
 func (s *Service) gatewayServer() *http.Server {
-	write := duration(s.options.StartupTimeout) + duration(s.options.ShutdownTimeout) + 10*time.Second
-	return &http.Server{Handler: s.GatewayHandler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: write, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	return &http.Server{Handler: s.GatewayHandler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: s.managementWriteTimeout(), IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+}
+
+// managementWriteTimeout bounds the writes of a listener that manages flows:
+// they may last an install, a build and a start and the stop of the flow it
+// replaces.
+func (s *Service) managementWriteTimeout() time.Duration {
+	return duration(s.options.StartupTimeout) + duration(s.options.ShutdownTimeout) + 10*time.Second
 }
 
 // GatewayHandler is the management API of gateway mode, compatible with the
