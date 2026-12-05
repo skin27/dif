@@ -151,6 +151,14 @@ func checkToken(token string) error {
 	return nil
 }
 
+// ValidateOrigin reports whether o can be an allowed origin of HTTPConfig:
+// exactly scheme://host[:port], with scheme http or https. It lets an owner
+// refuse an origin when it reads its options, before NewHTTPHandler would.
+func ValidateOrigin(o string) error {
+	_, err := canonicalOrigin(o)
+	return err
+}
+
 // canonicalOrigin returns o as a browser serializes an Origin header:
 // lowercase scheme://host[:port], nothing else.
 func canonicalOrigin(o string) (string, error) {
