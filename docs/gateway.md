@@ -100,7 +100,8 @@ the slowest install; `--sandbox` and the `--allow-*` flags limit what
 installed flows may do (see [Security notes](#security-notes));
 `--monitor-address` adds the read-only monitoring listener, whose `/status`
 lists the installed flows and the stored ones that did not come back
-(`restoreFailures`).
+(`restoreFailures`); `--mcp-address` adds an MCP endpoint for AI agents on a
+listener of its own, see [docs/mcp.md](mcp.md).
 
 ### The install directory
 
