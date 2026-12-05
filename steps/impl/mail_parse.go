@@ -156,13 +156,17 @@ func decodeMailText(data []byte, name string) string {
 	return strings.ToValidUTF8(string(data), "�")
 }
 
+// maxMailWord limits the decoded text of one RFC 2047 word. The RFC allows
+// 75 characters; this leaves room for senders that do not keep to it.
+const maxMailWord = 64 << 10
+
 // mailWords decodes RFC 2047 words (=?utf-8?q?...?=) in headers.
 var mailWords = &mime.WordDecoder{CharsetReader: func(name string, input io.Reader) (io.Reader, error) {
 	cs, err := parseCharset(name)
 	if err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(input)
+	data, err := readBounded(input, maxMailWord, "an encoded word of a header")
 	if err != nil {
 		return nil, err
 	}

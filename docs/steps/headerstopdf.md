@@ -21,7 +21,7 @@ Loads a PDF AcroForm template from a URL, file path or DIL resource, fills form 
 |---|---|---|---|---|---|
 | `connectTimeout` | integer | `10000` |  | &gt;= 0 | Milliseconds to wait for a connection when fetching a template over HTTP/HTTPS |
 | `lockFields` | boolean | `false` |  |  | Mark populated form fields as read-only |
-| `path` | string | `""` |  |  | HTTP/HTTPS URL or file path of the PDF form template |
+| `path` | string | `""` |  |  | HTTP/HTTPS URL or file path of the PDF form template; at most 32 MiB from a URL and 256 MiB from a file |
 | `resource` | string | `""` |  |  | Inline PDF form template from dil.core.resources (headerstopdf:ref:&lt;name&gt;), raw or base64 |
 | `socketTimeout` | integer | `30000` |  | &gt;= 0 | Milliseconds to wait for a response when fetching a template over HTTP/HTTPS |
 | `trustStoreFile` | string | `""` |  |  | PKCS#12 trust store for HTTPS template URLs |

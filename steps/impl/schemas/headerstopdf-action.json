@@ -7,7 +7,7 @@
 	"properties": {
 		"path": {
 			"title": "Template path or URL",
-			"description": "HTTP/HTTPS URL or file path of the PDF form template",
+			"description": "HTTP/HTTPS URL or file path of the PDF form template; at most 32 MiB from a URL and 256 MiB from a file",
 			"type": "string",
 			"default": ""
 		},

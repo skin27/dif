@@ -22,7 +22,7 @@ Sends a copy of the message along the outbound link with rule enrich, merges wha
 | `branchTimeout` | integer | `0` |  | &gt;= 0 | Per-branch timeout in milliseconds when parallelProcessing is true; 0 means no timeout |
 | `enrichFileType` | string |  |  | `override`, `xml`, `json`, `zip`, `attachment` | Same as enrichType (an older name); it wins over enrichType, and enrichMethod wins over it |
 | `enrichMethod` | string |  |  | `override`, `xml`, `json`, `zip`, `attachment` | Same as enrichType (an older name); it wins when both are set |
-| `enrichType` | string | `xml` |  | `override`, `xml`, `json`, `zip`, `attachment` | How the enrichment is merged: override (replaces the message), xml (appends root element), json (merges object members), zip (adds enrichment as a ZIP entry) or attachment (stores enrichment as a message attachment) |
+| `enrichType` | string | `xml` |  | `override`, `xml`, `json`, `zip`, `attachment` | How the enrichment is merged: override (replaces the message), xml (appends root element), json (merges object members), zip (adds enrichment as a ZIP entry; an entry of a ZIP body may expand to at most 32 MiB) or attachment (stores enrichment as a message attachment) |
 | `failFast` | boolean | `true` |  |  | Cancel sibling branches on the first failure when parallelProcessing is true |
 | `fileName` | string | `""` |  |  | Fallback name for the attachment or ZIP entry when attachmentName is empty; supports simple ${...} expressions |
 | `maxConcurrency` | integer | `0` |  | &gt;= 0 | Maximum concurrent branches when parallelProcessing is true; 0 uses the engine default |

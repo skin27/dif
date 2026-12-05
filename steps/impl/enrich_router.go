@@ -159,8 +159,12 @@ func (r enrichRouter) mergeZip(ctx context.Context, m, e message.Message) (messa
 				rc.Close()
 				return nil, err
 			}
-			_, copyErr := io.Copy(w, rc)
+			// As unzip, an entry may expand to at most maxBodySize.
+			n, copyErr := io.Copy(w, io.LimitReader(rc, maxBodySize+1))
 			rc.Close()
+			if copyErr == nil && n > maxBodySize {
+				copyErr = tooLarge("zip entry "+f.Name, maxBodySize)
+			}
 			if copyErr != nil {
 				return nil, copyErr
 			}

@@ -30,6 +30,7 @@ func newFileEnrichAction(_ string, p stepdef.Params) (stepdef.Processor, error) 
 			fileName:  p["fileName"].(string),
 			recursive: p["recursive"].(bool),
 			delete:    p["delete"].(bool),
+			maxSize:   maxFileSize,
 		},
 		binary: p["binary"].(bool),
 	}
@@ -67,7 +68,7 @@ func (a fileEnrichAction) Process(ctx context.Context, m message.Message) (messa
 			continue
 		}
 		path := filepath.Join(a.files.dir, rel)
-		data, err := os.ReadFile(path)
+		data, err := readFileBounded(path, a.files.maxSize)
 		if err != nil {
 			return nil, err
 		}

@@ -6,7 +6,7 @@ Kinds: action (extended tier). [All steps](index.md)
 
 ## fileenrich action
 
-Replaces the body with the content of the first file (by name) in a directory that the options select; without one the message passes on unchanged. Sets file.name and Content-Type.
+Replaces the body with the content of the first file (by name) in a directory that the options select; without one the message passes on unchanged. Sets file.name and Content-Type. A file larger than 256 MiB fails the message.
 
 | | |
 |---|---|

@@ -26,7 +26,7 @@ Writes the message body to a file in a directory. Headers and metadata are not w
 
 ## file source
 
-Polls a directory and produces a message for every file. The body is the file content; the header file.name is the file's path relative to the directory. A consumed file is deleted or moved to the .done subdirectory.
+Polls a directory and produces a message for every file. The body is the file content; the header file.name is the file's path relative to the directory. A consumed file is deleted or moved to the .done subdirectory. A file larger than 256 MiB is not read: the source stops with an error, as it does with a file it cannot read.
 
 | | |
 |---|---|
