@@ -63,7 +63,7 @@ func (a joltAction) Process(_ context.Context, m message.Message) (message.Messa
 	body := bytesOf(m[message.Body])
 	var data any
 	if err := json.Unmarshal(body, &data); err != nil {
-		return nil, fmt.Errorf("jolt: body is not JSON: %w", err)
+		return nil, stepdef.Permanent(fmt.Errorf("jolt: body is not JSON: %w", err))
 	}
 	var err error
 	for _, op := range a.ops {

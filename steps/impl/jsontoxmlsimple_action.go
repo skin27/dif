@@ -61,7 +61,7 @@ func newJSONToXMLSimpleAction(_ string, p stepdef.Params) (stepdef.Processor, er
 func (a jsonToXMLSimpleAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
 	v, err := readJSON(m[message.Body])
 	if err != nil {
-		return nil, err
+		return nil, stepdef.Permanent(err)
 	}
 	run := &jsonToXMLSimpleRun{action: a, ctx: ctx, m: m}
 	var b strings.Builder

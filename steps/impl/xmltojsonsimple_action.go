@@ -44,7 +44,7 @@ func newXMLToJSONSimpleAction(_ string, p stepdef.Params) (stepdef.Processor, er
 func (a xmlToJSONSimpleAction) Process(_ context.Context, m message.Message) (message.Message, error) {
 	root, err := parseXMLTree(bytesOf(m[message.Body]))
 	if err != nil {
-		return nil, err
+		return nil, stepdef.Permanent(err)
 	}
 	v, err := a.value(root)
 	if err != nil {

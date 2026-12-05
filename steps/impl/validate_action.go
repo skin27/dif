@@ -61,7 +61,7 @@ func (a validateAction) Process(_ context.Context, m message.Message) (message.M
 			m[message.Body] = fmt.Sprintf("%s: Validation failed: body is not JSON: %v", jsonValidationException, err)
 			return m, nil
 		}
-		return nil, fmt.Errorf("body is not JSON: %w", err)
+		return nil, stepdef.Permanent(fmt.Errorf("body is not JSON: %w", err))
 	}
 	var problems []string
 	a.schema.validate(v, "", &problems)
@@ -70,7 +70,7 @@ func (a validateAction) Process(_ context.Context, m message.Message) (message.M
 			m[message.Body] = fmt.Sprintf("%s: Validation failed: %s", jsonValidationException, strings.Join(problems, "; "))
 			return m, nil
 		}
-		return nil, fmt.Errorf("body is not valid: %s", strings.Join(problems, "; "))
+		return nil, stepdef.Permanent(fmt.Errorf("body is not valid: %s", strings.Join(problems, "; ")))
 	}
 	return m, nil
 }

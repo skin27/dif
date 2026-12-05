@@ -47,7 +47,7 @@ func newJSONToXMLAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 func (a jsonToXMLAction) Process(_ context.Context, m message.Message) (message.Message, error) {
 	v, err := readJSON(m[message.Body])
 	if err != nil {
-		return nil, err
+		return nil, stepdef.Permanent(err)
 	}
 	var b strings.Builder
 	b.WriteString(xmlDecl)

@@ -39,7 +39,7 @@ func (a jsltAction) Process(_ context.Context, m message.Message) (message.Messa
 	body := bytesOf(m[message.Body])
 	var input any
 	if err := json.Unmarshal(body, &input); err != nil {
-		return nil, fmt.Errorf("jslt: body is not JSON: %w", err)
+		return nil, stepdef.Permanent(fmt.Errorf("jslt: body is not JSON: %w", err))
 	}
 	env := &jsltEnv{vars: map[string]any{}, funcs: a.prog.funcs}
 	val, err := a.prog.eval(input, env)
