@@ -276,8 +276,12 @@ func TestLiveSubscriptionDropsWhenFull(t *testing.T) {
 	old := liveCapacity
 	liveCapacity = 2
 	t.Cleanup(func() { liveCapacity = old })
-	logs := captureLog(t)
-	ch := memChannels(t, "")
+	var logs lockedBuffer // the runtime's logger, not the standard one
+	ch, err := NewChannels(channels.Config{Logger: textLog(&logs)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ch.Close() })
 	taps := ch.Taps()
 
 	// A subscription whose flow takes nothing: its source is not running yet.
@@ -300,8 +304,8 @@ func TestLiveSubscriptionDropsWhenFull(t *testing.T) {
 	if taps.Dropped() != 3 || st.DroppedTaps != 3 || len(slow.items) != 2 || slow.count.dropped.Load() != 3 {
 		t.Errorf("dropped %d (status %+v), %d waiting: want 3 dropped and 2 waiting", taps.Dropped(), st, len(slow.items))
 	}
-	if !strings.Contains(logs.String(), "WARN live subscription full, messages are dropped; the count is droppedTaps in /status flow=") {
-		t.Errorf("the first drop was not logged: %q", logs.String())
+	if n := strings.Count(logs.String(), `level=WARN msg="live subscription full, messages are dropped; the count is droppedTaps in /status" flow=`); n != 1 {
+		t.Errorf("the first drop was logged %d times, want once: %q", n, logs.String())
 	}
 	taps.unsubscribe(slow)
 	if len(slow.items) != 0 {
