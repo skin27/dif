@@ -1,7 +1,14 @@
-// Package mcp implements a pure-stdlib Model Context Protocol (MCP) server over
-// newline-delimited stdio JSON-RPC 2.0, exposing DIF's step catalog, compiler,
-// static checker, capability auditor, hermetic test runner, and tracer to AI
-// coding assistants.
+// Package mcp implements a pure-stdlib Model Context Protocol (MCP) server,
+// exposing DIF's step catalog, compiler, static checker, capability auditor,
+// hermetic test runner, and tracer to AI coding assistants.
+//
+// The server answers each JSON-RPC message on its own (Server.Handle), so it
+// is independent of the transport: Serve reads newline-delimited messages from
+// stdio, and any other transport can call Handle per message. It is dual-era:
+// a request whose params._meta names the stateless revision 2026-07-28 is
+// served statelessly, and the handshake revisions 2025-11-25, 2025-06-18,
+// 2025-03-26 and 2024-11-05 are served through `initialize` as before. It
+// never mints a session.
 package mcp
 
 import (
@@ -13,25 +20,55 @@ const (
 	// JSONRPCVersion is the JSON-RPC version spoken by MCP.
 	JSONRPCVersion = "2.0"
 
-	// DefaultProtocolVersion is the MCP protocol version returned when the
-	// client requests an unsupported or unspecified version.
-	DefaultProtocolVersion = "2024-11-05"
+	// StatelessProtocolVersion is the stateless MCP revision: no handshake, the
+	// version and client capabilities travel in params._meta of every request.
+	StatelessProtocolVersion = "2026-07-28"
+
+	// DefaultProtocolVersion is the handshake revision `initialize` answers with
+	// when the client asks for a version this server cannot serve through a
+	// handshake; the specification asks for the latest such version.
+	DefaultProtocolVersion = "2025-11-25"
 )
 
-// SupportedProtocolVersions lists MCP protocol versions this server supports.
-var SupportedProtocolVersions = []string{
-	"2024-11-05",
-	"2025-03-26",
+// SupportedProtocolVersions returns the MCP revisions this server supports,
+// newest first: the stateless revision, then the handshake revisions served
+// through `initialize`. The caller owns the returned slice.
+func SupportedProtocolVersions() []string {
+	return []string{StatelessProtocolVersion, DefaultProtocolVersion, "2025-06-18", "2025-03-26", "2024-11-05"}
+}
+
+// isHandshakeVersion reports whether v is a revision served through
+// `initialize`.
+func isHandshakeVersion(v string) bool {
+	return v != StatelessProtocolVersion && slices.Contains(SupportedProtocolVersions(), v)
 }
 
 // JSON-RPC 2.0 and MCP error codes.
 const (
-	CodeParseError       = -32700
-	CodeInvalidRequest   = -32600
-	CodeMethodNotFound   = -32601
-	CodeInvalidParams    = -32602
-	CodeInternalError    = -32603
+	CodeParseError     = -32700
+	CodeInvalidRequest = -32600
+	CodeMethodNotFound = -32601
+	CodeInvalidParams  = -32602
+	CodeInternalError  = -32603
+
+	// CodeResourceNotFound is the resource-not-found code of the handshake
+	// revisions. The stateless revision answers CodeInvalidParams instead.
 	CodeResourceNotFound = -32002
+
+	// CodeHeaderMismatch: the transport's headers do not match the body.
+	CodeHeaderMismatch = -32020
+	// CodeMissingRequiredClientCapability: the request needs a client
+	// capability its _meta does not declare.
+	CodeMissingRequiredClientCapability = -32021
+	// CodeUnsupportedProtocolVersion: the request names a revision this server
+	// does not implement; data lists the supported ones.
+	CodeUnsupportedProtocolVersion = -32022
+)
+
+// Reserved _meta keys of the stateless revision.
+const (
+	metaProtocolVersion    = "io.modelcontextprotocol/protocolVersion"
+	metaClientCapabilities = "io.modelcontextprotocol/clientCapabilities"
 )
 
 // Request is a JSON-RPC 2.0 request or notification message.
@@ -61,6 +98,12 @@ type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    any    `json:"data,omitempty"`
+}
+
+// UnsupportedVersionData is the data of a CodeUnsupportedProtocolVersion error.
+type UnsupportedVersionData struct {
+	Supported []string `json:"supported"`
+	Requested string   `json:"requested"`
 }
 
 // Implementation identifies an MCP client or server.
@@ -96,16 +139,58 @@ type InitializeResult struct {
 	Instructions    string             `json:"instructions,omitempty"`
 }
 
+// ResultBase holds the fields the stateless revision adds to every result. A
+// result of a handshake revision leaves them empty, so they are not sent.
+type ResultBase struct {
+	ResultType string      `json:"resultType,omitempty"`
+	Meta       *ResultMeta `json:"_meta,omitempty"`
+}
+
+// ResultMeta is the _meta of a result in the stateless revision.
+type ResultMeta struct {
+	ServerInfo *Implementation `json:"io.modelcontextprotocol/serverInfo,omitempty"`
+}
+
+// CacheHints are the caching fields the stateless revision requires on
+// discover, list and read results.
+type CacheHints struct {
+	TTLMs      *int64 `json:"ttlMs,omitempty"`
+	CacheScope string `json:"cacheScope,omitempty"`
+}
+
+// DiscoverResult is the result of the stateless `server/discover` request.
+type DiscoverResult struct {
+	ResultBase
+	SupportedVersions []string           `json:"supportedVersions"`
+	Capabilities      ServerCapabilities `json:"capabilities"`
+	Instructions      string             `json:"instructions,omitempty"`
+	CacheHints
+}
+
+// ToolAnnotations are hints about a tool's behavior. All four hints are always
+// sent, because the specification's defaults (not read-only, destructive,
+// not idempotent, open world) describe none of DIF's authoring tools.
+type ToolAnnotations struct {
+	ReadOnlyHint    bool `json:"readOnlyHint"`
+	DestructiveHint bool `json:"destructiveHint"`
+	IdempotentHint  bool `json:"idempotentHint"`
+	OpenWorldHint   bool `json:"openWorldHint"`
+}
+
 // Tool describes an MCP tool exposed via `tools/list`.
 type Tool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
+	Name        string           `json:"name"`
+	Title       string           `json:"title,omitempty"`
+	Description string           `json:"description"`
+	InputSchema map[string]any   `json:"inputSchema"`
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
 }
 
 // ToolsListResult is the result of `tools/list`.
 type ToolsListResult struct {
+	ResultBase
 	Tools []Tool `json:"tools"`
+	CacheHints
 }
 
 // ToolCallParams are the parameters of `tools/call`.
@@ -120,10 +205,14 @@ type ContentBlock struct {
 	Text string `json:"text"`
 }
 
-// ToolCallResult is the result of `tools/call`.
+// ToolCallResult is the result of `tools/call`. A successful call carries its
+// JSON answer twice: as StructuredContent and, for clients that read only
+// content, serialized in a text block.
 type ToolCallResult struct {
-	Content []ContentBlock `json:"content"`
-	IsError bool           `json:"isError,omitempty"`
+	ResultBase
+	Content           []ContentBlock  `json:"content"`
+	StructuredContent json.RawMessage `json:"structuredContent,omitempty"`
+	IsError           bool            `json:"isError,omitempty"`
 }
 
 // Resource describes a readable MCP resource in `resources/list`.
@@ -144,12 +233,16 @@ type ResourceTemplate struct {
 
 // ResourcesListResult is the result of `resources/list`.
 type ResourcesListResult struct {
+	ResultBase
 	Resources []Resource `json:"resources"`
+	CacheHints
 }
 
 // ResourceTemplatesListResult is the result of `resources/templates/list`.
 type ResourceTemplatesListResult struct {
+	ResultBase
 	ResourceTemplates []ResourceTemplate `json:"resourceTemplates"`
+	CacheHints
 }
 
 // ResourceReadParams are the parameters of `resources/read`.
@@ -166,11 +259,13 @@ type ResourceContents struct {
 
 // ResourceReadResult is the result of `resources/read`.
 type ResourceReadResult struct {
+	ResultBase
 	Contents []ResourceContents `json:"contents"`
+	CacheHints
 }
 
 func negotiateProtocolVersion(requested string) string {
-	if slices.Contains(SupportedProtocolVersions, requested) {
+	if isHandshakeVersion(requested) {
 		return requested
 	}
 	return DefaultProtocolVersion

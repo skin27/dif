@@ -13,10 +13,14 @@ import (
 	stepdef "dif/steps/definition"
 )
 
-func (s *Server) toolDefinitions() []Tool {
-	return []Tool{
-		{
+// authoringTools returns the ten authoring tools in their listing order. All
+// are read-only and closed-world: they compile, check and run programs in an
+// empty sandbox inside this process and, with --root, read local files only.
+func (s *Server) authoringTools() []registeredTool {
+	return []registeredTool{
+		{def: Tool{
 			Name:        "dif_catalog_list",
+			Title:       "List DIF steps",
 			Description: "List DIF steps filtered by tier (core or extended), kind (source, action, router, sink), or search query.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -38,9 +42,11 @@ func (s *Server) toolDefinitions() []Tool {
 				},
 				"additionalProperties": false,
 			},
-		},
-		{
+			Annotations: readOnlyLocal(),
+		}, run: withoutContext(s.toolCatalogList)},
+		{def: Tool{
 			Name:        "dif_catalog_get",
+			Title:       "Get a DIF step specification",
 			Description: "Return the full JSON specification for a DIF step across all its kinds, including options, exchanges, capabilities, connections, static effect, and runnable .dil examples.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -53,9 +59,11 @@ func (s *Server) toolDefinitions() []Tool {
 				"required":             []string{"name"},
 				"additionalProperties": false,
 			},
-		},
-		{
+			Annotations: readOnlyLocal(),
+		}, run: withoutContext(s.toolCatalogGet)},
+		{def: Tool{
 			Name:        "dif_validate",
+			Title:       "Validate a DIF program",
 			Description: "Validate inline .dil, DIL JSON, YAML, or XML source (or a file under --root) with schema validation, static flowcheck analysis, link checking, and optional capability policy enforcement.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -108,9 +116,11 @@ func (s *Server) toolDefinitions() []Tool {
 				},
 				"additionalProperties": false,
 			},
-		},
-		{
+			Annotations: readOnlyLocal(),
+		}, run: s.toolValidate},
+		{def: Tool{
 			Name:        "dif_explain",
+			Title:       "Explain a DIF diagnostic code",
 			Description: "Explain a DIF validation diagnostic code and how to fix it, or list all known diagnostic codes when code is omitted.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -122,9 +132,11 @@ func (s *Server) toolDefinitions() []Tool {
 				},
 				"additionalProperties": false,
 			},
-		},
-		{
+			Annotations: readOnlyLocal(),
+		}, run: withoutContext(s.toolExplain)},
+		{def: Tool{
 			Name:        "dif_describe",
+			Title:       "Describe a DIF program",
 			Description: "Return the structural description, links, error handlers, required configuration, and capability manifest of a DIF program without exposing option or secret values.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -144,9 +156,11 @@ func (s *Server) toolDefinitions() []Tool {
 				},
 				"additionalProperties": false,
 			},
-		},
-		{
+			Annotations: readOnlyLocal(),
+		}, run: s.toolDescribe},
+		{def: Tool{
 			Name:        "dif_diagram",
+			Title:       "Draw a DIF program as a diagram",
 			Description: "Draw a DIF program as a Mermaid flowchart: the steps of its flows with their links and error routes (level step), or its flows with the links between them (level flow). Built from the model of dif_describe: option values, expressions, URI paths, channel names and file paths are never shown.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -180,9 +194,11 @@ func (s *Server) toolDefinitions() []Tool {
 				},
 				"additionalProperties": false,
 			},
-		},
-		{
+			Annotations: readOnlyLocal(),
+		}, run: s.toolDiagram},
+		{def: Tool{
 			Name:        "dif_test",
+			Title:       "Run the tests of a DIF document",
 			Description: "Run declarative test blocks in a DIF document hermetically under an empty capability sandbox with a bounded timeout.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -202,9 +218,11 @@ func (s *Server) toolDefinitions() []Tool {
 				},
 				"additionalProperties": false,
 			},
-		},
-		{
+			Annotations: readOnlyLocal(),
+		}, run: s.toolTest},
+		{def: Tool{
 			Name:        "dif_trace",
+			Title:       "Trace a message through a DIF flow",
 			Description: "Trace a single message through a flow strictly hermetically under an empty capability sandbox (refusing flows with non-source external capabilities) and return step-by-step body and header diffs.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -237,9 +255,11 @@ func (s *Server) toolDefinitions() []Tool {
 				},
 				"additionalProperties": false,
 			},
-		},
-		{
+			Annotations: readOnlyLocal(),
+		}, run: s.toolTrace},
+		{def: Tool{
 			Name:        "dif_convert",
+			Title:       "Convert a DIF document between formats",
 			Description: "Convert a DIF document between .dil text, canonical DIL JSON, YAML, and XML.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -257,9 +277,11 @@ func (s *Server) toolDefinitions() []Tool {
 				"required":             []string{"source"},
 				"additionalProperties": false,
 			},
-		},
-		{
+			Annotations: readOnlyLocal(),
+		}, run: withoutContext(s.toolConvert)},
+		{def: Tool{
 			Name:        "dif_export",
+			Title:       "Export DIF flows to Apache Camel",
 			Description: "Transpile validated DIF flows (.dil, JSON, YAML, or XML, inline or under --root) to portable Apache Camel 4 YAML DSL or Camel XML DSL without constructing processors or decrypting ENC(...) secrets. Sensitive options are emitted as Camel property placeholders with structured warnings.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -297,45 +319,29 @@ func (s *Server) toolDefinitions() []Tool {
 				},
 				"additionalProperties": false,
 			},
-		},
+			Annotations: readOnlyLocal(),
+		}, run: s.toolExport},
 	}
 }
 
-func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMessage) ToolCallResult {
-	var (
-		payload any
-		err     error
-	)
-	switch name {
-	case "dif_catalog_list":
-		payload, err = s.toolCatalogList(rawArgs)
-	case "dif_catalog_get":
-		payload, err = s.toolCatalogGet(rawArgs)
-	case "dif_validate":
-		payload, err = s.toolValidate(ctx, rawArgs)
-	case "dif_explain":
-		payload, err = s.toolExplain(rawArgs)
-	case "dif_describe":
-		payload, err = s.toolDescribe(ctx, rawArgs)
-	case "dif_diagram":
-		payload, err = s.toolDiagram(ctx, rawArgs)
-	case "dif_test":
-		payload, err = s.toolTest(ctx, rawArgs)
-	case "dif_trace":
-		payload, err = s.toolTrace(ctx, rawArgs)
-	case "dif_convert":
-		payload, err = s.toolConvert(rawArgs)
-	case "dif_export":
-		payload, err = s.toolExport(ctx, rawArgs)
-	default:
-		return toolErrorResult(fmt.Errorf("unknown tool %q", name))
+// callTool runs the registered tool name. An unknown tool is a protocol error
+// (CodeInvalidParams); a failing tool, invalid arguments included, is a tool
+// execution error the model can read.
+func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMessage) (ToolCallResult, *RPCError) {
+	tool, ok := s.tools.lookup(name)
+	if !ok {
+		return ToolCallResult{}, invalidParams(fmt.Sprintf("unknown tool: %s", name))
 	}
+	payload, err := tool.run(ctx, rawArgs)
 	if err != nil {
-		return toolErrorResult(err)
+		return toolErrorResult(err), nil
 	}
-	return toolJSONResult(payload)
+	return toolJSONResult(payload), nil
 }
 
+// toolJSONResult answers v as JSON text and, when v is a JSON object, also as
+// structuredContent: the handshake revisions that know structuredContent
+// accept only an object there.
 func toolJSONResult(v any) ToolCallResult {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -343,12 +349,17 @@ func toolJSONResult(v any) ToolCallResult {
 	if err := enc.Encode(v); err != nil {
 		return toolErrorResult(err)
 	}
-	return ToolCallResult{
+	text := strings.TrimRight(buf.String(), "\n")
+	res := ToolCallResult{
 		Content: []ContentBlock{{
 			Type: "text",
-			Text: strings.TrimRight(buf.String(), "\n"),
+			Text: text,
 		}},
 	}
+	if strings.HasPrefix(text, "{") {
+		res.StructuredContent = json.RawMessage(text)
+	}
+	return res
 }
 
 func toolErrorResult(err error) ToolCallResult {
