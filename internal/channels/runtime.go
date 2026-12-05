@@ -557,6 +557,18 @@ func (q *Queue) remove(i int) {
 // Complete acknowledges terminal success (including a handled error route), or
 // schedules a retry. A DLQ move is a single journal record, not two writes.
 func (q *Queue) Complete(id uint64, processingErr error) error {
+	return q.complete(id, processingErr, false)
+}
+
+// CompletePermanent settles a delivery whose processing failed in a way that
+// another delivery cannot cure: as one whose deliveries are used up, it moves
+// to the dead-letter queue (or is parked) at once, with the same headers and
+// journal records.
+func (q *Queue) CompletePermanent(id uint64, processingErr error) error {
+	return q.complete(id, processingErr, true)
+}
+
+func (q *Queue) complete(id uint64, processingErr error, permanent bool) error {
 	if !q.Durable() {
 		return nil
 	}
@@ -578,7 +590,7 @@ func (q *Queue) Complete(id uint64, processingErr error) error {
 				return err
 			}
 			q.remove(i)
-		} else if e.attempts >= q.config.MaxDeliveries {
+		} else if permanent || e.attempts >= q.config.MaxDeliveries {
 			dst := r.queues[q.config.DeadLetter]
 			if dst == q {
 				if err := r.append(record{Op: "park", Queue: q.name, ID: id}); err != nil {
