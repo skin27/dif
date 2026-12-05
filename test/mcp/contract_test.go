@@ -31,13 +31,26 @@ const flowID = "timer"
 // ends and returns the endpoint's URL.
 func startService(t *testing.T) string {
 	t.Helper()
+	return runService(t, "--file", filepath.Join("..", "..", "testdata", "timer.json"))
+}
+
+// startGateway runs a service in gateway mode, without flows, with an MCP
+// endpoint until the test ends and returns the endpoint's URL.
+func startGateway(t *testing.T) string {
+	t.Helper()
+	return runService(t, "--gateway-address", "127.0.0.1:0")
+}
+
+// runService runs a service of args with an MCP endpoint until the test ends
+// and returns the endpoint's URL.
+func runService(t *testing.T, args ...string) string {
+	t.Helper()
 	for _, v := range []string{service.MCPTokenEnv, service.MCPTokenEnv + "_FILE"} {
 		t.Setenv(v, "")
 		os.Unsetenv(v)
 	}
 	t.Setenv(service.MCPTokenEnv, token)
-	o, err := service.ParseOptions([]string{"--file", filepath.Join("..", "..", "testdata", "timer.json"), "--mcp-address", "127.0.0.1:0", "--shutdown-timeout=2s"},
-		func(string) string { return "" }, false)
+	o, err := service.ParseOptions(append(args, "--mcp-address", "127.0.0.1:0", "--shutdown-timeout=2s"), func(string) string { return "" }, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +197,9 @@ func (c *client) result(method string, params map[string]any) map[string]any {
 }
 
 // call calls a tool and returns its structured content, which must equal its
-// text content parsed; isError says whether it is a tool error.
+// text content parsed; isError says whether it is a tool error. A tool error
+// has structured content only when its answer is needed to act on it, as for
+// a failed install; otherwise structured is nil.
 func (c *client) call(name string, args map[string]any) (structured map[string]any, text string, isError bool) {
 	c.t.Helper()
 	res := c.result("tools/call", map[string]any{"name": name, "arguments": args})
@@ -198,13 +213,10 @@ func (c *client) call(name string, args map[string]any) (structured map[string]a
 		c.t.Errorf("%s: content block %v", name, block)
 	}
 	isError, _ = res["isError"].(bool)
-	if isError {
-		if _, ok := res["structuredContent"]; ok {
-			c.t.Errorf("%s: a tool error with structured content", name)
-		}
+	structured, ok := res["structuredContent"].(map[string]any)
+	if isError && !ok {
 		return nil, text, true
 	}
-	structured, ok := res["structuredContent"].(map[string]any)
 	if !ok {
 		c.t.Fatalf("%s: no structured content: %v", name, res)
 	}
@@ -215,7 +227,7 @@ func (c *client) call(name string, args map[string]any) (structured map[string]a
 	if string(mustJSON(c.t, parsed)) != string(mustJSON(c.t, structured)) {
 		c.t.Errorf("%s: structuredContent differs from the text content", name)
 	}
-	return structured, text, false
+	return structured, text, isError
 }
 
 func mustJSON(t *testing.T, v any) []byte {
@@ -397,6 +409,100 @@ func TestEndpointRefusals(t *testing.T) {
 			if tc.want == http.StatusUnauthorized && res.Header.Get("WWW-Authenticate") != "Bearer" {
 				t.Errorf("WWW-Authenticate %q", res.Header.Get("WWW-Authenticate"))
 			}
+		})
+	}
+}
+
+// operateSession installs, observes, controls and uninstalls the flow id
+// through the operate tools of a gateway, as an agent would.
+func operateSession(t *testing.T, c *client, id string) {
+	want := map[string][4]bool{ // readOnly, destructive, idempotent, openWorld
+		"dif_flow_install":   {false, true, false, true},
+		"dif_flow_control":   {false, true, false, true},
+		"dif_flow_uninstall": {false, true, true, false},
+	}
+	listed := 0
+	for _, raw := range c.result("tools/list", nil)["tools"].([]any) {
+		tool := raw.(map[string]any)
+		hints, ok := want[tool["name"].(string)]
+		if !ok {
+			continue
+		}
+		listed++
+		a, _ := tool["annotations"].(map[string]any)
+		if got := [4]bool{a["readOnlyHint"] == true, a["destructiveHint"] == true, a["idempotentHint"] == true, a["openWorldHint"] == true}; got != hints {
+			t.Errorf("%s: annotations %v, want %v", tool["name"], a, hints)
+		}
+	}
+	if listed != 3 {
+		t.Fatalf("%d operate tools listed, want 3", listed)
+	}
+
+	source := "flow " + id + " { timer:t(period: 50) as in -> log as out }"
+	if v, _, isError := c.call("dif_validate", map[string]any{"source": source}); isError || v["valid"] != true {
+		t.Fatalf("dif_validate: %v", v)
+	}
+	installed, text, isError := c.call("dif_flow_install", map[string]any{"id": id, "source": source})
+	if isError || installed["id"] != id || installed["state"] != "started" || len(installed["steps"].([]any)) != 2 {
+		t.Fatalf("dif_flow_install: %s", text)
+	}
+	if strings.Contains(text, "period") {
+		t.Errorf("dif_flow_install shows an option: %s", text)
+	}
+	status, _, _ := c.call("dif_runtime_status", nil)
+	found := false
+	for _, raw := range status["flows"].([]any) {
+		if f := raw.(map[string]any); f["id"] == id && f["state"] == "started" {
+			found = true
+		}
+	}
+	if status["mode"] != "gateway" || !found {
+		t.Errorf("dif_runtime_status: %v", status)
+	}
+	for _, step := range [][2]string{{"pause", "paused"}, {"resume", "started"}, {"stop", "stopped"}, {"start", "started"}, {"restart", "started"}} {
+		got, text, isError := c.call("dif_flow_control", map[string]any{"id": id, "action": step[0], "stopTimeoutMs": 500})
+		if isError || got["state"] != step[1] || got["action"] != step[0] {
+			t.Errorf("%s: %s", step[0], text)
+		}
+	}
+
+	// A draft that does not validate changes nothing, and says why.
+	failed, text, isError := c.call("dif_flow_install", map[string]any{"id": id, "source": "flow " + id + " { timer:t(period: 50) as in -> nosuchstep:x as bad -> log as out }"})
+	diagnostics, _ := failed["diagnostics"].([]any)
+	if !isError || failed["stage"] != "resolve" || len(diagnostics) == 0 || !strings.Contains(failed["installedNow"].(string), "still runs") {
+		t.Errorf("an invalid install: %s", text)
+	}
+	if got, _, _ := c.call("dif_flow_get", map[string]any{"id": id}); got["state"] != "started" {
+		t.Errorf("after an invalid install: %v", got)
+	}
+
+	removed, text, isError := c.call("dif_flow_uninstall", map[string]any{"id": id})
+	if isError || removed["uninstalled"] != true {
+		t.Errorf("dif_flow_uninstall: %s", text)
+	}
+	if _, text, isError := c.call("dif_flow_uninstall", map[string]any{"id": id}); !isError || !strings.Contains(text, "is not installed") {
+		t.Errorf("a second uninstall: %v %s", isError, text)
+	}
+}
+
+func TestStatelessClientOperates(t *testing.T) {
+	c := newClient(t, startGateway(t), stateless)
+	if instructions, _ := c.result("server/discover", nil)["instructions"].(string); !strings.Contains(instructions, "dif_flow_install") {
+		t.Errorf("instructions: %q", instructions)
+	}
+	operateSession(t, c, "stateless")
+}
+
+func TestHandshakeClientOperates(t *testing.T) {
+	url := startGateway(t)
+	for _, version := range []string{"2025-11-25", "2025-06-18"} {
+		t.Run(version, func(t *testing.T) {
+			c := newClient(t, url, "")
+			c.result("initialize", map[string]any{"protocolVersion": version, "capabilities": map[string]any{},
+				"clientInfo": map[string]any{"name": "contract-test", "version": "1"}})
+			c.version = version
+			c.send("notifications/initialized", nil, true)
+			operateSession(t, c, "handshake-"+strings.ReplaceAll(version, "-", ""))
 		})
 	}
 }
