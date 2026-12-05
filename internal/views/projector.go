@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
@@ -36,7 +36,7 @@ type Manager struct {
 	nodes    stepdef.NodeLog
 	taps     TapSource
 	compiler Compiler
-	logger   *log.Logger
+	logger   *slog.Logger
 
 	mu      sync.RWMutex
 	views   map[string]*View
@@ -49,25 +49,20 @@ type runningProjector struct {
 }
 
 // NewManager creates a view manager bound to ch, optional history NodeLog,
-// optional live TapSource, and Simple expression compiler.
-func NewManager(ch *channels.Runtime, nodes stepdef.NodeLog, taps TapSource, compiler Compiler) *Manager {
+// optional live TapSource, and Simple expression compiler. It logs projector
+// warnings to logger; nil means slog.Default().
+func NewManager(ch *channels.Runtime, nodes stepdef.NodeLog, taps TapSource, compiler Compiler, logger *slog.Logger) *Manager {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	return &Manager{
 		channels: ch,
 		nodes:    nodes,
 		taps:     taps,
 		compiler: compiler,
-		logger:   log.Default(),
+		logger:   logger,
 		views:    map[string]*View{},
 		running:  map[string]*runningProjector{},
-	}
-}
-
-// SetLogger sets the logger for projector warnings.
-func (m *Manager) SetLogger(l *log.Logger) {
-	if l != nil {
-		m.mu.Lock()
-		m.logger = l
-		m.mu.Unlock()
 	}
 }
 
@@ -176,7 +171,7 @@ func (m *Manager) ReplaceViews(ctx context.Context, specs []flowimpl.ViewSpec) e
 	return m.StartAll(ctx)
 }
 
-func (m *Manager) startOne(parent context.Context, v *View, nodes stepdef.NodeLog, taps TapSource, logger *log.Logger) error {
+func (m *Manager) startOne(parent context.Context, v *View, nodes stepdef.NodeLog, taps TapSource, logger *slog.Logger) error {
 	useHistory := v.spec.NeedsHistory()
 	if !useHistory && nodes != nil {
 		// In-memory start: "latest" prefers live taps when available so it
@@ -227,7 +222,7 @@ func (m *Manager) startOne(parent context.Context, v *View, nodes stepdef.NodeLo
 	pctx, cancel := context.WithCancel(context.Background())
 	unsub := taps.Listen(v.spec.Flow, v.spec.Step, v.spec.Status, func(rec stepdef.NodeRecord) {
 		if err := v.Apply(pctx, rec.Message, rec.State, ""); err != nil && !errors.Is(err, ErrMaxKeys) {
-			logger.Printf("view %q: projection error: %v", v.spec.Name, err)
+			logger.Warn("view projection failed", "view", v.spec.Name, stepdef.ErrorAttr(err))
 		}
 	})
 	done := make(chan struct{})
@@ -249,7 +244,7 @@ func (m *Manager) startOne(parent context.Context, v *View, nodes stepdef.NodeLo
 	return nil
 }
 
-func runHistoryProjector(ctx context.Context, v *View, nodes stepdef.NodeLog, logger *log.Logger) {
+func runHistoryProjector(ctx context.Context, v *View, nodes stepdef.NodeLog, logger *slog.Logger) {
 	type item struct {
 		rec  stepdef.NodeRecord
 		next string
@@ -269,7 +264,7 @@ func runHistoryProjector(ctx context.Context, v *View, nodes stepdef.NodeLog, lo
 		if errors.Is(err, stepdef.ErrCursorExpired) {
 			oldest, _, berr := nodes.Bounds()
 			if berr == nil {
-				logger.Printf("view %q: cursor %s older than retained history %s; advancing to oldest", v.spec.Name, cursor, oldest)
+				logger.Warn("view position older than the retained history; it advances to the oldest", "view", v.spec.Name, "position", cursor, "oldest", oldest)
 				_ = v.SetCursor(oldest)
 				v.setCaughtUp(false)
 				continue
@@ -281,12 +276,12 @@ func runHistoryProjector(ctx context.Context, v *View, nodes stepdef.NodeLog, lo
 				return
 			}
 			if aerr := v.Apply(ctx, it.rec.Message, it.rec.State, it.next); aerr != nil && !errors.Is(aerr, ErrMaxKeys) {
-				logger.Printf("view %q: apply state %s: %v", v.spec.Name, it.rec.State, aerr)
+				logger.Warn("view did not apply a state", "view", v.spec.Name, "state", it.rec.State, stepdef.ErrorAttr(aerr))
 				_ = v.SetCursor(it.next)
 			}
 		}
 		if err != nil {
-			logger.Printf("view %q: history scan error, retrying: %v", v.spec.Name, err)
+			logger.Warn("view history not read, trying again", "view", v.spec.Name, stepdef.ErrorAttr(err))
 			select {
 			case <-ctx.Done():
 				return

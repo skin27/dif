@@ -49,7 +49,9 @@ func NewChannels(config channels.Config) (*Channels, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Channels{Runtime: r, queues: map[string]*memQueue{}, topics: map[string]*memTopic{}, cookies: newCookieStore(), https: newHTTPSListeners()}, nil
+	c := &Channels{Runtime: r, queues: map[string]*memQueue{}, topics: map[string]*memTopic{}, cookies: newCookieStore(), https: newHTTPSListeners()}
+	c.subs.taps.logger = config.Logger
+	return c, nil
 }
 
 // errNoRuntime is the error of a step that needs the runtime of its flow (its

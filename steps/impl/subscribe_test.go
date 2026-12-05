@@ -300,7 +300,7 @@ func TestLiveSubscriptionDropsWhenFull(t *testing.T) {
 	if taps.Dropped() != 3 || st.DroppedTaps != 3 || len(slow.items) != 2 || slow.count.dropped.Load() != 3 {
 		t.Errorf("dropped %d (status %+v), %d waiting: want 3 dropped and 2 waiting", taps.Dropped(), st, len(slow.items))
 	}
-	if !strings.Contains(logs.String(), "droppedTaps") {
+	if !strings.Contains(logs.String(), "WARN live subscription full, messages are dropped; the count is droppedTaps in /status flow=") {
 		t.Errorf("the first drop was not logged: %q", logs.String())
 	}
 	taps.unsubscribe(slow)

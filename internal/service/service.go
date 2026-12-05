@@ -69,6 +69,7 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	if s.options.Channels != nil {
 		config = *s.options.Channels
 	}
+	config.Logger = s.logger
 	runtime, openErr := api.NewRuntime(config)
 	if openErr != nil {
 		return openErr

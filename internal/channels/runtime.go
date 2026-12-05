@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"sort"
 	"sync"
@@ -27,6 +28,11 @@ type Config struct {
 	Idempotency     map[string]IdempotencyConfig `json:"idempotency,omitempty"`
 	STOMP           *STOMPConfig                 `json:"stomp,omitempty"`
 	History         *HistoryConfig               `json:"history,omitempty"`
+
+	// Logger receives what the runtime itself logs (a dropped event or live
+	// subscription message, a stopped history, a failing view), not what its
+	// flows log; nil means slog.Default(). It is not configuration.
+	Logger *slog.Logger `json:"-"`
 }
 
 type QueueConfig struct {
