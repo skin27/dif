@@ -157,20 +157,13 @@ func analyticsURL(address string, f api.AnalyticsFilter, by string) string {
 }
 
 func fetchRemoteAnalytics(address string, f api.AnalyticsFilter, by string) (api.AnalyticsReport, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, analyticsURL(address, f, by), nil)
+	req, err := http.NewRequest(http.MethodGet, analyticsURL(address, f, by), nil)
 	if err != nil {
 		return api.AnalyticsReport{}, fmt.Errorf("the address %s: %w", address, err)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, data, err := newRemoteService(address, 30*time.Second).call(req)
 	if err != nil {
-		return api.AnalyticsReport{}, fmt.Errorf("the service at %s cannot be reached: %w", address, err)
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
-	if err != nil {
-		return api.AnalyticsReport{}, fmt.Errorf("the answer of the service at %s: %w", address, err)
+		return api.AnalyticsReport{}, err
 	}
 	said := firstLine(strings.TrimSpace(string(data)))
 	switch res.StatusCode {
