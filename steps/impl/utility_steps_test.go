@@ -1,8 +1,10 @@
 package impl
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"regexp"
 	"strings"
 	"testing"
@@ -78,14 +80,25 @@ func TestDelay(t *testing.T) {
 }
 
 func TestLogger(t *testing.T) {
-	buf := captureLog(t)
-	m := message.New("hi")
-	m["foo"] = "bar"
-	process(t, "logger", map[string]any{"loggingLevel": "WARN", "language": "simple", "expression": "body ${body}, foo ${header.foo}"}, m)
-	process(t, "logger", nil, m)
-	process(t, "logger", map[string]any{"language": "constant", "expression": "${body}"}, m)
-	process(t, "logger", map[string]any{"loggingLevel": "OFF"}, m)
-	want := "step test-step: WARN body hi, foo bar\nstep test-step: INFO hi\nstep test-step: INFO ${body}\n"
+	var buf bytes.Buffer
+	ctx := stepdef.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug - 4, ReplaceAttr: dropTime})))
+	m := message.Message{message.Body: "hi", "foo": "bar", message.MessageID: "m1", message.TraceID: "t1"}
+	for _, opts := range []map[string]any{
+		{"loggingLevel": "WARN", "language": "simple", "expression": "body ${body}, foo ${header.foo}"},
+		nil,
+		{"language": "constant", "expression": "${body}"},
+		{"loggingLevel": "TRACE", "language": "constant", "expression": "fine"},
+		{"loggingLevel": "OFF"},
+	} {
+		p := mustProcessor(t, stepdef.Action, "logger", opts).(stepdef.ActionProcessor)
+		if _, err := p.Process(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := `level=WARN msg=logger step=test-step text="body hi, foo bar" message_id=m1 trace_id=t1` + "\n" +
+		`level=INFO msg=logger step=test-step text=hi message_id=m1 trace_id=t1` + "\n" +
+		`level=INFO msg=logger step=test-step text=${body} message_id=m1 trace_id=t1` + "\n" +
+		`level=DEBUG-4 msg=logger step=test-step text=fine message_id=m1 trace_id=t1` + "\n"
 	if buf.String() != want {
 		t.Errorf("log = %q, want %q", buf.String(), want)
 	}

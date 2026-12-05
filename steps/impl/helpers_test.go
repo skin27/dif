@@ -3,8 +3,10 @@ package impl
 import (
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
 	"log"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -121,7 +123,8 @@ func route(t *testing.T, uri string, opts map[string]any, links []stepdef.Link, 
 }
 
 // captureLog sends the standard logger's output to the returned buffer for
-// the rest of the test.
+// the rest of the test: what is logged to slog.Default() without a logger in
+// the context, as slog.Default() writes to the standard logger.
 func captureLog(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer
@@ -133,6 +136,19 @@ func captureLog(t *testing.T) *bytes.Buffer {
 		log.SetFlags(flags)
 	})
 	return &buf
+}
+
+// textLog returns a logger that writes text records without their time to w.
+func textLog(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{ReplaceAttr: dropTime}))
+}
+
+// dropTime leaves the time out of a record, for a test to compare it.
+func dropTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
 }
 
 // TestEverySchemaIsRegistered guards against a schema file without a step.

@@ -7,7 +7,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -100,7 +99,7 @@ func startAS2(t *testing.T, opts map[string]any, fail func(message.Message) erro
 	t.Helper()
 	src := mustProcessor(t, stepdef.Source, "as2", opts).(stepdef.ReadySourceProcessor)
 	logged := &lockedBuffer{}
-	ctx, cancel := context.WithCancel(stepdef.WithLogger(context.Background(), log.New(logged, "", 0)))
+	ctx, cancel := context.WithCancel(stepdef.WithLogger(context.Background(), textLog(logged)))
 	ep := &as2Endpoint{msgs: make(chan message.Message, 50), cancel: cancel, done: make(chan error, 1), logged: logged}
 	ready := make(chan struct{})
 	go func() {
@@ -226,7 +225,7 @@ func TestAS2AReceiptThatSaysNo(t *testing.T) {
 				t.Errorf("the flow got the message: %v", m)
 			default:
 			}
-			if !strings.Contains(ep.logged.String(), "message <dif-") {
+			if !strings.Contains(ep.logged.String(), `level=WARN msg="as2 message rejected" step=test-step address=`) || !strings.Contains(ep.logged.String(), "as2_message_id=<dif-") {
 				t.Errorf("log = %q", ep.logged.String())
 			}
 		})

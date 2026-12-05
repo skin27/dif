@@ -30,11 +30,12 @@ import (
 // closed, as go-xml leaves them with nil resolvers. A stylesheet that is
 // somebody's input must not read the files of the host.
 type xsltAction struct {
+	step  string // the id of the step, for the log of xsl:message
 	sheet *xslt.Stylesheet
 	out   xslt.OutputSettings
 }
 
-func newXSLTAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
+func newXSLTAction(stepID string, p stepdef.Params) (stepdef.Processor, error) {
 	inline, file := p["resource"].(string), p["path"].(string)
 	var src string
 	switch {
@@ -53,7 +54,7 @@ func newXSLTAction(_ string, p stepdef.Params) (stepdef.Processor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return xsltAction{sheet, sheet.Output()}, nil
+	return xsltAction{stepID, sheet, sheet.Output()}, nil
 }
 
 func (a xsltAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
@@ -66,7 +67,7 @@ func (a xsltAction) Process(ctx context.Context, m message.Message) (message.Mes
 		return nil, fmt.Errorf("xslt: %s", firstLine(err))
 	}
 	for _, msg := range res.Messages {
-		stepdef.Logger(ctx).Printf("xslt: %s", strings.TrimSpace(msg))
+		stepdef.Logger(ctx).Info("xsl:message", append([]any{stepdef.LogStep, a.step, "text", strings.TrimSpace(msg)}, stepdef.MessageAttrs(m)...)...)
 	}
 	m[message.Body] = a.serialize(res)
 	return m, nil

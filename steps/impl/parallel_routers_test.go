@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -304,7 +303,7 @@ func TestParallelEnrichBranchTimeout(t *testing.T) {
 		}
 		src := &flowdef.Node{ID: "src", Kind: flowdef.Source, URI: "message:in", Next: []*flowdef.Node{routerNode}}
 		var logged bytes.Buffer
-		ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
+		ctx := stepdef.WithLogger(context.Background(), textLog(&logged))
 		res, err := engine.Run(ctx, &flowdef.Flow{ID: "par-enrich", Source: src}, message.New(`{"a":1}`))
 		return res, err, logged.String()
 	}

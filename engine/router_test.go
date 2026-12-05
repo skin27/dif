@@ -1,10 +1,9 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -99,8 +98,8 @@ func TestRunRouteFails(t *testing.T) {
 		t.Errorf("ran = %q, want x: a failed route ends the message", got)
 	}
 
-	var logged bytes.Buffer
-	ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
+	logger, logged := newLogCapture()
+	ctx := stepdef.WithLogger(context.Background(), logger)
 	ran = nil
 	res, err := Run(ctx, routed(&ran, boom, both(true)), message.New("-"))
 	if err != nil {
@@ -109,8 +108,8 @@ func TestRunRouteFails(t *testing.T) {
 	if res.Message[message.Body] != "-z" || strings.Join(ran, " ") != "x z" {
 		t.Errorf("body = %v, ran = %v; want -z after x z", res.Message[message.Body], ran)
 	}
-	if want := "step r: detached route to link 0 failed: step x: boom"; !strings.Contains(logged.String(), want) {
-		t.Errorf("log = %q, want containing %q", logged.String(), want)
+	if _, ok := logged.Find(slog.LevelWarn, "detached route failed", "step", "r", "link", 0, "error", "step x: boom"); !ok {
+		t.Errorf("log = %q, want the failed detached route", logged)
 	}
 }
 

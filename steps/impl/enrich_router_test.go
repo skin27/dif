@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
 	"strings"
 	"testing"
 
@@ -221,14 +220,14 @@ func TestEnrichFails(t *testing.T) {
 		t.Errorf("err = %v, want the enrich route's error as is", err)
 	}
 	var logged bytes.Buffer
-	ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
+	ctx := stepdef.WithLogger(context.Background(), textLog(&logged))
 	r, _ = newRouter(t, stepdef.Router, "enrich", map[string]any{"useErrorRoute": "false"}, enrichLinks...)
 	m := message.New("{}")
 	routes, err := r.(stepdef.Gatherer).Gather(ctx, m, []stepdef.Outcome{{Err: boom}})
 	if err != nil || len(routes) != 1 || routes[0].Next != 0 || !sameMessage(routes[0].Message, m) {
 		t.Errorf("routes = %+v, err = %v; want the message unenriched along the main link", routes, err)
 	}
-	if !strings.Contains(logged.String(), "step test-step: enrichment failed, the message continues without it: boom") {
+	if !strings.Contains(logged.String(), `level=WARN msg="enrichment failed, the message continues without it" step=test-step error=boom message_id=`) {
 		t.Errorf("log = %q", logged.String())
 	}
 }

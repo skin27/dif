@@ -576,7 +576,7 @@ func TestReplaySubscriptionGap(t *testing.T) {
 	if err := s.stop(); err != nil {
 		t.Errorf("a gap stopped the source: %v", err)
 	}
-	if !strings.Contains(logs.String(), "older than the retained message history") {
+	if !strings.Contains(logs.String(), "WARN subscription position older than the retained history") {
 		t.Errorf("the gap was not logged: %q", logs.String())
 	}
 }

@@ -3,6 +3,7 @@ package impl
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -47,11 +48,19 @@ func (a delayAction) Process(ctx context.Context, m message.Message) (message.Me
 }
 
 // loggerAction writes an expression, such as ${body}, to the flow's log at a
-// level (INFO, WARN, ERROR; OFF writes nothing) and passes the message on.
+// level (TRACE, DEBUG, INFO, WARN, ERROR; OFF writes nothing) and passes the
+// message on.
 type loggerAction struct {
-	prefix string // "step <id>: <level> "
-	expr   expression
-	off    bool
+	step  string
+	level slog.Level
+	expr  expression
+	off   bool
+}
+
+// loggerLevels are the slog levels of the levels of the logger step; TRACE is
+// below DEBUG.
+var loggerLevels = map[string]slog.Level{
+	"TRACE": slog.LevelDebug - 4, "DEBUG": slog.LevelDebug, "INFO": slog.LevelInfo, "WARN": slog.LevelWarn, "ERROR": slog.LevelError,
 }
 
 func newLoggerAction(stepID string, p stepdef.Params) (stepdef.Processor, error) {
@@ -60,7 +69,7 @@ func newLoggerAction(stepID string, p stepdef.Params) (stepdef.Processor, error)
 		return nil, err
 	}
 	level := p["loggingLevel"].(string)
-	return loggerAction{prefix: "step " + stepID + ": " + level + " ", expr: expr, off: level == "OFF"}, nil
+	return loggerAction{step: stepID, level: loggerLevels[level], expr: expr, off: level == "OFF"}, nil
 }
 
 func (a loggerAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
@@ -71,7 +80,7 @@ func (a loggerAction) Process(ctx context.Context, m message.Message) (message.M
 	if err != nil {
 		return nil, err
 	}
-	stepdef.Logger(ctx).Print(a.prefix + s)
+	stepdef.Logger(ctx).Log(ctx, a.level, "logger", append([]any{stepdef.LogStep, a.step, "text", s}, stepdef.MessageAttrs(m)...)...)
 	return m, nil
 }
 

@@ -229,7 +229,7 @@ func TestGatewayInstallReportsSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := logs.String()
-	if strings.Count(out, `"msg":"gateway flow call","action":"install","flow_id":"orders","user":"admin","outcome":"success"`) != 1 {
+	if strings.Count(out, `"msg":"gateway flow call","action":"install","flow":"orders","user":"admin","outcome":"success"`) != 1 {
 		t.Errorf("install not logged once:\n%s", out)
 	}
 	if strings.Contains(out, secretURI) || strings.Contains(out, "acme") {

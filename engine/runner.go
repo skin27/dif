@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"log"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -50,7 +50,7 @@ type Runner struct {
 
 	resultMu     sync.Mutex // serializes onResult callbacks across concurrent workers
 	mu           sync.Mutex
-	logger       *log.Logger // the flow's logger for processors; nil for the standard logger
+	logger       *slog.Logger // the flow's logger for processors; nil for slog.Default()
 	state        State
 	ctx          context.Context // of the current run; done when stopping
 	cancel       context.CancelFunc
@@ -122,11 +122,8 @@ func (r *Runner) Trace(ctx context.Context, msg message.Message) (*Result, *Trac
 		ctx = context.Background()
 	}
 	r.mu.Lock()
-	logger := r.logger
+	ctx = r.withRunLogger(ctx)
 	r.mu.Unlock()
-	if logger != nil {
-		ctx = stepdef.WithLogger(ctx, logger)
-	}
 	tr := TraceFrom(ctx)
 	if tr == nil {
 		tr = NewTrace()
@@ -143,11 +140,8 @@ func (r *Runner) Debug(ctx context.Context, msg message.Message, dbg Debugger) (
 		ctx = context.Background()
 	}
 	r.mu.Lock()
-	logger := r.logger
+	ctx = r.withRunLogger(ctx)
 	r.mu.Unlock()
-	if logger != nil {
-		ctx = stepdef.WithLogger(ctx, logger)
-	}
 	tr := TraceFrom(ctx)
 	if tr == nil {
 		tr = NewTrace()
@@ -189,10 +183,7 @@ func (r *Runner) start(wait context.Context, strict bool) error {
 		return err
 	}
 
-	ctx := context.WithoutCancel(wait)
-	if r.logger != nil {
-		ctx = stepdef.WithLogger(ctx, r.logger)
-	}
+	ctx := r.withRunLogger(context.WithoutCancel(wait))
 	// Stop cancels ctx: the source stops and no new message is taken. A message
 	// the flow has taken runs with msgCtx, which only ForceStop cancels, so by
 	// default it completes and is never lost halfway.
@@ -319,12 +310,24 @@ func (r *Runner) StopContext(ctx context.Context) error {
 	}
 }
 
-// SetLogger sets the logger the flow's processors log to, such as the log
-// step; it applies from the next Start. Without one they use the standard logger.
-func (r *Runner) SetLogger(l *log.Logger) {
+// SetLogger sets the logger the flow and its processors log to, such as the
+// log step; it applies from the next Start. Without one they use
+// slog.Default(). Every record of a run has the attribute flow, the flow id.
+func (r *Runner) SetLogger(l *slog.Logger) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.logger = l
+}
+
+// withRunLogger returns ctx with the logger of a run: the flow's logger (or,
+// without one, the one ctx has, else slog.Default()) with the flow id, made
+// once per run and not per message. r.mu is held.
+func (r *Runner) withRunLogger(ctx context.Context) context.Context {
+	l := r.logger
+	if l == nil {
+		l = stepdef.Logger(ctx)
+	}
+	return stepdef.WithLogger(ctx, l.With(stepdef.LogFlow, r.flow.ID))
 }
 
 // Pause stops the flow from taking new messages; a message in progress completes.
@@ -497,7 +500,7 @@ func (r *Runner) loop(ctx, sourceCtx, msgCtx context.Context, done, ready chan s
 		// Publish completion only after logging, so Stop/Wait also wait for the
 		// final source log write and callers can safely inspect their log buffer.
 		if err != nil {
-			stepdef.Logger(ctx).Printf("source stopped: %v", err)
+			stepdef.Logger(ctx).Error("source stopped", stepdef.ErrorAttr(err))
 		}
 		if err != nil && sourceCtx.Err() == nil {
 			stepdef.ReportSourceFailure(sourceCtx, err)
@@ -567,7 +570,7 @@ func (r *Runner) loop(ctx, sourceCtx, msgCtx context.Context, done, ready chan s
 			defer releasing.Done()
 			send := func(m message.Message) error { return r.emit(ctx, envelope{msg: m, from: n}) }
 			if err := n.Processor.(stepdef.Releaser).Release(ctx, send); err != nil && ctx.Err() == nil {
-				stepdef.Logger(ctx).Printf("step %s stopped releasing: %v", n.ID, err)
+				stepdef.Logger(ctx).Error("step stopped releasing", stepdef.LogStep, n.ID, stepdef.ErrorAttr(err))
 			}
 		}()
 	}

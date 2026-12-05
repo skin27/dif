@@ -3,8 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
-	"io"
-	"log"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -110,7 +109,7 @@ func TestStopContextGivesStopHooksItsDeadline(t *testing.T) {
 	f := &flowdef.Flow{ID: "flow", Source: &flowdef.Node{ID: "s", Kind: flowdef.Source,
 		Next: []*flowdef.Node{{ID: "stuck", Kind: flowdef.Action, Processor: s}}}}
 	r := NewRunner(f, nil)
-	r.SetLogger(log.New(io.Discard, "", 0))
+	r.SetLogger(slog.New(slog.DiscardHandler))
 	r.stopTimeout = time.Hour
 	must(t, r.Start())
 

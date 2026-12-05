@@ -43,6 +43,7 @@ import (
 // Not supported: asynchronous receipts (a sender that asks for one gets the
 // receipt in the response), and the options as2From and as2To are not checked.
 type as2Source struct {
+	step          string // the id of the source, for its log
 	addr, pattern string
 	structure     as2Structure
 	fqdn          string
@@ -51,8 +52,9 @@ type as2Source struct {
 	decrypt, signKey, signChain, validate *lazyKeys
 }
 
-func newAS2Source(_ string, p stepdef.Params) (stepdef.Processor, error) {
+func newAS2Source(stepID string, p stepdef.Params) (stepdef.Processor, error) {
 	s := &as2Source{
+		step:    stepID,
 		pattern: p["requestUriPattern"].(string),
 		fqdn:    p["serverFqdn"].(string),
 	}
@@ -216,7 +218,7 @@ func (s *as2Source) handler(ctx context.Context, emit stepdef.Emit) http.Handler
 
 		receiver, signer, err := s.receiver(r.Context())
 		if err != nil {
-			stepdef.Logger(ctx).Printf("as2 %s: %v", s.addr, err)
+			stepdef.Logger(ctx).Error("as2 keys cannot be read", stepdef.LogStep, s.step, "address", s.addr, stepdef.ErrorAttr(err))
 			http.Error(w, "the endpoint is not configured: its keys cannot be read", http.StatusInternalServerError)
 			return
 		}
@@ -240,7 +242,7 @@ func (s *as2Source) handler(ctx context.Context, emit stepdef.Emit) http.Handler
 			err = s.requireStructure(got)
 		}
 		if err != nil {
-			stepdef.Logger(ctx).Printf("as2 %s: message %s from %s: %v", s.addr, messageID, from, err)
+			stepdef.Logger(ctx).Warn("as2 message rejected", stepdef.LogStep, s.step, "address", s.addr, "as2_message_id", messageID, "as2_from", from, stepdef.ErrorAttr(err))
 			modifier := "unexpected-processing-error"
 			if f, ok := err.(*as2Failure); ok {
 				modifier = f.modifier
@@ -250,7 +252,7 @@ func (s *as2Source) handler(ctx context.Context, emit stepdef.Emit) http.Handler
 		}
 		m, err := s.message(got, from, to, messageID, r.Header.Get("Subject"))
 		if err != nil {
-			stepdef.Logger(ctx).Printf("as2 %s: message %s from %s: %v", s.addr, messageID, from, err)
+			stepdef.Logger(ctx).Warn("as2 message rejected", stepdef.LogStep, s.step, "address", s.addr, "as2_message_id", messageID, "as2_from", from, stepdef.ErrorAttr(err))
 			reply(dispositionError("unexpected-processing-error"), "")
 			return
 		}
@@ -267,7 +269,7 @@ func (s *as2Source) handler(ctx context.Context, emit stepdef.Emit) http.Handler
 				mic = micOf(got.mic, want.micalg)
 			}
 			if o.err != nil {
-				stepdef.Logger(ctx).Printf("as2 %s: message %s from %s: the flow failed: %v", s.addr, messageID, from, o.err)
+				stepdef.Logger(ctx).Warn("as2 message failed in the flow", stepdef.LogStep, s.step, "address", s.addr, "as2_message_id", messageID, "as2_from", from, stepdef.ErrorAttr(o.err))
 				reply(dispositionError("unexpected-processing-error"), mic)
 				return
 			}

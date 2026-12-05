@@ -1,11 +1,10 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -68,8 +67,8 @@ func TestRunErrorRoute(t *testing.T) {
 }
 
 func TestRunRedelivery(t *testing.T) {
-	var logged bytes.Buffer
-	ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
+	logger, logged := newLogCapture()
+	ctx := stepdef.WithLogger(context.Background(), logger)
 
 	var ran []string
 	calls := 0
@@ -80,8 +79,8 @@ func TestRunRedelivery(t *testing.T) {
 	if calls != 3 || res.Message[message.Body] != "ok" || strings.Join(ran, " ") != "y" {
 		t.Errorf("calls = %d, body = %v, ran = %v", calls, res.Message[message.Body], ran)
 	}
-	if want := "step x: redelivery 2 of 2 in 1ms after: flaky"; !strings.Contains(logged.String(), want) {
-		t.Errorf("log = %q, want containing %q", logged.String(), want)
+	if _, ok := logged.Find(slog.LevelWarn, "step failed, redelivering", "step", "x", "redelivery", 2, "redeliveries", 2, "delay_ms", 1, "error", "flaky"); !ok {
+		t.Errorf("log = %q, want the second redelivery", logged)
 	}
 
 	// Redeliveries exhausted: the error route takes over.
@@ -172,17 +171,17 @@ func TestPermanentFailureIsNotRedelivered(t *testing.T) {
 		errs  []error
 		delay time.Duration
 		calls int
-		log   string
+		log   string // the message of the WARN record of step x with the error
 	}{
-		{"transient", []error{bad()}, time.Millisecond, 4, "step x: redelivery 3 of 3 in 1ms after: bad input"},
-		{"permanent", []error{stepdef.Permanent(bad())}, time.Minute, 1, "step x: failed permanently, not redelivered: bad input"},
-		{"wrapped permanent", []error{fmt.Errorf("%w", stepdef.Permanent(bad()))}, time.Minute, 1, "step x: failed permanently, not redelivered: bad input"},
-		{"transient then permanent", []error{bad(), stepdef.Permanent(bad())}, time.Millisecond, 2, "step x: failed permanently, not redelivered: bad input"},
+		{"transient", []error{bad()}, time.Millisecond, 4, "step failed, redelivering"},
+		{"permanent", []error{stepdef.Permanent(bad())}, time.Minute, 1, "failed permanently, not redelivered"},
+		{"wrapped permanent", []error{fmt.Errorf("%w", stepdef.Permanent(bad()))}, time.Minute, 1, "failed permanently, not redelivered"},
+		{"transient then permanent", []error{bad(), stepdef.Permanent(bad())}, time.Millisecond, 2, "failed permanently, not redelivered"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var logged bytes.Buffer
-			ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
+			logger, logged := newLogCapture()
+			ctx := stepdef.WithLogger(context.Background(), logger)
 			var ran []string
 			calls := 0
 			f := withError(&ran, scripted{&calls, tt.errs}, 3)
@@ -207,8 +206,8 @@ func TestPermanentFailureIsNotRedelivered(t *testing.T) {
 				t.Errorf("body = %v, error.message = %v, error.step = %v, error.class = %v; want the error route with the headers of the failure",
 					m[message.Body], m[ErrorMessage], m[ErrorStep], m[ErrorClass])
 			}
-			if !strings.Contains(logged.String(), tt.log) {
-				t.Errorf("log = %q, want containing %q", logged.String(), tt.log)
+			if _, ok := logged.Find(slog.LevelWarn, tt.log, "step", "x", "error", "bad input"); !ok {
+				t.Errorf("log = %q, want a WARN record %q", logged, tt.log)
 			}
 		})
 	}

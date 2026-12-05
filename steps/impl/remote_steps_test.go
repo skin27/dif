@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -436,11 +435,11 @@ func TestRemoteSourceStuckFilesAreNotConsumedAgain(t *testing.T) {
 func TestRemoteSourceKeepsPollingAfterAFailedPoll(t *testing.T) {
 	forEachProtocol(t, func(t *testing.T, e remoteEnv) {
 		var logged lockedBuffer
-		ctx := stepdef.WithLogger(context.Background(), log.New(&logged, "", 0))
+		ctx := stepdef.WithLogger(context.Background(), textLog(&logged))
 		// The directory does not exist and is not created.
 		r := startRemoteCtx(ctx, remoteSourceStep(t, e, "later", map[string]any{"autoCreate": false}), nil)
 
-		waitForLog(t, &logged, e.scheme+" 127.0.0.1")
+		waitForLog(t, &logged, `level=WARN msg="poll failed" step=test-step protocol=`+e.scheme+" host=127.0.0.1")
 		write(t, e.local("later/a.txt"), "A")
 		if got := r.take(t, 1); got[0][FileName] != "a.txt" {
 			t.Errorf("file = %v", got[0][FileName])

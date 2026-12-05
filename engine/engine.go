@@ -706,7 +706,7 @@ func (r *run) runDetached(ctx context.Context, owner *flowdef.Node, hook string,
 	_, err := sub.path(ctx, target, msg)
 	r.trail = append(r.trail, sub.trail...)
 	if err != nil {
-		stepdef.Logger(ctx).Printf("step %s: %s observer %s failed: %v", owner.ID, hook, target.ID, err)
+		stepdef.Logger(ctx).Warn("observer failed", append([]any{stepdef.LogStep, owner.ID, "hook", hook, "observer", target.ID, stepdef.ErrorAttr(err)}, stepdef.MessageAttrs(msg)...)...)
 	}
 }
 
@@ -869,7 +869,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 		case stepdef.ActionProcessor:
 			var out message.Message
 			var err error
-			tries, err = r.retry(ctx, n, func() (err error) {
+			tries, err = r.retry(ctx, n, msg, func() (err error) {
 				out, err = p.Process(ctx, msg)
 				if err == nil && out == nil {
 					err = errors.New("returned no message")
@@ -885,7 +885,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 			r.replyIfOneWay(msg)
 		case stepdef.SinkProcessor:
 			var err error
-			if tries, err = r.retry(ctx, n, func() error { return p.Consume(ctx, msg) }); err != nil {
+			if tries, err = r.retry(ctx, n, msg, func() error { return p.Consume(ctx, msg) }); err != nil {
 				elapsed := elapsedSince(timed, start)
 				r.recordTrace(n, elapsed, beforeBody, beforeHeaders, beforeVars, msg, err)
 				return r.failStep(ctx, n, msg, before, err, elapsed, tries)
@@ -896,7 +896,7 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 		case stepdef.RouterProcessor:
 			var routes []stepdef.Route
 			var err error
-			tries, err = r.retry(ctx, n, func() (err error) {
+			tries, err = r.retry(ctx, n, msg, func() (err error) {
 				routes, err = p.Route(ctx, msg)
 				return err
 			})
@@ -967,8 +967,9 @@ func (r *run) path(ctx context.Context, n *flowdef.Node, msg message.Message) (m
 // handler for the failure allows redeliveries, after its delay. The handler is
 // chosen again after every failure. It stops when ctx is done, and at a
 // permanent failure (stepdef.IsPermanent), which no redelivery can cure. It
-// returns how often it called do.
-func (r *run) retry(ctx context.Context, n *flowdef.Node, do func() error) (int, error) {
+// returns how often it called do. msg, the message do runs with, identifies
+// it in the log.
+func (r *run) retry(ctx context.Context, n *flowdef.Node, msg message.Message, do func() error) (int, error) {
 	r.pendingUndo = nil
 	err := do()
 	if err == nil || (r.errh == nil && len(r.matched) == 0) {
@@ -984,11 +985,11 @@ func (r *run) retry(ctx context.Context, n *flowdef.Node, do func() error) (int,
 			break
 		}
 		if stepdef.IsPermanent(err) { // the same message fails the same way: the error route takes it now
-			stepdef.Logger(ctx).Printf("step %s: failed permanently, not redelivered: %v", n.ID, err)
+			stepdef.Logger(ctx).Warn("failed permanently, not redelivered", append([]any{stepdef.LogStep, n.ID, stepdef.ErrorAttr(err)}, stepdef.MessageAttrs(msg)...)...)
 			break
 		}
 		delay := redeliveryDelay(h, i)
-		stepdef.Logger(ctx).Printf("step %s: redelivery %d of %d in %v after: %v", n.ID, i, h.Redeliveries, delay, err)
+		stepdef.Logger(ctx).Warn("step failed, redelivering", append([]any{stepdef.LogStep, n.ID, "redelivery", i, "redeliveries", h.Redeliveries, stepdef.Millis("delay_ms", delay), stepdef.ErrorAttr(err)}, stepdef.MessageAttrs(msg)...)...)
 		t := time.NewTimer(delay)
 		select {
 		case <-t.C:
@@ -1073,7 +1074,7 @@ func (r *run) loop(ctx context.Context, n *flowdef.Node, msg message.Message, l 
 		}
 		var routes []stepdef.Route
 		var last bool
-		tries, err := r.retry(ctx, n, func() (err error) {
+		tries, err := r.retry(ctx, n, msg, func() (err error) {
 			routes, last, err = l.Round(ctx, msg, prev, round)
 			return err
 		})
@@ -1135,7 +1136,7 @@ func (r *run) runRoutes(ctx context.Context, n *flowdef.Node, msg message.Messag
 		switch {
 		case rt.Detached:
 			if err != nil {
-				stepdef.Logger(ctx).Printf("step %s: detached route to link %d failed: %v", n.ID, rt.Next, err)
+				stepdef.Logger(ctx).Warn("detached route failed", append([]any{stepdef.LogStep, n.ID, "link", rt.Next, stepdef.ErrorAttr(err)}, stepdef.MessageAttrs(rt.Message)...)...)
 			}
 		case gather:
 			if err != nil && (ctx.Err() != nil || errors.Is(err, ErrDebugAborted)) {
@@ -1324,7 +1325,7 @@ func (r *run) runRoutesParallel(ctx context.Context, n *flowdef.Node, msg messag
 		switch {
 		case rt.Detached:
 			if res.err != nil {
-				stepdef.Logger(ctx).Printf("step %s: detached route to link %d failed: %v", n.ID, rt.Next, res.err)
+				stepdef.Logger(ctx).Warn("detached route failed", append([]any{stepdef.LogStep, n.ID, "link", rt.Next, stepdef.ErrorAttr(res.err)}, stepdef.MessageAttrs(rt.Message)...)...)
 			}
 		case gather:
 			if res.err != nil && ctx.Err() != nil {

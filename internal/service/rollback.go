@@ -112,7 +112,7 @@ func (s *Service) serveRollback(w http.ResponseWriter, r *http.Request, token st
 // rollbackLogAttrs logs rollback request metadata without values or tokens.
 func rollbackLogAttrs(r *http.Request, req api.RollbackRequest) []any {
 	attrs := []any{"remote", r.RemoteAddr, "dry_run", req.DryRun}
-	for _, f := range [][2]string{{"flow_id", req.Flow}, {"message_id", req.MessageID}, {"to", req.To}} {
+	for _, f := range [][2]string{{"flow", req.Flow}, {"message_id", req.MessageID}, {"to", req.To}} {
 		if f[1] != "" {
 			attrs = append(attrs, f[0], f[1])
 		}

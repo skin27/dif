@@ -2,6 +2,7 @@ package impl
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -9,10 +10,11 @@ import (
 	stepdef "dif/steps/definition"
 )
 
-// logAction writes the message to the flow's logger and passes it on.
-// The trace id is always logged; headers and body on request. The values of
-// credential headers (see credentialHeaders) are masked, and the record of
-// the inbound headers, which repeats them, is left out.
+// logAction writes the message to the flow's logger, as one INFO record, and
+// passes it on. Its ids are always logged (message_id, trace_id); headers
+// (the group headers) and body on request. The values of credential headers
+// (see credentialHeaders) are masked, and the record of the inbound headers,
+// which repeats them, is left out.
 type logAction struct {
 	stepID      string
 	showHeaders bool
@@ -24,12 +26,7 @@ func newLogAction(stepID string, p stepdef.Params) (stepdef.Processor, error) {
 }
 
 func (l logAction) Process(ctx context.Context, m message.Message) (message.Message, error) {
-	var b strings.Builder
-	b.WriteString("step ")
-	b.WriteString(l.stepID)
-	b.WriteString(": traceid=")
-	b.WriteString(text(m[message.TraceID]))
-
+	attrs := append([]any{stepdef.LogStep, l.stepID}, stepdef.MessageAttrs(m)...)
 	if l.showHeaders {
 		keys := make([]string, 0, len(m))
 		for k := range m {
@@ -39,27 +36,20 @@ func (l logAction) Process(ctx context.Context, m message.Message) (message.Mess
 			}
 		}
 		slices.Sort(keys)
-		b.WriteString(" headers={")
-		for i, k := range keys {
-			if i > 0 {
-				b.WriteString(", ")
+		headers := make([]any, 0, len(keys))
+		for _, k := range keys {
+			v := "***"
+			if !credentialHeaders[strings.ToLower(k)] {
+				v = text(m[k])
 			}
-			b.WriteString(k)
-			b.WriteString("=")
-			if credentialHeaders[strings.ToLower(k)] {
-				b.WriteString("***")
-			} else {
-				b.WriteString(text(m[k]))
-			}
+			headers = append(headers, slog.String(k, v))
 		}
-		b.WriteString("}")
+		attrs = append(attrs, slog.Group("headers", headers...))
 	}
 	if l.showBody {
-		b.WriteString(" body=")
-		b.WriteString(text(m[message.Body]))
+		attrs = append(attrs, "body", text(m[message.Body]))
 	}
-
-	stepdef.Logger(ctx).Print(b.String())
+	stepdef.Logger(ctx).Info("message", attrs...)
 	return m, nil
 }
 

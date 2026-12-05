@@ -80,14 +80,16 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 			fl := groupLogs[id]
 			n := sequences[id].Add(1)
 			if err != nil {
-				fl.logger.Printf("message %d failed: %v", n, err)
+				fl.logger.Error("message failed", "flow", id, "seq", n, "error", err.Error())
 				return
 			}
-			handled := ""
+			// The shell shows the message it was sent back to the person who sent it.
+			attrs := []any{"flow", id, "seq", n, "message", messageJSON(res.Message), "trail", strings.Join(res.Trail, " -> "), "duration_ms", res.Duration.Milliseconds()}
 			if res.Err != nil {
-				handled = fmt.Sprintf(" (error route handled: %v)", res.Err)
+				fl.logger.Warn("message error handled", append(attrs, "error", res.Err.Error())...)
+				return
 			}
-			fl.logger.Printf("message %d: %s trail: %s (%d ms)%s", n, messageJSON(res.Message), strings.Join(res.Trail, " -> "), res.Duration.Milliseconds(), handled)
+			fl.logger.Info("message processed", attrs...)
 		}, api.FlowBindings(existing))
 		if err != nil {
 			return nil, err
@@ -107,7 +109,7 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 				return nil, err
 			}
 			groupLogs[flow.ID()] = fl
-			flow.SetLogger(fl.logger)
+			flow.SetLogger(fl.logger) // the runner adds the flow id
 			runners = append(runners, flow.Runner)
 		}
 		if err := eng.AddAll(runners); err != nil {
@@ -131,7 +133,7 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 		for id, fl := range groupLogs {
 			logs[id] = fl
 			programs[id] = prepared
-			fl.logger.Printf("flow %s loaded from %s", id, origins[id])
+			fl.logger.Info("flow loaded", "flow", id, "from", origins[id])
 		}
 		logsMu.Unlock()
 		return loaded.Flows, nil
@@ -143,7 +145,7 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 		defer logsMu.Unlock()
 		for _, f := range before {
 			if l := logs[f.ID]; l != nil && f.State != api.Stopped {
-				l.logger.Printf("flow %s stopped (dif exits)", f.ID)
+				l.logger.Info("flow stopped, dif exits", "flow", f.ID)
 			}
 		}
 		for _, l := range logs {
@@ -152,7 +154,7 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	// lifecycle runs a lifecycle operation on a flow and logs its new state.
-	lifecycle := func(op func(string) error, id, note string) error {
+	lifecycle := func(op func(string) error, id string, forced bool) error {
 		if err := op(id); err != nil {
 			return err
 		}
@@ -161,7 +163,11 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 			return err
 		}
 		if l, err := flowLogOf(id); err == nil {
-			l.logger.Printf("flow %s %s%s", id, flow.State(), note)
+			l.stateChanged(id, flow.State(), forced)
+		}
+		note := ""
+		if forced {
+			note = " (forced)"
 		}
 		con.say("flow %s %s%s", id, flow.State(), note)
 		return nil
@@ -282,7 +288,7 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 						} else {
 							con.say("flow %s started (loaded from %s)", flow.ID(), path)
 							if fl, err := flowLogOf(flow.ID()); err == nil {
-								fl.logger.Printf("flow %s started (loaded from %s)", flow.ID(), path)
+								fl.stateChanged(flow.ID(), flow.State(), false, "from", path)
 							}
 						}
 					}
@@ -319,7 +325,7 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 					break
 				}
 				op := map[string]func(string) error{"start": eng.StartFlow, "pause": eng.PauseFlow, "resume": eng.ResumeFlow}[cmd]
-				if err := lifecycle(op, id, ""); err != nil {
+				if err := lifecycle(op, id, false); err != nil {
 					flowError(err)
 				}
 			case "stop":
@@ -328,11 +334,11 @@ func runShell(stdin io.Reader, stdout, stderr io.Writer) int {
 				if !args(1, 1, "flow") {
 					break
 				}
-				op, note := eng.StopFlow, ""
+				op := eng.StopFlow
 				if force {
-					op, note = eng.ForceStopFlow, " (forced)"
+					op = eng.ForceStopFlow
 				}
-				if err := lifecycle(op, fields[0], note); err != nil {
+				if err := lifecycle(op, fields[0], force); err != nil {
 					flowError(err)
 				}
 			case "group":

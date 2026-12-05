@@ -237,7 +237,7 @@ func TestReplayEndpoint(t *testing.T) {
 
 	// The log: what was asked and what came of it, no value and no token.
 	text := logs.String()
-	for _, want := range []string{`"msg":"replay"`, `"flow_id":"orders"`, `"set":"approved"`, `"dry_run":true`, `"completed":2`, `"planned":3`, `"msg":"replay refused"`} {
+	for _, want := range []string{`"msg":"replay"`, `"flow":"orders"`, `"set":"approved"`, `"dry_run":true`, `"completed":2`, `"planned":3`, `"msg":"replay refused"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the log lacks %s", want)
 		}
@@ -396,7 +396,7 @@ func TestReplayExample(t *testing.T) {
 		return -1, -1
 	}
 	await(t, func() bool { _, failed := orders(); return failed == 6 }) // three orders, two deliveries each
-	if n := strings.Count(logs.String(), "resumes after step charge"); n != 3 {
+	if n := strings.Count(logs.String(), `"msg":"delivery resumes after a step","flow":"replay-orders"`); n != 3 {
 		t.Errorf("%d deliveries resumed after charge, want the second of each order:\n%s", n, logs.String())
 	}
 

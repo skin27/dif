@@ -554,8 +554,8 @@ func TestGatewayStatsReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := logs.String()
-	for _, line := range []string{`"msg":"gateway stats reset","flow_id":"a","user":"admin","installed":true`,
-		`"msg":"gateway stats reset","flow_id":"nope","user":"admin","installed":false`,
+	for _, line := range []string{`"msg":"gateway stats reset","flow":"a","user":"admin","installed":true`,
+		`"msg":"gateway stats reset","flow":"nope","user":"admin","installed":false`,
 		`"msg":"gateway stats reset","flows":2,"user":"admin"`} {
 		if !strings.Contains(out, line) {
 			t.Errorf("not logged: %s\n%s", line, out)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -214,7 +213,7 @@ func (f *flows) Install(id string, dil []byte, timeout time.Duration) *InstallRe
 	defer cancel()
 	r, views, input, err := f.build(ctx, e, dil, rep, nil)
 	if err != nil {
-		f.svc.logger.Warn("install rejected", "flow_id", id, "stage", rep.Stage, "error", err.Error())
+		f.svc.logger.Warn("install rejected", "flow", id, "stage", rep.Stage, "error", err.Error())
 		return rep
 	}
 	// Only now is the installed version touched: it releases its ports and
@@ -225,12 +224,12 @@ func (f *flows) Install(id string, dil []byte, timeout time.Duration) *InstallRe
 		if !stopRunner(old, timeout) {
 			err := fmt.Errorf("flow %q: the installed version did not stop", id)
 			rep.fail(stageStop, err, []api.Diagnostic{})
-			f.svc.logger.Error("install failed", "flow_id", id, "stage", stageStop)
+			f.svc.logger.Error("install failed", "flow", id, "stage", stageStop)
 			return rep
 		}
 	}
 	if err := f.launch(ctx, f.ctx, e, r, views, rep); err != nil {
-		f.svc.logger.Error("install failed", "flow_id", id, "stage", stageStart, "error", err.Error())
+		f.svc.logger.Error("install failed", "flow", id, "stage", stageStart, "error", err.Error())
 		f.unstore(id, rep)
 		return rep
 	}
@@ -239,16 +238,16 @@ func (f *flows) Install(id string, dil []byte, timeout time.Duration) *InstallRe
 			stopRunner(r, timeout)
 			f.discard(e)
 			rep.fail(stageStore, fmt.Errorf("flow %q could not be stored, so it is not installed: %w", id, err), []api.Diagnostic{})
-			f.svc.logger.Error("install failed", "flow_id", id, "stage", stageStore, "error", err.Error())
+			f.svc.logger.Error("install failed", "flow", id, "stage", stageStore, "error", err.Error())
 			f.unstore(id, rep)
 			return rep
 		}
 	}
 	f.publish(e, r, dil, rep.Flow, input)
 	for _, w := range rep.Warnings {
-		f.svc.logger.Warn("install warning", "flow_id", id, "warning", w)
+		f.svc.logger.Warn("install warning", "flow", id, "warning", w)
 	}
-	f.svc.logger.Info("flow installed", "flow_id", id, "replaced", old != nil, "duration_ms", time.Since(began).Milliseconds())
+	f.svc.logger.Info("flow installed", "flow", id, "replaced", old != nil, "duration_ms", time.Since(began).Milliseconds())
 	return rep
 }
 
@@ -316,7 +315,7 @@ func (f *flows) unstore(id string, rep *InstallReport) {
 	}
 	if err := f.forget(id); err != nil {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("nothing is installed under %q, but its stored version could not be deleted: it returns at the next restart: %v", id, err))
-		f.svc.logger.Error("stored flow not deleted; it returns at the next restart", "flow_id", id, "error", err.Error())
+		f.svc.logger.Error("stored flow not deleted; it returns at the next restart", "flow", id, "error", err.Error())
 	}
 }
 
@@ -389,7 +388,7 @@ func (f *flows) build(ctx context.Context, e *entry, dil []byte, rep *InstallRep
 		return nil, nil, "", rep.fail(stageLoad, err, nil)
 	}
 	flow := loaded.Flows[0]
-	flow.SetLogger(slog.NewLogLogger(f.svc.logger.With("flow_id", id).Handler(), slog.LevelInfo))
+	flow.SetLogger(f.svc.logger) // the runner adds the flow id
 	input, targets := flow.LocalChannels()
 	if input != "" {
 		consumers[input] = true
@@ -514,7 +513,7 @@ func (f *flows) watch(e *entry, r *engine.Runner, run int) {
 		case <-done:
 			if r.SourceError() == nil {
 				if r.Status().Source == "completed" {
-					f.svc.logger.Info("source completed", "flow_id", e.id)
+					f.svc.logger.Info("source completed", "flow", e.id)
 				}
 				return
 			}
@@ -563,7 +562,7 @@ func (f *flows) sourceFailed(e *entry, r *engine.Runner, run int, detached <-cha
 	e.failure = reason
 	f.mu.Unlock()
 	e.stopWatch()
-	f.svc.logger.Error("installed flow failed; it is stopped", "flow_id", e.id)
+	f.svc.logger.Error("installed flow failed; it is stopped", "flow", e.id)
 	stopRunner(r, duration(f.svc.options.ShutdownTimeout))
 }
 
@@ -583,7 +582,7 @@ func (f *flows) Uninstall(id string, timeout time.Duration) error {
 	defer f.release(e)
 	if e.runner == nil {
 		if err := f.forget(id); err != nil {
-			f.svc.logger.Error("stored flow not deleted; it returns at the next restart", "flow_id", id, "error", err.Error())
+			f.svc.logger.Error("stored flow not deleted; it returns at the next restart", "flow", id, "error", err.Error())
 			return fmt.Errorf("%w, but its stored version could not be deleted: it returns at the next restart: %w", ErrNotInstalled, err)
 		}
 		return ErrNotInstalled
@@ -599,13 +598,13 @@ func (f *flows) Uninstall(id string, timeout time.Duration) error {
 	f.mu.Unlock()
 	err = f.runtime.SyncViews(f.ctx, f.viewUnion())
 	f.viewsMu.Unlock()
-	f.svc.logger.Info("flow uninstalled", "flow_id", id)
+	f.svc.logger.Info("flow uninstalled", "flow", id)
 	var errs []error
 	if err != nil {
 		errs = append(errs, fmt.Errorf("flow %q is uninstalled, but its views did not stop: %w", id, err))
 	}
 	if err := f.forget(id); err != nil {
-		f.svc.logger.Error("stored flow not deleted; it returns at the next restart", "flow_id", id, "error", err.Error())
+		f.svc.logger.Error("stored flow not deleted; it returns at the next restart", "flow", id, "error", err.Error())
 		errs = append(errs, fmt.Errorf("flow %q is uninstalled now, but it could not be deleted from the install store: it returns at the next restart: %w", id, err))
 	}
 	return errors.Join(errs...)
@@ -633,7 +632,7 @@ func (f *flows) Start(id string) error {
 		f.mu.Lock()
 		e.failure = "start failed: " + err.Error()
 		f.mu.Unlock()
-		f.svc.logger.Error("flow did not start", "flow_id", id, "error", err.Error())
+		f.svc.logger.Error("flow did not start", "flow", id, "error", err.Error())
 		return fmt.Errorf("flow %q did not start: %w", id, err)
 	}
 	f.mu.Lock()
@@ -642,7 +641,7 @@ func (f *flows) Start(id string) error {
 	run := e.run
 	f.mu.Unlock()
 	f.watch(e, r, run)
-	f.svc.logger.Info("flow started", "flow_id", id)
+	f.svc.logger.Info("flow started", "flow", id)
 	return nil
 }
 
@@ -667,7 +666,7 @@ func (f *flows) Stop(id string, timeout time.Duration) error {
 	if !stopRunner(r, timeout) {
 		return fmt.Errorf("flow %q did not stop", id)
 	}
-	f.svc.logger.Info("flow stopped", "flow_id", id)
+	f.svc.logger.Info("flow stopped", "flow", id)
 	return nil
 }
 
@@ -946,9 +945,9 @@ func (f *flows) restoreOne(ctx context.Context, b *restored) (bool, error) {
 	}
 	f.publish(e, b.runner, b.stored.Document, b.rep.Flow, b.input)
 	for _, w := range b.rep.Warnings {
-		f.svc.logger.Warn("restore warning", "flow_id", id, "warning", w)
+		f.svc.logger.Warn("restore warning", "flow", id, "warning", w)
 	}
-	f.svc.logger.Info("flow restored", "flow_id", id)
+	f.svc.logger.Info("flow restored", "flow", id)
 	return true, nil
 }
 
@@ -957,7 +956,7 @@ func (f *flows) restoreFailed(id, stage string, err error) {
 	f.mu.Lock()
 	f.failures[id] = RestoreFailure{ID: id, Stage: stage, Error: err.Error()}
 	f.mu.Unlock()
-	f.svc.logger.Error("stored flow not restored; it stays stored", "flow_id", id, "stage", stage, "error", err.Error())
+	f.svc.logger.Error("stored flow not restored; it stays stored", "flow", id, "stage", stage, "error", err.Error())
 }
 
 // restoreEnded logs that ctx ended a restore and returns its error.

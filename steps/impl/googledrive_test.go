@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -358,14 +357,14 @@ func TestDriveSourceRetriesAFailedPoll(t *testing.T) {
 
 	// The token does not exist yet, as before the first oauth2token run.
 	src := mustProcessor(t, stepdef.Source, "googledrive:F", driveOpts(t, map[string]any{"initialDelay": 0, "delay": 5})).(stepdef.SourceProcessor)
-	ctx, cancel := context.WithCancel(stepdef.WithLogger(context.Background(), log.New(&logged, "", 0)))
+	ctx, cancel := context.WithCancel(stepdef.WithLogger(context.Background(), textLog(&logged)))
 	msgs := make(chan message.Message, 10)
 	done := make(chan error, 1)
 	go func() {
 		done <- src.Run(ctx, func(m message.Message, _ func(message.Message, error)) error { msgs <- m; return nil })
 	}()
 
-	waitForLog(t, &logged, `googledrive F: access token: tenant variable "tok"`)
+	waitForLog(t, &logged, `level=WARN msg="googledrive poll failed" step=test-step folder=F error="access token: tenant variable \"tok\"`)
 	setToken(t, "stale")
 	waitForLog(t, &logged, "401 Unauthorized: Invalid Credentials")
 

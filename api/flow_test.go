@@ -5,7 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -62,9 +63,19 @@ type outcome struct {
 	err error
 }
 
-// start loads and starts the flow in path, logging to logger (nil for the
-// standard logger); its results arrive on the returned channel.
-func start(t *testing.T, path string, logger *log.Logger) (*Flow, chan outcome) {
+// textLogger returns a logger that writes text records without their time to w.
+func textLogger(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}))
+}
+
+// start loads and starts the flow in path, logging to logger (nil for
+// slog.Default()); its results arrive on the returned channel.
+func start(t *testing.T, path string, logger *slog.Logger) (*Flow, chan outcome) {
 	t.Helper()
 	results := make(chan outcome, 100)
 	f, err := Load(path, func(res *Result, err error) { results <- outcome{res, err} })
@@ -108,7 +119,7 @@ func TestTimerSetBodySetHeaderLog(t *testing.T) {
 		step{"log", "sink", "log", map[string]any{"showHeaders": true, "showBody": true}},
 	)
 	var logged bytes.Buffer
-	f, results := start(t, path, log.New(&logged, "", 0))
+	f, results := start(t, path, textLogger(&logged))
 
 	for i := 1; i <= 3; i++ {
 		res := await(t, results)
@@ -131,7 +142,7 @@ func TestTimerSetBodySetHeaderLog(t *testing.T) {
 		t.Fatalf("logged %d lines, want 3:\n%s", len(lines), logged.String())
 	}
 	for i, line := range lines {
-		for _, want := range []string{"step log: traceid=", "greeting=hello", fmt.Sprintf("body=tick %d", i+1)} {
+		for _, want := range []string{"level=INFO msg=message flow=", " step=log message_id=", " trace_id=", " headers.greeting=hello", fmt.Sprintf(`body="tick %d"`, i+1)} {
 			if !strings.Contains(line, want) {
 				t.Errorf("log line %q, want containing %q", line, want)
 			}
@@ -265,7 +276,7 @@ func TestHTTPSFlows(t *testing.T) {
 
 	_, serverResults := start(t, server, nil)
 	var logged bytes.Buffer
-	_, clientResults := start(t, client, log.New(&logged, "", 0))
+	_, clientResults := start(t, client, textLogger(&logged))
 
 	res := await(t, clientResults)
 	if res.Message[Body] != "pong ping" || res.Message["http.status"] != 200 {
@@ -277,7 +288,7 @@ func TestHTTPSFlows(t *testing.T) {
 	if res := await(t, serverResults); res.Message[Body] != "pong ping" {
 		t.Errorf("server message = %v", res.Message)
 	}
-	if !strings.Contains(logged.String(), "body=pong ping") {
+	if !strings.Contains(logged.String(), `body="pong ping"`) {
 		t.Errorf("client log = %q", logged.String())
 	}
 }

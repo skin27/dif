@@ -357,7 +357,7 @@ func (s *Service) prepare(ctx context.Context, mode resolveMode) (*generation, e
 		return nil, staged
 	}
 	for _, flow := range loaded.Flows {
-		flow.SetLogger(slog.NewLogLogger(s.logger.With("flow_id", flow.ID()).Handler(), slog.LevelInfo))
+		flow.SetLogger(s.logger) // the runner adds the flow id
 		runners = append(runners, flow.Runner)
 	}
 	consumers := map[string]bool{}
@@ -387,14 +387,14 @@ func (s *Service) prepare(ctx context.Context, mode resolveMode) (*generation, e
 // onResult logs the outcome of a message of flow id that failed, or whose
 // error a handler took.
 func (s *Service) onResult(id string, res *api.Result, err error) {
-	attrs := []any{"flow_id", id}
+	attrs := []any{"flow", id}
 	if res != nil {
 		attrs = append(attrs, "duration_ms", res.Duration.Milliseconds(), "trace_id", res.Message[message.TraceID], "correlation_id", res.Message[message.CorrelationID])
 	}
 	if err != nil {
 		var stepError *engine.StepError
 		if errors.As(err, &stepError) {
-			attrs = append(attrs, "step_id", stepError.Step, "trace_id", stepError.Message[message.TraceID])
+			attrs = append(attrs, "step", stepError.Step, "trace_id", stepError.Message[message.TraceID])
 		}
 		s.logger.Error("message failed", attrs...)
 		return
@@ -626,7 +626,7 @@ func (s *Service) watchFailures(runners []*engine.Runner) (failures <-chan error
 				if r.SourceError() != nil {
 					failed <- fmt.Errorf("flow %q source failed", r.ID())
 				} else {
-					s.logger.Info("source completed", "flow_id", r.ID())
+					s.logger.Info("source completed", "flow", r.ID())
 				}
 			case <-watchDone:
 			}

@@ -325,7 +325,7 @@ func (r *run) runOneCompRoute(ctx context.Context, f compFrame, mode, parentStat
 		}
 		if stepdef.IsPermanent(runErr) { // the same message fails the same way: do not try again
 			if attempt < f.comp.Redeliveries {
-				stepdef.Logger(ctx).Printf("compensation %s: failed permanently, not redelivered: %v", f.comp.ID, runErr)
+				stepdef.Logger(ctx).Warn("compensation failed permanently, not redelivered", append([]any{stepdef.LogStep, f.step.ID, "compensation", f.comp.ID, stepdef.ErrorAttr(runErr)}, stepdef.MessageAttrs(base)...)...)
 			}
 			break
 		}

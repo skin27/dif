@@ -46,16 +46,16 @@ func TestRun(t *testing.T) {
 			"> send hello\nmessage sent to flow hello; its result is in the flow's log\n",
 			"> exit\nexit: 2 messages processed, 0 failed\n",
 		}, map[string][]string{"hello": {
-			"flow hello loaded from ../testdata/hello.json\n",
-			"flow hello started",
-			`message 1: {"Correlation-Id":"`,
-			`"Message-Id":"`,
-			`"body":"HELLO WORLD","greeting":"hello","metadata.step":"hello-sink","metadata.timestamp":"`,
-			`"metadata.trail":"flow:hello source:hello-source action:hello-action sink:hello-sink"}`,
-			"trail: source:hello-source -> action:hello-action -> sink:hello-sink (",
-			`message 2: {"Correlation-Id":"`,
-			`"body":"bye"`,
-			"flow hello stopped (dif exits)\n",
+			"flow loaded flow=hello from=../testdata/hello.json\n",
+			"flow state changed flow=hello state=started",
+			`message processed flow=hello seq=1 message="{\"Correlation-Id\":\"`,
+			`\"Message-Id\":\"`,
+			`\"body\":\"HELLO WORLD\",\"greeting\":\"hello\",\"metadata.step\":\"hello-sink\",\"metadata.timestamp\":\"`,
+			`\"metadata.trail\":\"flow:hello source:hello-source action:hello-action sink:hello-sink\"}"`,
+			`trail="source:hello-source -> action:hello-action -> sink:hello-sink" duration_ms=`,
+			`message processed flow=hello seq=2 message="{\"Correlation-Id\":\"`,
+			`\"body\":\"bye\"`,
+			"flow stopped, dif exits flow=hello\n",
 		}}},
 		{"request", []string{"../testdata/hello.json"}, "request hello bye\nstop hello\nrequest hello\nexit\n", 0, []string{
 			"> request hello bye\nreply from flow hello:\n" + `{"Correlation-Id":"`,
@@ -63,27 +63,27 @@ func TestRun(t *testing.T) {
 			`"body":"bye","greeting":"hello","metadata.step":"hello-sink","metadata.timestamp":"`,
 			`"metadata.trail":"flow:hello source:hello-source action:hello-action sink:hello-sink"}` + "\n",
 			"> request hello\nError: cannot send: flow is stopped\n",
-		}, map[string][]string{"hello": {`message 1: {"Correlation-Id":"`, `"body":"bye"`}}},
+		}, map[string][]string{"hello": {`message processed flow=hello seq=1 message="{\"Correlation-Id\":\"`, `\"body\":\"bye\"`}}},
 		{"stop keeps the CLI", []string{"../testdata/hello.json"}, "stop hello\nstatus\nsend hello\nstart hello\nsend hello\nexit\n", 0, []string{
 			"> stop hello\nflow hello stopped\n",
 			"> status\n1 flows: 0 messages processed, 0 failed\n",
 			"> send hello\nError: cannot send: flow is stopped\n",
 			"> start hello\nflow hello started\n",
 			"exit: 1 messages processed, 0 failed",
-		}, map[string][]string{"hello": {"flow hello stopped\n", "flow hello started", `message 1: {"Correlation-Id":"`, `"body":"HELLO WORLD"`}}},
+		}, map[string][]string{"hello": {"flow state changed flow=hello state=stopped\n", "flow state changed flow=hello state=started", `message processed flow=hello seq=1 message="{\"Correlation-Id\":\"`, `\"body\":\"HELLO WORLD\"`}}},
 		{"force stop", []string{"../testdata/hello.json"}, "stop hello --force\nstop --force hello\nstop\nstop a b\nexit\n", 0, []string{
 			"> stop hello --force\nflow hello stopped (forced)\n",
 			"> stop --force hello\nError: cannot stop: flow is stopped\n",
 			"> stop\nError: missing flow argument\n\nUsage:\n  stop <flow> [--force]\n",
 			"> stop a b\nError: unexpected argument 'b'\n\nUsage:\n  stop <flow> [--force]\n",
-		}, map[string][]string{"hello": {"flow hello stopped (forced)\n"}}},
+		}, map[string][]string{"hello": {"flow state changed flow=hello state=stopped forced=true\n"}}},
 		{"pause and start", []string{"../testdata/hello.json"}, "pause hello\nsend hello\npause hello\nstart hello\nstart hello\npause hello\nresume hello\nexit\n", 0, []string{
 			"> pause hello\nflow hello paused\n",
 			"> send hello\nError: cannot send: flow is paused\n",
 			"> pause hello\nError: cannot pause: flow is paused\n",
 			"> start hello\nflow hello started\n> start hello\nError: cannot start: flow is started\n",
 			"> resume hello\nflow hello started\n",
-		}, map[string][]string{"hello": {"flow hello paused\n", "flow hello started"}}},
+		}, map[string][]string{"hello": {"flow state changed flow=hello state=paused\n", "flow state changed flow=hello state=started"}}},
 		{"multiple flows", []string{"../testdata/hello.json", "../testdata/timer.json"}, "pause timer\nlist\nlist started\nlist paused\nlist stopped\nlist bogus\nlist a b\nstart timer\nexit\n", 0, []string{
 			"No flows loaded.\n",
 			"> pause timer\nflow timer paused\n",
@@ -97,7 +97,7 @@ func TestRun(t *testing.T) {
 			"> list bogus\nError: unknown state 'bogus'; use started, paused or stopped\n\nUsage:\n  list [state] [--group name]\n",
 			"> list a b\nError: unexpected argument 'b'\n\nUsage:\n  list [state] [--group name]\n",
 			"> start timer\nflow timer started\n",
-		}, map[string][]string{"hello": {"flow hello started"}, "timer": {"flow timer paused\n"}}},
+		}, map[string][]string{"hello": {"flow state changed flow=hello state=started"}, "timer": {"flow state changed flow=timer state=paused\n"}}},
 		{"unknown flow", []string{"../testdata/hello.json"}, "start nope\npause nope\nsend nope\nsend\nlog nope\nstats nope\nexit\n", 0, []string{
 			"> start nope\nError: flow 'nope' not found\n\nUse 'list' to see loaded flows.\n",
 			"> pause nope\nError: flow 'nope' not found\n",
@@ -153,7 +153,7 @@ func TestRun(t *testing.T) {
 			"\nhello   ● STOPPED           0        0   -\ntimer   ● STOPPED           0        0   -\n\n2 flows\n",
 			"> start hello\nflow hello started\n",
 			"exit: 1 messages processed, 0 failed",
-		}, map[string][]string{"hello": {"message 1:"}, "timer": {"flow timer loaded from ../testdata/timer.json\n"}}},
+		}, map[string][]string{"hello": {"message processed flow=hello seq=1 "}, "timer": {"flow loaded flow=timer from=../testdata/timer.json\n"}}},
 		{"load errors", nil, "load\nload nope.json\nload ../testdata/hello.json\nload ../testdata/hello.json\nexit\n", 0, []string{
 			"> load\nError: missing flow file argument\n\nUsage:\n  load <flow.json>...\n",
 			"> load nope.json\nError: open nope.json:",
@@ -165,7 +165,7 @@ func TestRun(t *testing.T) {
 			"> run ../testdata/hello.json\nError: flow hello is already registered\n",
 			"> send hello\nmessage sent to flow hello",
 			"exit: 1 messages processed, 0 failed",
-		}, map[string][]string{"hello": {"flow hello loaded from ../testdata/hello.json\n", "flow hello started (loaded from ../testdata/hello.json)\n", "message 1:"}}},
+		}, map[string][]string{"hello": {"flow loaded flow=hello from=../testdata/hello.json\n", "flow state changed flow=hello state=started from=../testdata/hello.json\n", "message processed flow=hello seq=1 "}}},
 		{"log usage", []string{"../testdata/hello.json"}, "log\nlog hello --lines\nlog hello --lines 0\nlog hello --lines x\nlog hello extra\nlog --lines 2\nlog hello -n\nexit\n", 0, []string{
 			"> log\nError: missing flow argument\n\nUsage:\n  log <flow> [--lines n]\n",
 			"> log hello --lines\nError: --lines needs a number\n\nUsage:\n  log <flow> [--lines n]\n",
@@ -332,9 +332,9 @@ func TestLogLines(t *testing.T) {
 	}
 	const ts = `\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\.\d{6} `
 	for _, want := range []string{
-		`> log hello --lines 2\n` + ts + `flow hello stopped\n` + ts + `flow hello started\n> `,
-		`> log hello --lines 100\n` + ts + `flow hello loaded from \.\./testdata/hello.json\n` + ts + `flow hello started \(loaded from \.\./testdata/hello.json\)\n` +
-			ts + `flow hello stopped\n` + ts + `flow hello started\n> `,
+		`> log hello --lines 2\n` + ts + `flow state changed flow=hello state=stopped\n` + ts + `flow state changed flow=hello state=started\n> `,
+		`> log hello --lines 100\n` + ts + `flow loaded flow=hello from=\.\./testdata/hello.json\n` + ts + `flow state changed flow=hello state=started from=\.\./testdata/hello.json\n` +
+			ts + `flow state changed flow=hello state=stopped\n` + ts + `flow state changed flow=hello state=started\n> `,
 	} {
 		if !regexp.MustCompile(want).MatchString(stdout.String()) {
 			t.Errorf("stdout = %q\nwant matching %q", stdout.String(), want)
@@ -385,11 +385,11 @@ func TestFlowsRunInTheBackground(t *testing.T) {
 		"> list\n\nFLOWS\n\nID      STATUS      COMPLETED   FAILED   UPTIME\n",
 		"\ntimer   ● STARTED           3        0   ",
 		"> log timer\nfollowing " + filepath.Join(dir, "timer.log") + "; press Enter to stop\n",
-		" step timer-log: traceid=",
-		"source=timer} body=tick 3\n",
-		`message 3: {"Correlation-Id":"`,
-		`"Message-Id":"`,
-		`"body":"tick 3"`,
+		" message flow=timer step=timer-log message_id=",
+		` headers.source=timer body="tick 3"` + "\n",
+		`message processed flow=timer seq=3 message="{\"Correlation-Id\":\"`,
+		`\"Message-Id\":\"`,
+		`\"body\":\"tick 3\"`,
 		"\nstopped following " + filepath.Join(dir, "timer.log") + "\n> log timer --lines 1\n",
 		"exit: 3 messages processed, 0 failed",
 	} {
@@ -397,12 +397,12 @@ func TestFlowsRunInTheBackground(t *testing.T) {
 			t.Errorf("stdout = %q\nwant containing %q", out, want)
 		}
 	}
-	if i, j := strings.Index(out, "step timer-log"), strings.Index(out, "following "); i < j {
+	if i, j := strings.Index(out, "step=timer-log"), strings.Index(out, "following "); i < j {
 		t.Errorf("flow output appeared on the console before the log was followed:\n%s", out)
 	}
 
 	log := readLog(t, dir, "timer")
-	if n := strings.Count(log, " step timer-log: traceid="); n != 3 {
+	if n := strings.Count(log, " message flow=timer step=timer-log "); n != 3 {
 		t.Errorf("log has %d log step lines, want 3:\n%s", n, log)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "bad.log")); err == nil {
@@ -419,16 +419,16 @@ func TestFollow(t *testing.T) {
 		t.Errorf("path = %s, want the flow id made safe as a file name", l.path)
 	}
 	for i := 1; i <= 12; i++ {
-		l.logger.Printf("old %d", i)
+		l.logger.Info(fmt.Sprintf("old %d", i))
 	}
 
 	var got []string
 	stop, err := l.Follow(followLines, func(line string) { got = append(got, line[strings.Index(line, " ")+1:]) })
 	must(t, err)
-	l.logger.Print("new 1")
-	l.logger.Print("new 2")
+	l.logger.Info("new 1")
+	l.logger.Info("new 2")
 	stop()
-	l.logger.Print("after stop")
+	l.logger.Info("after stop")
 
 	var want []string
 	for i := 3; i <= 12; i++ {

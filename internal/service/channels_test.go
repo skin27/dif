@@ -48,7 +48,7 @@ func TestReliableExamplePersistsDuplicateSuppression(t *testing.T) {
 		if run == 1 {
 			want = 0
 		}
-		if got := strings.Count(logs.String(), "body="); got != want {
+		if got := strings.Count(logs.String(), `"msg":"message","flow":"reliable-consumer","step":"log"`); got != want {
 			t.Fatalf("run %d: %d logged orders, want %d; %s", run, got, want, logs.String())
 		}
 	}
