@@ -60,7 +60,9 @@ func (s *Server) listResourceTemplates() ResourceTemplatesListResult {
 	}
 }
 
-func (s *Server) readResource(uri string) (ResourceReadResult, *RPCError) {
+// readResource reads one resource; a URI that names none is answered with
+// notFoundCode, which depends on the era of the request.
+func (s *Server) readResource(uri string, notFoundCode int) (ResourceReadResult, *RPCError) {
 	switch {
 	case uri == uriLanguageDIL:
 		return ResourceReadResult{
@@ -82,14 +84,14 @@ func (s *Server) readResource(uri string) (ResourceReadResult, *RPCError) {
 		name := strings.TrimPrefix(uri, uriStepPrefix)
 		if name == "" || strings.Contains(name, "/") {
 			return ResourceReadResult{}, &RPCError{
-				Code:    CodeResourceNotFound,
+				Code:    notFoundCode,
 				Message: fmt.Sprintf("resource not found: %s", uri),
 			}
 		}
 		page, ok := catalogdocs.StepPageByName(api.StepCatalog(), name)
 		if !ok {
 			return ResourceReadResult{}, &RPCError{
-				Code:    CodeResourceNotFound,
+				Code:    notFoundCode,
 				Message: fmt.Sprintf("unknown step %q in resource %s", name, uri),
 			}
 		}
@@ -102,7 +104,7 @@ func (s *Server) readResource(uri string) (ResourceReadResult, *RPCError) {
 		}, nil
 	default:
 		return ResourceReadResult{}, &RPCError{
-			Code:    CodeResourceNotFound,
+			Code:    notFoundCode,
 			Message: fmt.Sprintf("resource not found: %s", uri),
 		}
 	}

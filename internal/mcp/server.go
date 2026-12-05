@@ -24,7 +24,8 @@ const (
 
 // Config configures a DIF MCP server.
 type Config struct {
-	// Version is reported in serverInfo.version during MCP initialize.
+	// Version is reported as the server's version: in serverInfo of
+	// `initialize`, and in the _meta of stateless results.
 	Version string
 
 	// Root optionally confines file path inputs to a local directory. When
@@ -39,16 +40,18 @@ type Config struct {
 	ErrLog io.Writer
 }
 
-// Server implements the DIF Model Context Protocol server over stdio JSON-RPC 2.0.
+// Server is a DIF Model Context Protocol server. It keeps no state between
+// requests and is safe for concurrent use once New returns.
 type Server struct {
 	version     string
 	root        string
 	rootReal    string
 	execTimeout time.Duration
 	errLog      io.Writer
+	tools       toolRegistry
 }
 
-// New validates cfg and constructs a Server.
+// New validates cfg and constructs a Server with its tools registered.
 func New(cfg Config) (*Server, error) {
 	version := strings.TrimSpace(cfg.Version)
 	if version == "" {
@@ -84,18 +87,24 @@ func New(cfg Config) (*Server, error) {
 		rootReal = filepath.Clean(real)
 	}
 
-	return &Server{
+	s := &Server{
 		version:     version,
 		root:        rootAbs,
 		rootReal:    rootReal,
 		execTimeout: timeout,
-		errLog:      errLog,
-	}, nil
+		errLog:      &lockedWriter{w: errLog},
+	}
+	for _, t := range s.authoringTools() {
+		if err := s.registerTool(t.def, t.run); err != nil {
+			return nil, fmt.Errorf("register MCP tool: %w", err)
+		}
+	}
+	return s, nil
 }
 
 // Serve runs the newline-delimited JSON-RPC 2.0 loop reading requests from r
 // and writing responses strictly to w until EOF, context cancellation, or a
-// fatal I/O error.
+// fatal I/O error. Each message is answered by Handle.
 func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -135,26 +144,8 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 			continue
 		}
 
-		if req.JSONRPC != JSONRPCVersion || req.Method == "" {
-			if req.isNotification() {
-				continue
-			}
-			id := req.ID
-			if len(id) == 0 {
-				id = json.RawMessage("null")
-			}
-			if werr := send(Response{
-				JSONRPC: JSONRPCVersion,
-				ID:      id,
-				Error:   &RPCError{Code: CodeInvalidRequest, Message: "invalid JSON-RPC 2.0 request"},
-			}); werr != nil {
-				return werr
-			}
-			continue
-		}
-
-		resp, shouldReply := s.handleRequest(ctx, &req)
-		if !shouldReply {
+		resp, reply := s.Handle(ctx, &req, RequestInfo{})
+		if !reply {
 			continue
 		}
 		if werr := send(resp); werr != nil {
@@ -172,95 +163,42 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	return nil
 }
 
-func (s *Server) handleRequest(ctx context.Context, req *Request) (Response, bool) {
-	// Notifications never receive a JSON-RPC response.
+// Handle answers one decoded JSON-RPC message, whatever transport it came
+// from. The answer depends only on the message, info and the server's fixed
+// configuration: the era is decided per request and nothing is remembered.
+// reply is false for a notification, which gets no response. ctx bounds the
+// work, a tool call included.
+func (s *Server) Handle(ctx context.Context, req *Request, info RequestInfo) (resp Response, reply bool) {
 	if req.isNotification() {
 		switch req.Method {
 		case "notifications/initialized", "notifications/cancelled":
-			return Response{}, false
 		default:
 			fmt.Fprintf(s.errLog, "mcp: ignoring notification %q\n", req.Method)
-			return Response{}, false
 		}
+		return Response{}, false
 	}
-
-	reply := func(result any) (Response, bool) {
+	if req.JSONRPC != JSONRPCVersion || req.Method == "" {
 		return Response{
 			JSONRPC: JSONRPCVersion,
 			ID:      req.ID,
-			Result:  result,
+			Error:   &RPCError{Code: CodeInvalidRequest, Message: "invalid JSON-RPC 2.0 request"},
 		}, true
 	}
-	fail := func(code int, msg string) (Response, bool) {
-		return Response{
-			JSONRPC: JSONRPCVersion,
-			ID:      req.ID,
-			Error:   &RPCError{Code: code, Message: msg},
-		}, true
+	result, rpcErr := s.dispatch(ctx, req, info)
+	if rpcErr != nil {
+		return Response{JSONRPC: JSONRPCVersion, ID: req.ID, Error: rpcErr}, true
 	}
+	return Response{JSONRPC: JSONRPCVersion, ID: req.ID, Result: result}, true
+}
 
-	switch req.Method {
-	case "initialize":
-		var params InitializeParams
-		if len(bytes.TrimSpace(req.Params)) > 0 {
-			if err := json.Unmarshal(req.Params, &params); err != nil {
-				return fail(CodeInvalidParams, "invalid initialize params: "+err.Error())
-			}
-		}
-		return reply(InitializeResult{
-			ProtocolVersion: negotiateProtocolVersion(params.ProtocolVersion),
-			Capabilities: ServerCapabilities{
-				Tools:     &ToolsCapability{},
-				Resources: &ResourcesCapability{},
-			},
-			ServerInfo: Implementation{
-				Name:    "dif",
-				Version: s.version,
-			},
-			Instructions: "DIF compiler-backed MCP server. Discover steps via dif_catalog_list/dif_catalog_get or dif://catalog/core and dif://step/<name>, read dif://language/dil for syntax, validate with dif_validate, explain codes with dif_explain, draw a program as a Mermaid flowchart with dif_diagram, and verify hermetically with dif_test and dif_trace.",
-		})
+// lockedWriter serializes writes to a log shared by concurrent requests.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
 
-	case "ping":
-		return reply(struct{}{})
-
-	case "tools/list":
-		return reply(ToolsListResult{Tools: s.toolDefinitions()})
-
-	case "tools/call":
-		var params ToolCallParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return fail(CodeInvalidParams, "invalid tools/call params: "+err.Error())
-		}
-		if strings.TrimSpace(params.Name) == "" {
-			return fail(CodeInvalidParams, "tools/call requires a non-empty tool name")
-		}
-		return reply(s.callTool(ctx, params.Name, params.Arguments))
-
-	case "resources/list":
-		return reply(s.listResources())
-
-	case "resources/templates/list":
-		return reply(s.listResourceTemplates())
-
-	case "resources/read":
-		var params ResourceReadParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return fail(CodeInvalidParams, "invalid resources/read params: "+err.Error())
-		}
-		if strings.TrimSpace(params.URI) == "" {
-			return fail(CodeInvalidParams, "resources/read requires a non-empty uri")
-		}
-		res, rpcErr := s.readResource(params.URI)
-		if rpcErr != nil {
-			return Response{
-				JSONRPC: JSONRPCVersion,
-				ID:      req.ID,
-				Error:   rpcErr,
-			}, true
-		}
-		return reply(res)
-
-	default:
-		return fail(CodeMethodNotFound, fmt.Sprintf("method not found: %s", req.Method))
-	}
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
