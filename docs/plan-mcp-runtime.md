@@ -1,8 +1,14 @@
 # Plan: runtime MCP endpoint over Streamable HTTP
 
-Status: approved 2026-12-05. Slices 1 and 2 are merged; the sections on the
-endpoint and the revisions are corrected for what they found in the
-specification.
+Status: done 2026-12-05. All four slices are merged; the reference is
+[mcp.md](mcp.md). The sections on the endpoint and the revisions are
+corrected for what slices 1 and 2 found in the specification. What slice 4
+decided differently from the tools table below: `dif_flow_install` and
+`dif_flow_control` are not idempotent (a re-install or a restart interrupts
+the flow again), and `dif_flow_control` is marked destructive, because a stop
+or restart cancels what the flow still does after the timeout and one tool
+carries the hints of its worst action. The live check against a real client
+is still open.
 
 ## Goal
 
