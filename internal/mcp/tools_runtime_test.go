@@ -235,7 +235,7 @@ func TestRuntimeStatusAnswer(t *testing.T) {
 	flows.state.History = &api.HistoryStatus{Segments: 1, Records: 27, Oldest: testTime}
 	s = newRuntimeServer(t, Config{Flows: flows})
 	raw := callTool(t, context.Background(), s, toolRuntimeStatus, nil).Content[0].Text
-	for _, want := range []string{`"reload":{"generation":2,"result":"ok"}`, `"history":{"kept":true,"segments":1,"records":27,"oldest":"2026-12-05T10:00:00Z"}`} {
+	for _, want := range []string{`"reload":{"generation":2,"result":"ok"}`, `"history":{"kept":true,"segments":1,"records":27,"oldest":"2026-12-05T10:00:00.000Z"}`} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("watch status lacks %s: %s", want, raw)
 		}
@@ -324,8 +324,8 @@ func TestFlowGet(t *testing.T) {
 	s := newRuntimeServer(t, allReaders())
 	got := answerOf[flowAnswer](t, s, toolFlowGet, map[string]any{"id": "orders-in"})
 	want := flowAnswer{ID: "orders-in", Name: "Orders in", Integration: "orders", Group: "orders", State: "started", Source: "running",
-		Since: "2026-12-05T10:00:00Z", Completed: 7, Failed: 1, ProcessingMs: 70, MaxDurationMs: 20, LastDurationMs: 5,
-		LastCompleted: "2026-12-05T10:01:00Z", LastFailed: "2026-12-05T10:02:00Z",
+		Since: "2026-12-05T10:00:00.000Z", Completed: 7, Failed: 1, ProcessingMs: 70, MaxDurationMs: 20, LastDurationMs: 5,
+		LastCompleted: "2026-12-05T10:01:00.000Z", LastFailed: "2026-12-05T10:02:00.000Z",
 		Steps: []stepAnswer{{ID: "in", Kind: "source", Step: "rest", Links: []string{"check"}}, {ID: "check", Kind: "sink", Step: "log"}},
 	}
 	for _, r := range testErrors(3) {
@@ -391,7 +391,7 @@ func TestHistorySearch(t *testing.T) {
 	if since := before.Add(-15 * time.Minute); asked.Since.Before(since.Add(-time.Second)) || asked.Since.After(since.Add(time.Second)) {
 		t.Errorf("since = %v, want about %v", asked.Since, since)
 	}
-	want := historyAnswer{Truncated: true, Transitions: []transitionAnswer{{Time: "2026-12-05T10:00:00Z", Flow: "orders-in", Step: "check", Status: "failed",
+	want := historyAnswer{Truncated: true, Transitions: []transitionAnswer{{Time: "2026-12-05T10:00:00.000Z", Flow: "orders-in", Step: "check", Status: "failed",
 		DurationMs: 1500, ID: "b", Parent: "a", Exec: "a", MessageID: "m1", Error: "refused", ErrorClass: "*errors.errorString"}}}
 	if g, w := mustJSON(t, got), mustJSON(t, want); g != w {
 		t.Errorf("history =\n%s\nwant\n%s", g, w)

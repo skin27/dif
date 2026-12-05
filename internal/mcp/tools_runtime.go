@@ -373,12 +373,15 @@ func lastItems[T any](list []T, n int) ([]T, bool) {
 	return list, false
 }
 
+// rfc3339Millis is RFC 3339 to the millisecond: finer is noise to a model.
+const rfc3339Millis = "2006-01-02T15:04:05.000Z07:00"
+
 // timeText is t in RFC 3339 UTC, "" when it is zero.
 func timeText(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format(rfc3339Millis)
 }
 
 func nanosToMillis(n int64) int64 { return time.Duration(n).Milliseconds() }
