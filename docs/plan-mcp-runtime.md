@@ -1,6 +1,8 @@
 # Plan: runtime MCP endpoint over Streamable HTTP
 
-Status: proposed 2026-12-05, not started.
+Status: approved 2026-12-05. Slices 1 and 2 are merged; the sections on the
+endpoint and the revisions are corrected for what they found in the
+specification.
 
 ## Goal
 
@@ -87,8 +89,13 @@ Transport rules, from the 2026-07-28 Streamable HTTP page:
   `resources/read`) `Mcp-Name` are required for the stateless revision and
   must match the body: 400 with `-32020` otherwise; a version the server does
   not have, 400 with `-32022` and the supported list.
+- A JSON-RPC error has an HTTP status in the stateless revision: 400 for a
+  malformed message, a header mismatch, an unsupported version and invalid
+  params, 404 for an unknown method, 500 for an internal error. The handshake
+  revisions name none, so there such an error travels in a 200 response.
 - A request with an `Origin` that is not allowed gets 403. Non-browser
-  clients send none.
+  clients send none. DIF only validates `Origin`: it sends no CORS headers
+  and answers no preflight, so a browser client needs a proxy that does.
 - 401 with `WWW-Authenticate: Bearer` before the body is read; the token is
   compared in constant time.
 - Bounds: body capped at `--max-bytes`, header and write timeouts as the
@@ -104,11 +111,20 @@ The server answers each request on its own, so it can serve both eras
 without state:
 
 - **2026-07-28 (stateless).** The version travels in `_meta` of every
-  request; `server/discover` describes the server; results carry
-  `resultType: "complete"`; error codes `-32020`, `-32021`, `-32022`.
+  request, with the client capabilities (`-32602` when either is missing);
+  `server/discover` describes the server; results carry
+  `resultType: "complete"` and the server's identity; discover, list and
+  read results carry cache hints (`ttlMs`, `cacheScope`), which the revision
+  requires; error codes `-32020`, `-32021`, `-32022`.
 - **2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 (handshake).**
   `initialize` is still answered, without a session id, so clients that have
-  not moved keep working, as does today's `dif mcp` configuration.
+  not moved keep working, as does today's `dif mcp` configuration. For a
+  version it cannot serve, `initialize` answers 2025-11-25, the latest
+  handshake revision.
+
+In every revision an unknown tool is a protocol error (`-32602`), as the
+specification's own example has it; invalid arguments and failing tools are
+tool errors (`isError`) the model can read.
 
 Declared absent: SSE responses, `subscriptions/listen`, the tasks extension,
 input requests (`input_required`), progress, prompts. Every tool call is
