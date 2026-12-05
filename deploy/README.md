@@ -53,6 +53,15 @@ file and the install directory (writable, owned by UID 65532) privately, give
 them, and publish port 8088 only on a private network or behind a proxy that
 terminates TLS. See [docs/gateway.md](../docs/gateway.md).
 
+An MCP endpoint lets an AI agent read the state, errors and message history
+of a service (any of the above): add `"mcpAddress": "0.0.0.0:8090"` to the
+configuration (or `--mcp-address`) and give its bearer token, at least 32
+bytes, as `DIF_MCP_TOKEN` or a mounted secret file named by
+`DIF_MCP_TOKEN_FILE`, never in the configuration file. Without the token the
+service does not start, which is why the example configurations leave the
+endpoint out. Publish its port only on loopback or behind a proxy that
+terminates TLS. See [docs/mcp.md](../docs/mcp.md).
+
 ## Kubernetes
 
 Adapt the image in `kubernetes.yaml`, then apply it to your target namespace.

@@ -61,7 +61,7 @@ dif version --output=json
 `run` requires no stdin or TTY. It loads, validates and builds the complete
 flow group, initializes internal consumers before producers, and activates
 message processing only after all sources have started successfully. It runs
-until SIGINT/SIGTERM (Ctrl+C on Windows) or fatal source, monitor or STOMP listener failure.
+until SIGINT/SIGTERM (Ctrl+C on Windows) or fatal source, monitor, gateway, MCP or STOMP listener failure.
 Starting a flow activates its source; it does not inject a configured message.
 A `message` source therefore remains idle, and a finite timer completing does
 not terminate the service. Batch/job completion is not implemented.
@@ -174,6 +174,16 @@ page to try its calls out at `/docs`. The endpoints,
 answer shapes, what the app can and cannot do with DIF, the differences from
 Assimbly and a walkthrough are in [docs/gateway.md](docs/gateway.md); an
 example configuration is [deploy/gateway.json](deploy/gateway.json).
+
+An AI agent can work with DIF through the Model Context Protocol: `dif mcp`
+serves the authoring tools (catalog, validate, test, trace, diagram, export)
+over stdio on a developer machine, and `--mcp-address` (`DIF_MCP_ADDRESS`,
+`mcpAddress`; `run` only, in every mode) serves them at `/mcp` of a running
+service over Streamable HTTP, with tools that read the service's flows,
+errors and message history. The endpoint needs a bearer token of at least 32
+bytes in `DIF_MCP_TOKEN` (or `DIF_MCP_TOKEN_FILE`); without one the service
+does not start. Configuration, tools, what they never return and a
+walkthrough are in [docs/mcp.md](docs/mcp.md).
 
 Service configuration is strict JSON, separate from DIL; see
 [deploy/service.json](deploy/service.json). Precedence is flags, environment,

@@ -38,17 +38,32 @@ type Config struct {
 
 	// ErrLog receives diagnostic/error logs (never stdout). Defaults to io.Discard.
 	ErrLog io.Writer
+
+	// The runtime of a running service, for the runtime tools; each is
+	// optional, and without it its tools are not registered, so the tools a
+	// server lists are fixed when New returns. Flows registers
+	// dif_runtime_status and dif_flow_get, Errors dif_errors (and the recent
+	// errors of dif_flow_get), History dif_history.
+	Flows   FlowReader
+	Errors  ErrorReader
+	History HistorySearcher
 }
 
 // Server is a DIF Model Context Protocol server. It keeps no state between
 // requests and is safe for concurrent use once New returns.
 type Server struct {
-	version     string
-	root        string
-	rootReal    string
-	execTimeout time.Duration
-	errLog      io.Writer
-	tools       toolRegistry
+	version      string
+	root         string
+	rootReal     string
+	execTimeout  time.Duration
+	errLog       io.Writer
+	tools        toolRegistry
+	instructions string // what a model reads about the server
+
+	flows           FlowReader
+	errors          ErrorReader
+	history         HistorySearcher
+	historyDeadline time.Duration
 }
 
 // New validates cfg and constructs a Server with its tools registered.
@@ -88,18 +103,33 @@ func New(cfg Config) (*Server, error) {
 	}
 
 	s := &Server{
-		version:     version,
-		root:        rootAbs,
-		rootReal:    rootReal,
-		execTimeout: timeout,
-		errLog:      &lockedWriter{w: errLog},
+		version:         version,
+		root:            rootAbs,
+		rootReal:        rootReal,
+		execTimeout:     timeout,
+		errLog:          &lockedWriter{w: errLog},
+		flows:           cfg.Flows,
+		errors:          cfg.Errors,
+		history:         cfg.History,
+		historyDeadline: HistorySearchDeadline,
 	}
-	for _, t := range s.authoringTools() {
+	runtime := s.runtimeTools()
+	for _, t := range append(s.authoringTools(), runtime...) {
 		if err := s.registerTool(t.def, t.run); err != nil {
 			return nil, fmt.Errorf("register MCP tool: %w", err)
 		}
 	}
+	s.instructions = instructions(runtime)
 	return s, nil
+}
+
+// ToolNames returns the names of the tools the server lists, in their order.
+func (s *Server) ToolNames() []string {
+	names := make([]string, len(s.tools.tools))
+	for i, t := range s.tools.tools {
+		names[i] = t.def.Name
+	}
+	return names
 }
 
 // Serve runs the newline-delimited JSON-RPC 2.0 loop reading requests from r

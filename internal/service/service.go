@@ -40,6 +40,7 @@ type Service struct {
 	flows                    *flows       // the installed flows of gateway mode; nil otherwise
 	auth                     *gatewayAuth // the logins of gateway mode; nil otherwise
 	gatewayAddr              net.Addr     // where the management API listens; nil otherwise
+	mcpAddr                  net.Addr     // where the MCP endpoint listens; nil otherwise
 }
 
 // STOMPPasswordEnv holds the passcode of the STOMP login; STOMPPasswordEnv+"_FILE"
@@ -92,6 +93,10 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 			return authErr
 		}
 	}
+	endpoint, mcpErr := s.mcpSetup(runtime)
+	if mcpErr != nil {
+		return mcpErr
+	}
 	var store InstallStore
 	if gateway && s.options.InstallDir != "" {
 		var storeErr error
@@ -131,7 +136,7 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	startup, cancel := context.WithTimeout(ctx, duration(s.options.StartupTimeout))
 	defer cancel()
 	var monitor, management *http.Server
-	listenerErrors := make(chan error, 2)
+	listenerErrors := make(chan error, 3) // monitor, gateway and MCP: each sends once at most
 	serve := func(srv *http.Server, ln net.Listener, failure error) {
 		go func() {
 			if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
@@ -164,6 +169,14 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		management = s.gatewayServer()
 		serve(management, ln, errors.New("gateway listener failed"))
 		s.logger.Info("gateway listener started", "address", ln.Addr().String(), "api_login", auth.password != "", "db_login", auth.users != nil, "public_patterns", len(s.options.GatewayPublic))
+	}
+	if err := s.listenMCP(startup, endpoint, listenerErrors); err != nil {
+		for _, srv := range []*http.Server{monitor, management} {
+			if srv != nil {
+				srv.Close()
+			}
+		}
+		return err
 	}
 	// A failed listener also cancels startup, including remote fetches.
 	listenerFailure := make(chan error, 1)
@@ -263,6 +276,8 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	s.logger.Info("service draining")
 	shutdown, stop := context.WithTimeout(context.Background(), duration(s.options.ShutdownTimeout))
 	defer stop()
+	// The MCP endpoint ends first too, as the management API does.
+	mcpDone := endpoint.shutdown(shutdown)
 	managementDone := make(chan error, 1)
 	if management != nil {
 		// Management requests end first, before the flows drain: the
@@ -278,6 +293,7 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	}
 	drainErr := s.drain(shutdown, started)
 	runtime.StopViews()
+	drainErr = errors.Join(drainErr, mcpDone())
 	if management != nil {
 		if closeErr := <-managementDone; closeErr != nil {
 			management.Close()
