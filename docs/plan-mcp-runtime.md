@@ -7,8 +7,14 @@ decided differently from the tools table below: `dif_flow_install` and
 `dif_flow_control` are not idempotent (a re-install or a restart interrupts
 the flow again), and `dif_flow_control` is marked destructive, because a stop
 or restart cancels what the flow still does after the timeout and one tool
-carries the hints of its worst action. The live check against a real client
-is still open.
+carries the hints of its worst action.
+
+Live check, 2026-12-05: Claude Code 2.1.314 (`claude mcp add --transport
+http`) connects to a gateway-mode service with the bearer token. It speaks
+the stateless 2026-07-28 revision: `server/discover`, then `tools/list`, each
+with matching `MCP-Protocol-Version` and `Mcp-Method` headers and no session
+id; both answered 200. A tool call from a real client is still open; the
+handshake revisions are covered by tests and curl only.
 
 ## Goal
 
