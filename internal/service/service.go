@@ -40,8 +40,17 @@ type Service struct {
 	inspectToken             string       // of the /inspect/ routes; "": the monitor has none
 	flows                    *flows       // the installed flows of gateway mode; nil otherwise
 	auth                     *gatewayAuth // the logins of gateway mode; nil otherwise
+	monitorAddr              net.Addr     // where the monitoring listener listens; nil otherwise
 	gatewayAddr              net.Addr     // where the management API listens; nil otherwise
 	mcpAddr                  net.Addr     // where the MCP endpoint listens; nil otherwise
+}
+
+// MonitorAddr returns the address the monitoring listener listens on, or nil
+// when it does not (yet).
+func (s *Service) MonitorAddr() net.Addr {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.monitorAddr
 }
 
 // STOMPPasswordEnv holds the passcode of the STOMP login; STOMPPasswordEnv+"_FILE"
@@ -166,6 +175,9 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 		if err != nil {
 			return fmt.Errorf("monitor listener: %w", err)
 		}
+		s.mu.Lock()
+		s.monitorAddr = ln.Addr()
+		s.mu.Unlock()
 		monitor = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 		serve(monitor, ln, errors.New("monitor listener failed"))
 	}
