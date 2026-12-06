@@ -1,6 +1,6 @@
 # Plan: messages over HTTP and a cursor on `/history`
 
-Status: proposed, 2026-12-06. Asked for by AIF (the Agentic Integration
+Status: approved by the owner, 2026-12-06; slices 1 to 3 being built. Asked for by AIF (the Agentic Integration
 Factory, `../aif`, `docs/plan-aif.md` section 3.4, changes R1 and R2) for its
 slice 5, Trace mode and replay. The owner approved making the changes in DIF,
 with this plan first.
