@@ -435,20 +435,51 @@ func (r *Reader) Timeline(ctx context.Context, f Filter) ([]Transition, error) {
 // in log order, and truncated true when there are more; no bound when limit
 // is 0 or less. It also collects at most limit+1 executions: each has a
 // transition, so with more the list is cut anyway. They are the first in which
-// a transition matches f; when every execution's first retained transition
-// matches f, as it does for a message id (and a flow), the list is a prefix
-// of the one without a limit. A filter of only Exec is not searched for: the
-// execution starts at that state, or at the oldest retained record when the
-// state was dropped already.
+// a transition matches f. When every execution's first retained transition
+// matches f, as it does for a message id (and a flow) that does not change in
+// the middle of an execution, the list is a prefix of the one without a
+// limit. A filter of only Exec is not searched for: the execution starts at
+// that state, or at the oldest retained record when the state was dropped
+// already. A segment that retention drops while the timeline is read could
+// leave a hole in it: that is ErrExpired, and asking again gives the
+// timeline of what is retained then.
 func (r *Reader) TimelineLimit(ctx context.Context, f Filter, limit int) (list []Transition, truncated bool, err error) {
 	r.sync()
+	from, err := r.Oldest() // where a search starts to read
+	if err != nil {
+		return nil, false, fmt.Errorf("history: %w", err)
+	}
 	execs, start, err := r.timelineExecs(ctx, f, limit)
-	if err != nil || len(execs) == 0 {
+	if err != nil {
 		return nil, false, err
 	}
-	if oldest, err := r.Oldest(); err == nil && start.Before(oldest) {
-		start = oldest // the first states of an execution were dropped already
+	if len(execs) > 0 {
+		if oldest, err := r.Oldest(); err == nil && start.Before(oldest) {
+			start = oldest // the first states of an execution were dropped already
+		}
+		if onlyExec(f) {
+			from = start // nothing was searched
+		}
+		if list, truncated, err = r.timelineOf(ctx, f, execs, start, limit); err != nil {
+			return list, truncated, err
+		}
+	} else if onlyExec(f) {
+		return nil, false, nil // nothing was read
 	}
+	oldest, err := r.Oldest()
+	switch {
+	case err != nil:
+		return nil, false, fmt.Errorf("history: %w", err)
+	case from.Segment < oldest.Segment:
+		return nil, false, fmt.Errorf("%w: a segment was dropped while the timeline was read", ErrExpired)
+	}
+	return list, truncated, nil
+}
+
+// timelineOf reads the transitions of execs from start on, in log order: at
+// most limit of them when limit is more than 0, and truncated true when there
+// are more.
+func (r *Reader) timelineOf(ctx context.Context, f Filter, execs map[string]bool, start Position, limit int) (list []Transition, truncated bool, err error) {
 	open := len(execs)
 	var failed error
 	// A scan of an index can deliver a record twice: it starts a segment

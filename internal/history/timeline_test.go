@@ -2,11 +2,13 @@ package history
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"dif/message"
 )
@@ -176,5 +178,143 @@ func TestTimelineLimitOfAnExecutionWhoseStartWasDropped(t *testing.T) {
 	}
 	if got, _, err := r.TimelineLimit(ctx, Filter{Exec: b.exec}, 0); err != nil || len(got) != 2 || got[0].ID != b.exec {
 		t.Errorf("b = %d transitions, %v", len(got), err)
+	}
+}
+
+// TestTimelineLimitCollectsOneExecutionMore pins the bound on the executions
+// of a search: of four executions of one transition each, a limit of three
+// must still know that there is a fourth.
+func TestTimelineLimitCollectsOneExecutionMore(t *testing.T) {
+	w := openWriter(t, t.TempDir(), Options{})
+	var execs []string
+	for range 4 {
+		execs = append(execs, newSim(t, w, "f", message.New("x")).exec)
+	}
+	r := w.Reader()
+	for limit, want := range map[int]struct {
+		n         int
+		truncated bool
+	}{1: {1, true}, 2: {2, true}, 3: {3, true}, 4: {4, false}, 5: {4, false}, 0: {4, false}} {
+		got, truncated, err := r.TimelineLimit(context.Background(), Filter{Flow: "f"}, limit)
+		if err != nil || len(got) != want.n || truncated != want.truncated {
+			t.Errorf("limit %d = %d transitions, truncated %v, %v; want %d, %v", limit, len(got), truncated, err, want.n, want.truncated)
+			continue
+		}
+		for i, tr := range got {
+			if tr.ID != execs[i] {
+				t.Errorf("limit %d: transition %d is %s, want %s", limit, i, tr.ID, execs[i])
+			}
+		}
+	}
+}
+
+// TestTimelineLimitBesideAWriter reads the timeline of an execution while
+// the writer goes on appending to it: an index of the active segment then
+// knows records that are not written yet, and the scan reads part of the
+// segment again. Every answer holds each transition once, in log order, and
+// is a prefix of the timeline as it is at the end.
+func TestTimelineLimitBesideAWriter(t *testing.T) {
+	w := openWriter(t, t.TempDir(), Options{})
+	s := newSim(t, w, "f", message.New("x"))
+	r := w.Reader()
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			// The steps of the execution, between records of others, never
+			// committed: they wait in the writer's buffer.
+			w.Append(Entry{Exec: s.exec, Parent: s.exec, Flow: "f", Step: fmt.Sprintf("s%d", i), Kind: "action", Link: -1,
+				Status: StatusCompleted, Time: time.Now()})
+			w.Append(Entry{Flow: "g", Step: "in", Kind: "source", Link: -1, Status: StatusReceived, Time: time.Now()})
+			time.Sleep(20 * time.Microsecond)
+		}
+	}()
+	var answers [][]Transition
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		got, truncated, err := r.TimelineLimit(context.Background(), Filter{Exec: s.exec}, 0)
+		if err != nil || truncated {
+			t.Fatalf("TimelineLimit = %v, %v", truncated, err)
+		}
+		answers = append(answers, got)
+	}
+	close(stop)
+	<-done
+	want, _, err := r.TimelineLimit(context.Background(), Filter{Exec: s.exec}, 0)
+	if err != nil || len(want) < 100 {
+		t.Fatalf("the final timeline = %d transitions, %v", len(want), err)
+	}
+	for _, got := range answers {
+		for i, tr := range got {
+			if i > 0 && tr.Position.Before(got[i-1].Next) {
+				t.Fatalf("transition %s at %v follows %s, whose next is %v: repeated or out of order", tr.ID, tr.Position, got[i-1].ID, got[i-1].Next)
+			}
+			if i >= len(want) || tr.ID != want[i].ID {
+				t.Fatalf("transition %d of an answer is %s, not the one of the timeline", i, tr.ID)
+			}
+		}
+	}
+	t.Logf("%d answers beside the writer, the last of %d transitions", len(answers), len(answers[len(answers)-1]))
+}
+
+// TestTimelineLimitWhileASegmentIsDropped: retention drops the oldest
+// segment after the search listed it and before it read it. The search would
+// miss what was in it, and says so instead.
+func TestTimelineLimitWhileASegmentIsDropped(t *testing.T) {
+	dir := t.TempDir()
+	w, err := Open(dir, Options{SegmentBytes: 1}) // a segment per record
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newSim(t, w, "f", message.New("a"))
+	a.step("one", func(m message.Message) { m["n"] = 1 })
+	a.end(StatusExchangeCompleted)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f := Filter{MessageID: text(a.msg, message.MessageID)}
+	plain, err := OpenReader(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := plain.TimelineLimit(context.Background(), f, 0); err != nil || len(got) != 3 {
+		t.Fatalf("before = %d transitions, %v", len(got), err)
+	}
+	// The reader asks for a plan of each segment before it reads it: the
+	// first time, retention drops segment 1.
+	var dropped bool
+	r := &Reader{dir: dir, activePlan: func(uint64, Filter, map[string]bool) (segmentPlan, bool) {
+		if !dropped {
+			dropped = true
+			for _, path := range []string{segmentPath(dir, 1), indexPath(dir, 1)} {
+				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+					t.Error(err)
+				}
+			}
+		}
+		return segmentPlan{}, false
+	}}
+	if got, _, err := r.TimelineLimit(context.Background(), f, 0); !errors.Is(err, ErrExpired) || got != nil {
+		t.Errorf("with a segment dropped while it was read = %d transitions, %v; want ErrExpired", len(got), err)
+	}
+	// Asked again, it is the timeline of what is retained.
+	if got, _, err := r.TimelineLimit(context.Background(), f, 0); err != nil || len(got) != 2 || got[0].Step != "one" {
+		t.Errorf("asked again = %d transitions, %v", len(got), err)
+	}
+}
+
+func TestParseID(t *testing.T) {
+	for id, ok := range map[string]bool{"1.10.0": true, "1f.3f20.a": true, "": false, "nonsense": false, "1.10": false, "0.10.0": false, "1.10.-1": false, "1.x.0": false} {
+		if _, err := ParseID(id); (err == nil) != ok {
+			t.Errorf("ParseID(%q) = %v", id, err)
+		}
+	}
+	if p, err := ParseID("2.40.1"); err != nil || p != (Position{2, 0x40}) {
+		t.Errorf("ParseID(2.40.1) = %v, %v", p, err)
 	}
 }

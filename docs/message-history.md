@@ -322,7 +322,8 @@ What a caller can rely on:
   returns the first `limit` of them and whether there were more; it collects
   at most `limit+1` executions, and for a filter of only `Exec` it does not
   search but starts at that state (or at the oldest retained record when the
-  state was dropped).
+  state was dropped). A segment dropped while a timeline is read is
+  `ErrExpired`, not a timeline with a hole.
 - **Blame.** `Blame(ctx, idOrCorr, fieldPath)` traces every transition across a
   message's executions (or all executions sharing a `Correlation-Id`) that
   created, modified, or deleted `fieldPath` — a top-level key or a dot-separated
