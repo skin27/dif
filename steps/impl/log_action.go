@@ -4,8 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"slices"
-	"strings"
 
+	"dif/internal/redact"
 	"dif/message"
 	stepdef "dif/steps/definition"
 )
@@ -13,7 +13,7 @@ import (
 // logAction writes the message to the flow's logger, as one INFO record, and
 // passes it on. Its ids are always logged (message_id, trace_id); headers
 // (the group headers) and body on request. The values of credential headers
-// (see credentialHeaders) are masked, and the record of the inbound headers,
+// (see redact.IsCredentialHeader) are masked, and the record of the inbound headers,
 // which repeats them, is left out.
 type logAction struct {
 	stepID      string
@@ -39,7 +39,7 @@ func (l logAction) Process(ctx context.Context, m message.Message) (message.Mess
 		headers := make([]any, 0, len(keys))
 		for _, k := range keys {
 			v := "***"
-			if !credentialHeaders[strings.ToLower(k)] {
+			if !redact.IsCredentialHeader(k) {
 				v = text(m[k])
 			}
 			headers = append(headers, slog.String(k, v))
@@ -51,12 +51,4 @@ func (l logAction) Process(ctx context.Context, m message.Message) (message.Mess
 	}
 	stepdef.Logger(ctx).Info("message", attrs...)
 	return m, nil
-}
-
-// credentialHeaders are the headers, in lower case, whose values the log step
-// masks: they carry credentials.
-var credentialHeaders = map[string]bool{
-	"authorization": true, "proxy-authorization": true, "cookie": true, "set-cookie": true,
-	"x-api-key": true, "api-key": true, "x-auth-token": true, "x-access-token": true,
-	"x-csrf-token": true, "x-xsrf-token": true,
 }
