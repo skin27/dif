@@ -199,6 +199,7 @@ func (s *Service) Handler() http.Handler {
 // history that match the query (message, correlation, flow, step, status,
 // since; last is how many, 100 by default and at most 1000), oldest first.
 // It never asks for what a transition changed, so no body or header leaves.
+// With after in the query it is the cursor mode (serveHistoryCursor).
 func (s *Service) serveHistory(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	runtime := s.runtime
@@ -207,22 +208,19 @@ func (s *Service) serveHistory(w http.ResponseWriter, r *http.Request) {
 	if runtime != nil {
 		reader = runtime.History()
 	}
+	q := r.URL.Query()
+	if q.Has("after") {
+		s.serveHistoryCursor(w, r, reader)
+		return
+	}
 	if reader == nil {
 		http.Error(w, "the service keeps no message history (channels.history)", http.StatusNotFound)
 		return
 	}
-	q := r.URL.Query()
-	f := api.HistoryFilter{MessageID: q.Get("message"), CorrelationID: q.Get("correlation"), Flow: q.Get("flow"), Step: q.Get("step")}
-	if v := q.Get("status"); v != "" {
-		f.Status = strings.Split(v, ",")
-	}
-	if v := q.Get("since"); v != "" {
-		since, err := history.ParseSince(v, time.Now())
-		if err != nil {
-			http.Error(w, "since must be a duration such as 15m or an RFC 3339 time", http.StatusBadRequest)
-			return
-		}
-		f.Since = since
+	f, err := historyFilterOf(q, time.Now())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	last := 100
 	if v := q.Get("last"); v != "" {

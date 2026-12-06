@@ -1848,6 +1848,21 @@ which needs the files, or `GET /inspect/states/{id}` behind its own token
 has `dif_history_bytes`, `dif_history_segments`, `dif_history_records_total`
 and `dif_history_dropped_total`.
 
+To tail the history, `/history?after=<cursor>` answers a page forward from a
+cursor instead: `{"transitions": [...], "next": "<cursor>", "more": true}`,
+with the same filters and `?limit=` (100 by default, at most 1000; `?last=`
+with `after` is refused). `after` is the `next` of the page before, `start`
+(the oldest retained record) or `end` (only what is written from now on).
+Ask again at `next` at once while `more` is true, and wait a little when it
+is false: every transition is seen once, in log order, and a page that
+matched nothing still moves `next` on. Cursors are opaque. Errors are JSON,
+`{"error": "<code>", "detail": "<text>"}`: 400 `invalid`; 400
+`unknown-cursor` for a cursor that is not a position of this history (start
+again at `start` or `end`); 404 `no-history`; 410 `expired` for a cursor older
+than the retained history, with `"oldest"`, the cursor to continue at after
+the gap; 504 `timeout`; 500 `read`. A page holds transitions only, never what
+a step changed.
+
 In Go, `runtime.History()` returns a reader of the history of an
 `api.Runtime`, and `api.OpenHistory(directory)` one of a directory:
 `Timeline`, `Message(stateID)`, `Blame`, `Lineage`, `Scan` with a cursor,

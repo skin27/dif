@@ -172,6 +172,109 @@ func (r *Reader) Oldest() (Position, error) {
 	return Position{Segment: segs[0]}, nil
 }
 
+// CheckPosition reports whether p is a position of this history, as Scan
+// returns them: the zero Position, the start of a retained segment, the end
+// of a segment file, or an offset at which a frame header checks out. In a
+// segment that is not the newest it also accepts what a crash can leave
+// after the last whole record, which Scan takes as the end of the segment:
+// an offset with fewer bytes left than a frame header, an offset beyond the
+// size of the file (records lost), and one followed by zeros only. A p in a
+// segment older than the retained ones is ErrExpired; any other p is
+// ErrNotFound. Scan does not check: it takes a position beyond the newest
+// segment as "nothing yet", and one inside a frame as a torn end, so a cursor
+// of another history would hide transitions without an error.
+func (r *Reader) CheckPosition(p Position) error {
+	r.sync()
+	if p.IsZero() {
+		return nil
+	}
+	notFound := fmt.Errorf("%w: %s is not a position of this history", ErrNotFound, p)
+	if p.Segment == 0 { // segments are numbered from 1
+		return notFound
+	}
+	segs, err := listSegments(r.dir)
+	if err != nil {
+		return fmt.Errorf("history: %w", err)
+	}
+	if len(segs) > 0 && p.Segment < segs[0] {
+		return ErrExpired
+	}
+	i := sort.Search(len(segs), func(i int) bool { return segs[i] >= p.Segment })
+	if i == len(segs) || segs[i] != p.Segment {
+		return notFound
+	}
+	if p.Offset == 0 {
+		return nil
+	}
+	sealed := i < len(segs)-1
+	f, err := openSegmentFile(segmentPath(r.dir, p.Segment))
+	if err != nil {
+		if os.IsNotExist(err) { // dropped since the listing
+			return ErrExpired
+		}
+		return fmt.Errorf("history: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("history: %w", err)
+	}
+	size := info.Size()
+	switch {
+	case p.Offset == size:
+		return nil
+	case p.Offset > size:
+		if sealed {
+			return nil // records lost in a crash
+		}
+		return notFound
+	case sealed && size-p.Offset < headerSize:
+		return nil // a frame cut off in its header
+	}
+	var h [headerSize]byte
+	if _, err := f.ReadAt(h[:], p.Offset); err != nil {
+		if err == io.EOF { // the newest segment: a frame not yet whole
+			return notFound
+		}
+		return fmt.Errorf("history: %w", err)
+	}
+	if _, _, ok := parseHeader(h[:]); ok {
+		return nil
+	}
+	if sealed {
+		zeros, err := onlyZeros(f, p.Offset, size)
+		if err != nil {
+			return fmt.Errorf("history: %w", err)
+		}
+		if zeros {
+			return nil // a tail the file system filled with zeros in a crash
+		}
+	}
+	return notFound
+}
+
+// onlyZeros reports whether the bytes of f from off to size are all zero. It
+// stops at the first byte that is not.
+func onlyZeros(f *os.File, off, size int64) (bool, error) {
+	buf := make([]byte, 64<<10)
+	for off < size {
+		n, err := f.ReadAt(buf[:min(int64(len(buf)), size-off)], off)
+		for _, b := range buf[:n] {
+			if b != 0 {
+				return false, nil
+			}
+		}
+		off += int64(n)
+		if err == io.EOF {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // Scan calls fn with the transitions that match f, in log order, starting at
 // from, until fn returns false, the log ends or ctx is done. It returns the
 // position after the last record it examined, matching or not: persist it and
