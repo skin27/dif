@@ -251,6 +251,7 @@ func (r *Reader) Outputs(ctx, flow, step string, from Position, fn func(Transiti
 func (r *Reader) Outcomes(ctx, flow, step string, s Select, from Position, fn func(Transition, State, ok bool) bool) (next Position, err error)
 func (r *Reader) Oldest() (Position, error)
 func (r *Reader) End() (Position, error)
+func (r *Reader) CheckPosition(p Position) error
 ```
 
 What a caller can rely on:
@@ -268,6 +269,15 @@ What a caller can rely on:
 - **The end.** `End()` is the position after the last whole record: a scan
   from there sees only what is written afterwards. It reads the newest
   segment to find it.
+- **A cursor from elsewhere.** `Scan` takes a position beyond the newest
+  segment as "nothing yet" and one inside a frame as a torn end, so a cursor
+  of another history would hide transitions without an error. A reader that
+  takes cursors from outside checks them first with `CheckPosition`: it
+  accepts the zero position, the start of a retained segment, the end of a
+  segment file and an offset at which a frame header checks out; it returns
+  `ErrExpired` for an older segment and `ErrNotFound` otherwise. A cursor of
+  another history that lands on a frame header of a segment with the same
+  number is not detected.
 - **Damage.** A frame that is cut off or does not match its checksums ends its
   segment when a later segment exists: the reader goes on there. In the newest
   segment it means that there is nothing more yet.

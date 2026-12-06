@@ -172,6 +172,63 @@ func (r *Reader) Oldest() (Position, error) {
 	return Position{Segment: segs[0]}, nil
 }
 
+// CheckPosition reports whether p is a position of this history, as Scan
+// returns them: the zero Position, the start of a retained segment, the end
+// of a segment file, or an offset at which a frame header checks out. A p in
+// a segment older than the retained ones is ErrExpired; any other p is
+// ErrNotFound. Scan does not check: it takes a position beyond the newest
+// segment as "nothing yet", and one inside a frame as a torn end, so a cursor
+// of another history would hide transitions without an error.
+func (r *Reader) CheckPosition(p Position) error {
+	r.sync()
+	if p.IsZero() {
+		return nil
+	}
+	segs, err := listSegments(r.dir)
+	if err != nil {
+		return fmt.Errorf("history: %w", err)
+	}
+	if len(segs) > 0 && p.Segment < segs[0] {
+		return ErrExpired
+	}
+	i := sort.Search(len(segs), func(i int) bool { return segs[i] >= p.Segment })
+	if i == len(segs) || segs[i] != p.Segment {
+		return fmt.Errorf("%w: %s is not a position of this history", ErrNotFound, p)
+	}
+	if p.Offset == 0 {
+		return nil
+	}
+	f, err := openSegmentFile(segmentPath(r.dir, p.Segment))
+	if err != nil {
+		if os.IsNotExist(err) { // dropped since the listing
+			return ErrExpired
+		}
+		return fmt.Errorf("history: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("history: %w", err)
+	}
+	switch {
+	case p.Offset == info.Size():
+		return nil
+	case p.Offset > info.Size():
+		return fmt.Errorf("%w: %s is beyond the end of its segment", ErrNotFound, p)
+	}
+	var h [headerSize]byte
+	if _, err := f.ReadAt(h[:], p.Offset); err != nil {
+		if err == io.EOF {
+			return fmt.Errorf("%w: %s is not at a record", ErrNotFound, p)
+		}
+		return fmt.Errorf("history: %w", err)
+	}
+	if _, _, ok := parseHeader(h[:]); !ok {
+		return fmt.Errorf("%w: %s is not at a record", ErrNotFound, p)
+	}
+	return nil
+}
+
 // Scan calls fn with the transitions that match f, in log order, starting at
 // from, until fn returns false, the log ends or ctx is done. It returns the
 // position after the last record it examined, matching or not: persist it and
