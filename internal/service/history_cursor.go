@@ -107,21 +107,39 @@ func (s *Service) serveHistoryCursor(w http.ResponseWriter, r *http.Request, rea
 // historyPageAfter reads a page of at most limit transitions that match f,
 // after the cursor after, in log order. Its errors are *historyCursorError.
 func historyPageAfter(ctx context.Context, r *history.Reader, after string, f history.Filter, limit int) (historyPage, error) {
-	f.Changes = false // a page never holds what a transition changed
 	from, err := historyCursor(r, after)
 	if err != nil {
 		return historyPage{}, err
 	}
+	return historyPageFrom(ctx, r, r.Scan, from, f, limit)
+}
+
+// historyScan is Reader.Scan.
+type historyScan func(ctx context.Context, from history.Position, f history.Filter, fn func(history.Transition) bool) (history.Position, error)
+
+// historyPageFrom reads a page with scan from the position from, which is
+// checked already.
+//
+// A filtered Scan can deliver a transition twice: the index of the active
+// segment knows records the writer has not written yet, and when it reaches
+// one the scan starts that segment again from where it entered it. A
+// stopped scan of an index also returns that entry position. So the page
+// passes over any transition before the furthest next it delivered, and its
+// next is never before that: every transition once, in log order.
+func historyPageFrom(ctx context.Context, r *history.Reader, scan historyScan, from history.Position, f history.Filter, limit int) (historyPage, error) {
+	f.Changes = false // a page never holds what a transition changed
 	page := historyPage{Transitions: []history.Transition{}}
-	next, err := r.Scan(ctx, from, f, func(t history.Transition) bool {
+	furthest := from
+	next, err := scan(ctx, from, f, func(t history.Transition) bool {
+		if t.Position.Before(furthest) {
+			return true // delivered already
+		}
 		page.Transitions = append(page.Transitions, t)
+		furthest = t.Next
 		return len(page.Transitions) < limit
 	})
-	// The indexed path of a scan that is stopped by the deadline returns the
-	// position it entered a segment at, which may be before transitions it
-	// delivered already: continue after the last of them.
-	if n := len(page.Transitions); n > 0 && next.Before(page.Transitions[n-1].Next) {
-		next = page.Transitions[n-1].Next
+	if next.Before(furthest) {
+		next = furthest
 	}
 	switch {
 	case err == nil:

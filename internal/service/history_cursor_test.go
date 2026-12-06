@@ -25,7 +25,12 @@ const payload = "payload-value-7f3a"
 
 func openHistoryWriter(t *testing.T, o history.Options) (*history.Writer, *history.Reader) {
 	t.Helper()
-	w, err := history.Open(t.TempDir(), o)
+	return openHistoryWriterIn(t, t.TempDir(), o)
+}
+
+func openHistoryWriterIn(t *testing.T, dir string, o history.Options) (*history.Writer, *history.Reader) {
+	t.Helper()
+	w, err := history.Open(dir, o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +401,19 @@ func TestHistoryCursorOverTheMonitor(t *testing.T) {
 	for _, query := range []string{"", "?flow=history-orders&status=failed", "?last=5", "?status=exchange.completed,exchange.failed&since=1h&last=2", "?limit=1"} {
 		rec := get("/history" + query)
 		q, _ := url.ParseQuery(strings.TrimPrefix(query, "?"))
-		f, _ := historyFilterOf(q, time.Now())
+		// The filter as serveHistory read it before the cursor mode, not
+		// through historyFilterOf, so that a change of that helper shows.
+		f := history.Filter{MessageID: q.Get("message"), CorrelationID: q.Get("correlation"), Flow: q.Get("flow"), Step: q.Get("step")}
+		if v := q.Get("status"); v != "" {
+			f.Status = strings.Split(v, ",")
+		}
+		if v := q.Get("since"); v != "" {
+			since, err := history.ParseSince(v, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Since = since
+		}
 		last := 100
 		if q.Has("last") {
 			last, _ = strconv.Atoi(q.Get("last"))
@@ -465,6 +482,7 @@ func TestHistoryCursorOverTheMonitor(t *testing.T) {
 		{"/history?after=nope", http.StatusBadRequest, "invalid"},
 		{"/history?after=1.3", http.StatusBadRequest, "unknown-cursor"},
 		{"/history?after=ff.0", http.StatusBadRequest, "unknown-cursor"},
+		{"/history?after=0.40", http.StatusBadRequest, "unknown-cursor"}, // there is no segment 0
 	} {
 		rec := get(c.path)
 		var e historyCursorError
@@ -477,5 +495,229 @@ func TestHistoryCursorOverTheMonitor(t *testing.T) {
 	cancel()
 	if err := finish(t, done); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestHistoryCursorPassesOverRepeats: a Scan that starts a segment again
+// (the index of the active segment named a record not yet written) and
+// returns the position it entered the segment at. The page holds every
+// transition once and continues after the last.
+func TestHistoryCursorPassesOverRepeats(t *testing.T) {
+	_, r := openHistoryWriter(t, history.Options{})
+	tr := func(off int64) history.Transition {
+		p := history.Position{Segment: 1, Offset: off}
+		return history.Transition{ID: p.String() + ".0", Position: p, Next: history.Position{Segment: 1, Offset: off + 0x40}}
+	}
+	a, b, c, d := tr(0x40), tr(0x80), tr(0xc0), tr(0x100)
+	repeating := func(_ context.Context, from history.Position, _ history.Filter, fn func(history.Transition) bool) (history.Position, error) {
+		for _, t := range []history.Transition{a, b, c, a, b, c, d} {
+			if !fn(t) {
+				return t.Next, nil
+			}
+		}
+		return from, nil // the position the segment was entered at
+	}
+	ids := func(p historyPage) string {
+		var out []string
+		for _, t := range p.Transitions {
+			out = append(out, t.ID)
+		}
+		return strings.Join(out, " ")
+	}
+	all := strings.Join([]string{a.ID, b.ID, c.ID, d.ID}, " ")
+	page, err := historyPageFrom(context.Background(), r, repeating, a.Position, history.Filter{Flow: "a"}, 10)
+	if err != nil || ids(page) != all || page.Next != d.Next || page.More {
+		t.Errorf("page = %s, next %v, more %v, %v; want %s once, next %v", ids(page), page.Next, page.More, err, all, d.Next)
+	}
+	// Cut by the limit after the repeats: they do not count.
+	page, err = historyPageFrom(context.Background(), r, repeating, a.Position, history.Filter{Flow: "a"}, 4)
+	if err != nil || ids(page) != all || page.Next != d.Next || !page.More {
+		t.Errorf("page of 4 = %s, next %v, more %v, %v; want %s, next %v, more", ids(page), page.Next, page.More, err, all, d.Next)
+	}
+	// From a cursor after c, a and b and c are passed over.
+	page, err = historyPageFrom(context.Background(), r, repeating, c.Next, history.Filter{}, 10)
+	if err != nil || ids(page) != d.ID || page.Next != d.Next {
+		t.Errorf("page after c = %s, next %v, %v; want %s", ids(page), page.Next, err, d.ID)
+	}
+}
+
+// TestHistoryCursorExpiresDuringTheScan: the segment of a checked cursor is
+// dropped before Scan reads it.
+func TestHistoryCursorExpiresDuringTheScan(t *testing.T) {
+	w, r := openHistoryWriter(t, history.Options{})
+	appendExecution(t, w, "orders")
+	expired := func(_ context.Context, from history.Position, _ history.Filter, _ func(history.Transition) bool) (history.Position, error) {
+		return from, history.ErrExpired
+	}
+	_, err := historyPageFrom(context.Background(), r, expired, history.Position{Segment: 1, Offset: 0x40}, history.Filter{}, 10)
+	oldest, _ := r.Oldest()
+	if e := cursorError(t, err); e.Status != http.StatusGone || e.Code != "expired" || e.Oldest == nil || *e.Oldest != oldest {
+		t.Errorf("a cursor dropped during the scan = %+v, want 410 expired with oldest %v", e, oldest)
+	}
+}
+
+// TestHistoryCursorBesideAWriter pages a filter while a writer appends: the
+// index of the active segment then knows records that are not written yet.
+// Every matching transition is seen once, in log order.
+func TestHistoryCursorBesideAWriter(t *testing.T) {
+	w, r := openHistoryWriter(t, history.Options{})
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			flow := "a"
+			if i%3 == 2 {
+				flow = "b"
+			}
+			w.Append(history.Entry{Flow: flow, Step: "in", Kind: "source", Link: -1, Status: history.StatusReceived, Time: time.Now()})
+			time.Sleep(20 * time.Microsecond) // slow enough for the pages to reach the end of the log
+		}
+	}()
+	f := history.Filter{Flow: "a"}
+	var got []history.Transition
+	after := "start"
+	read := func() bool {
+		page, err := historyPageAfter(context.Background(), r, after, f, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, page.Transitions...)
+		after = page.Next.String()
+		return page.More
+	}
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		read()
+	}
+	close(stop)
+	<-done
+	for i := 0; read(); i++ {
+		if i > 100000 {
+			t.Fatal("paging does not end")
+		}
+	}
+	want := scanIDs(t, r, f)
+	ids := make([]string, len(got))
+	for i, tr := range got {
+		ids[i] = tr.ID
+		if i > 0 && tr.Position.Before(got[i-1].Next) {
+			t.Errorf("transition %s at %v follows %s, whose next is %v: repeated or out of order", tr.ID, tr.Position, got[i-1].ID, got[i-1].Next)
+			break
+		}
+	}
+	if len(want) < 100 || strings.Join(ids, " ") != strings.Join(want, " ") {
+		t.Errorf("paged %d transitions beside the writer, want the %d of the log once, in order", len(ids), len(want))
+	}
+}
+
+// TestHistoryCursorAcrossSealedSegments pages a filter over segments with
+// their .dhi indexes, and pages cut by the limit exactly at a segment end.
+func TestHistoryCursorAcrossSealedSegments(t *testing.T) {
+	dir := t.TempDir()
+	w, r := openHistoryWriterIn(t, dir, history.Options{SegmentBytes: 4 << 10, MaxBytes: 1 << 20})
+	for i := 0; i < 40; i++ {
+		appendExecution(t, w, "orders")
+		appendExecution(t, w, "invoices")
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if idx, _ := filepath.Glob(filepath.Join(dir, "*.dhi")); len(idx) < 2 {
+		t.Fatalf("%d .dhi indexes, want the sealed segments indexed", len(idx))
+	}
+	var every []history.Transition
+	if _, err := r.Scan(context.Background(), history.Position{}, history.Filter{}, func(tr history.Transition) bool {
+		every = append(every, tr)
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// What the filter matches, decided here rather than by an index.
+	var invoices []string
+	for _, tr := range every {
+		if tr.Flow == "invoices" {
+			invoices = append(invoices, tr.ID)
+		}
+	}
+	got, _ := pageAll(t, r, "start", history.Filter{Flow: "invoices"}, 3)
+	if strings.Join(got, " ") != strings.Join(invoices, " ") {
+		t.Errorf("filtered pages over sealed segments = %d transitions, want the %d invoices once, in order", len(got), len(invoices))
+	}
+
+	// A page cut by the limit exactly at the end of the first segment.
+	first := every[0].Position.Segment
+	for _, c := range []struct {
+		name string
+		f    history.Filter
+		in   func(history.Transition) bool
+	}{
+		{"unfiltered", history.Filter{}, func(history.Transition) bool { return true }},
+		{"filtered", history.Filter{Flow: "invoices"}, func(tr history.Transition) bool { return tr.Flow == "invoices" }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var want []string
+			n := 0
+			for _, tr := range every {
+				if c.in(tr) {
+					want = append(want, tr.ID)
+					if tr.Position.Segment == first {
+						n++
+					}
+				}
+			}
+			page, err := historyPageAfter(context.Background(), r, "start", c.f, n)
+			if err != nil || len(page.Transitions) != n || !page.More || page.Transitions[n-1].Position.Segment != first {
+				t.Fatalf("page of the %d of the first segment = %d transitions, more %v, %v", n, len(page.Transitions), page.More, err)
+			}
+			ids := make([]string, 0, len(want))
+			for _, tr := range page.Transitions {
+				ids = append(ids, tr.ID)
+			}
+			rest, err := historyPageAfter(context.Background(), r, page.Next.String(), c.f, 1000)
+			if err != nil || len(rest.Transitions) == 0 || rest.Transitions[0].Position.Segment == first {
+				t.Fatalf("page after the end of the first segment (%v) = %d transitions, %v; want the next segment", page.Next, len(rest.Transitions), err)
+			}
+			for _, tr := range rest.Transitions {
+				ids = append(ids, tr.ID)
+			}
+			if strings.Join(ids, " ") != strings.Join(want, " ") {
+				t.Errorf("the two pages = %d transitions, want the %d once, in order", len(ids), len(want))
+			}
+		})
+	}
+}
+
+// TestHistoryCursorOfAHistoryWithoutRecords: a writer has a segment before
+// it has a record, and a page answers a cursor in it, never the zero cursor,
+// which would stand for whatever is oldest later. Only a directory without
+// any segment answers the zero cursor.
+func TestHistoryCursorOfAHistoryWithoutRecords(t *testing.T) {
+	w, r := openHistoryWriter(t, history.Options{})
+	for _, after := range []string{"start", "end"} {
+		page, err := historyPageAfter(context.Background(), r, after, history.Filter{}, 10)
+		if err != nil || len(page.Transitions) != 0 || page.More || page.Next.Segment != 1 {
+			t.Errorf("after=%s without records = %+v, %v; want a cursor in segment 1", after, page, err)
+		}
+	}
+	page, _ := historyPageAfter(context.Background(), r, "end", history.Filter{}, 10)
+	ids := appendExecution(t, w, "orders")
+	if got, _ := pageAll(t, r, page.Next.String(), history.Filter{}, 10); strings.Join(got, " ") != strings.Join(ids, " ") {
+		t.Errorf("after the cursor of a history without records = %v, want %v", got, ids)
+	}
+
+	none, err := history.OpenReader(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, after := range []string{"start", "end"} {
+		page, err := historyPageAfter(context.Background(), none, after, history.Filter{}, 10)
+		if err != nil || len(page.Transitions) != 0 || page.More || !page.Next.IsZero() {
+			t.Errorf("after=%s of a directory without segments = %+v, %v; want the zero cursor", after, page, err)
+		}
 	}
 }

@@ -275,9 +275,16 @@ What a caller can rely on:
   takes cursors from outside checks them first with `CheckPosition`: it
   accepts the zero position, the start of a retained segment, the end of a
   segment file and an offset at which a frame header checks out; it returns
-  `ErrExpired` for an older segment and `ErrNotFound` otherwise. A cursor of
-  another history that lands on a frame header of a segment with the same
-  number is not detected.
+  `ErrExpired` for an older segment and `ErrNotFound` otherwise (segment 0
+  never exists). In a segment that is not the newest it also accepts what a
+  crash can leave after the last whole record, which `Scan` takes as the end
+  of that segment: an offset with fewer than 20 bytes left (a frame cut off
+  in its header), an offset beyond the size of the file (records that were
+  read before the crash but never reached the disk), and an offset followed
+  by zeros only (a tail the file system filled). The newest segment, which
+  may still be written, stays strict. A cursor of another history that lands
+  on a frame header of a segment with the same number, or in such a tail, is
+  not detected.
 - **Damage.** A frame that is cut off or does not match its checksums ends its
   segment when a later segment exists: the reader goes on there. In the newest
   segment it means that there is nothing more yet.
@@ -335,12 +342,18 @@ for a client in another process: a page of at most `limit` transitions
 (without changes), `next` and `more`. `after=start` is the zero position,
 `after=end` is `End()`, and any other cursor is checked with `CheckPosition`
 first (`ErrNotFound` is 400 `unknown-cursor`, `ErrExpired` 410 `expired` with
-`Oldest()` as `oldest`). A scan stopped by the 5 s deadline answers what it
-has with `more: true` and, as `next`, the later of the position `Scan`
-returned and the `next` of the last transition delivered: the indexed path
-returns the position it entered a segment at. See the README's
-[Message history](../README.md#message-history) for the answer and its
-errors.
+`Oldest()` as `oldest`). A filtered `Scan` can deliver a transition twice:
+the writer's index of the active segment knows records it has not written
+yet, and when the scan reaches one it reads that segment again from where it
+entered it; a scan of an index stopped by the deadline also returns that
+entry position. So a page passes over any transition before the furthest
+`next` it delivered, and its `next` is the later of the position `Scan`
+returned and that furthest `next`: every transition once, in log order. A
+scan stopped by the 5 s deadline answers what it has with `more: true`. A
+directory without any segment answers the zero cursor; a writer always has
+a segment, so a history without records answers a cursor in it. See the
+README's [Message history](../README.md#message-history) for the answer and
+its errors.
 
 ## Operational analytics
 
