@@ -2118,8 +2118,11 @@ changed. `?limit=` bounds it, 1000 transitions by default and at most 10000;
 `truncated` is true when it cut the list, which is then the first `limit`
 transitions, so that the end of an execution may be missing. An execution
 whose first states were dropped starts at the oldest retained record. An
-execution or message the history does not hold is an empty list. The search
-has the deadline of `/history` (5 s; 504 `timeout` after it).
+`exec` that is not a state id is 400 `invalid`; an execution or message the
+history does not hold is an empty list. The search has the deadline of
+`/history` (5 s; 504 `timeout` after it), and when retention drops a segment
+while the timeline is read the answer is 410 `expired`, not a list with a
+hole: ask again.
 
 The state ids of `/inspect/states/{id}` come from `/history` or the timeline
 (`id`, `parent`, `exec`).
@@ -2175,9 +2178,10 @@ out after the budget was spent: it is not measured).
 Errors are JSON, `{"error": "<code>", "detail": "<text>"}`: 400 `invalid` (a
 malformed parameter, or `exec` and `message` both or neither), 404 `not-found`
 or `no-history` (a service without `channels.history`), 410 `expired` (the
-state, or the snapshot it is built from, was dropped), 500 `read`, 504
-`timeout` (a timeline), and 503 `busy` with `Retry-After: 1` above 4
-inspect requests at a time, which is what bounds the memory the reads hold.
+state, or the snapshot it is built from, was dropped; for a timeline, a
+segment dropped while it was read), 500 `read`, 504 `timeout` (a timeline),
+and 503 `busy` with `Retry-After: 1` above 4 inspect requests at a time,
+which is what bounds the memory the reads hold.
 Every request is logged at INFO (`route`, `state`, or `exec` or `message_id`
 of a timeline, `remote`, `status`, `bytes`, `duration_ms`) and a refused token
 at WARN with the remote address; never a value, and never the token. As for

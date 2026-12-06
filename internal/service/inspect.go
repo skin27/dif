@@ -286,8 +286,10 @@ type inspectTimelineAnswer struct {
 // message (message, its Message-Id, narrowed to one flow by flow), in log
 // order and without changes. limit bounds it, 1,000 transitions by default
 // and 10,000 at most; truncated says that it cut the list, which is then the
-// first limit transitions. An execution or message the history does not hold
-// is an empty list. The search gets the deadline of /history.
+// first limit transitions. An exec that is not a state id is invalid; an
+// execution or message the history does not hold is an empty list. A segment
+// dropped while the timeline is read is 410 expired, not a list with a hole.
+// The search gets the deadline of /history.
 func (h *inspectRoutes) serveTimeline(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	exec, messageID := q.Get("exec"), q.Get("message")
@@ -300,6 +302,10 @@ func (h *inspectRoutes) serveTimeline(w http.ResponseWriter, r *http.Request) {
 		inspectError(w, http.StatusBadRequest, inspectInvalid, "flow narrows a message: leave it out with exec, which is one execution")
 		return
 	case exec != "":
+		if _, err := history.ParseID(exec); err != nil {
+			inspectError(w, http.StatusBadRequest, inspectInvalid, "exec must be a state id, the exec of a transition in /history")
+			return
+		}
 		f.Exec = exec
 	default:
 		f.MessageID, f.Flow = messageID, q.Get("flow")
@@ -327,7 +333,7 @@ func (h *inspectRoutes) serveTimeline(w http.ResponseWriter, r *http.Request) {
 		inspectError(w, http.StatusGatewayTimeout, inspectTimeout, "the history could not be read in time; ask again")
 		return
 	case errors.Is(err, history.ErrExpired):
-		inspectError(w, http.StatusGone, inspectExpired, "the history was dropped while it was read; ask again")
+		inspectError(w, http.StatusGone, inspectExpired, "retention dropped a segment of the history while the timeline was read; ask again")
 		return
 	default:
 		h.logger.Error("inspect: the history could not be read", "error", err.Error())

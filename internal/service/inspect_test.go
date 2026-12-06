@@ -629,7 +629,7 @@ func TestInspectTimeline(t *testing.T) {
 		}
 	}
 
-	for _, query := range []string{"", "exec=" + ids["a0"] + "&message=m-a", "exec=" + ids["a0"] + "&flow=f", "flow=f",
+	for _, query := range []string{"", "exec=nonsense", "exec=1.10", "exec=0.10.0", "exec=" + ids["a0"] + "&message=m-a", "exec=" + ids["a0"] + "&flow=f", "flow=f",
 		"message=m-a&limit=0", "message=m-a&limit=10001", "message=m-a&limit=x"} {
 		inspectFails(t, h, "/inspect/timeline?"+query, http.StatusBadRequest, inspectInvalid)
 	}
