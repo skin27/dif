@@ -233,8 +233,9 @@ access all the same. Only a service started with `DIF_REPLAY_TOKEN` set also
 has `POST /replay`, `POST /rollback` and `GET /views` there, behind that
 token: the routes that change messages, and the rows of materialized views,
 projected from message values (see [Replay and resume](#replay-and-resume)).
-Only one started with `DIF_INSPECT_TOKEN` set has `GET /inspect/states/{id}`,
-the headers and body of recorded messages behind that token (see "Reading
+Only one started with `DIF_INSPECT_TOKEN` set has `GET /inspect/timeline`
+and `GET /inspect/states/{id}`, the transitions of a message and the headers
+and body of recorded messages, behind that token (see "Reading
 messages over HTTP" there). Readiness becomes false during shutdown, external producers stop, and
 internal consumers stay running until accepted work drains. The default 25s
 shutdown budget includes source cleanup and HTTP draining. At the deadline,
@@ -2094,17 +2095,34 @@ keeps no history.
 
 **Reading messages over HTTP.** A service started with `DIF_INSPECT_TOKEN`
 (or `DIF_INSPECT_TOKEN_FILE`) in its environment also has
-`GET /inspect/states/{id}` on the monitoring listener: the message as it was
-in a state of its history, headers and body, which a control plane shows as
-the input and output of a step before it replays. Without the variable the
-route does not exist (404); a variable that is set but empty, or shorter than
-32 bytes, stops the service at startup. It is a token of its own: reading
-payloads and changing messages are different permissions, so the replay token
-does not open the route, nor the other way around (a deployment may give both
-the same value). The request carries it as `Authorization: Bearer <token>`
-(compared in constant time; 401 with `WWW-Authenticate` otherwise, before
-anything is read). The state ids come from `/history` (`id`, `parent`,
-`exec`).
+`GET /inspect/timeline` and `GET /inspect/states/{id}` on the monitoring
+listener: the transitions of an execution or of a message, and the message as
+it was in a state of its history, headers and body, which a control plane
+shows as the input and output of a step before it replays. Without the
+variable the routes do not exist (404); a variable that is set but empty, or
+shorter than 32 bytes, stops the service at startup. It is a token of its own:
+reading payloads and changing messages are different permissions, so the
+replay token does not open the routes, nor the other way around (a deployment
+may give both the same value). The request carries it as
+`Authorization: Bearer <token>` (compared in constant time; 401 with
+`WWW-Authenticate` otherwise, before anything is read).
+
+`/inspect/timeline` takes exactly one of `?exec=` (the id of the first state
+of an execution, its `exec` in `/history`) or `?message=` (a `Message-Id`:
+every execution of the message, across the flows it went through by queues,
+topics and flow links, with its parts, branches, error routes and detached
+chains; `?flow=` narrows it to one flow). It answers
+`{"transitions": [...], "truncated": false}`: every transition of those
+executions in log order, as `/history` has them, never with what a step
+changed. `?limit=` bounds it, 1000 transitions by default and at most 10000;
+`truncated` is true when it cut the list, which is then the first `limit`
+transitions, so that the end of an execution may be missing. An execution
+whose first states were dropped starts at the oldest retained record. An
+execution or message the history does not hold is an empty list. The search
+has the deadline of `/history` (5 s; 504 `timeout` after it).
+
+The state ids of `/inspect/states/{id}` come from `/history` or the timeline
+(`id`, `parent`, `exec`).
 
 ```json
 {"state": "1.4180.3",
@@ -2155,15 +2173,16 @@ left out (and `size: 0` for a value other than text or bytes that was left
 out after the budget was spent: it is not measured).
 
 Errors are JSON, `{"error": "<code>", "detail": "<text>"}`: 400 `invalid` (a
-malformed parameter), 404 `not-found` or `no-history` (a service without
-`channels.history`), 410 `expired` (the state, or the snapshot it is built
-from, was dropped), 500 `read`, and 503 `busy` with `Retry-After: 1` above 4
+malformed parameter, or `exec` and `message` both or neither), 404 `not-found`
+or `no-history` (a service without `channels.history`), 410 `expired` (the
+state, or the snapshot it is built from, was dropped), 500 `read`, 504
+`timeout` (a timeline), and 503 `busy` with `Retry-After: 1` above 4
 inspect requests at a time, which is what bounds the memory the reads hold.
-Every request is logged at INFO (`route`, `state`, `remote`, `status`,
-`bytes`, `duration_ms`) and a refused token at WARN with the remote address;
-never a value, and never the token. As for replay, the listener speaks plain
-HTTP: keep it on the loopback interface or a private network, or put a TLS
-proxy in front of it. There are no CORS headers: a browser reaches the route
+Every request is logged at INFO (`route`, `state`, or `exec` or `message_id`
+of a timeline, `remote`, `status`, `bytes`, `duration_ms`) and a refused token
+at WARN with the remote address; never a value, and never the token. As for
+replay, the listener speaks plain HTTP: keep it on the loopback interface or a
+private network, or put a TLS proxy in front of it. There are no CORS headers: a browser reaches the routes
 only through a proxy, such as a control plane.
 
 **Resume.** A flow that reads from a durable queue runs a message again from

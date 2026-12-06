@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,10 @@ const (
 	inspectValueBytes    = 256 << 10
 	inspectValueBytesMin = 1 << 10
 	inspectValueBytesMax = 4 << 20
+	// inspectTimeline is how many transitions a timeline holds when limit
+	// does not say; inspectTimelineMax is the most (about 400 bytes each).
+	inspectTimeline    = 1000
+	inspectTimelineMax = 10000
 )
 
 // Error codes of the inspect routes.
@@ -46,6 +51,7 @@ const (
 	inspectNotFound  = "not-found"
 	inspectExpired   = "expired"
 	inspectBusy      = "busy"
+	inspectTimeout   = "timeout"
 	inspectRead      = "read"
 )
 
@@ -96,6 +102,7 @@ func newInspectRoutes(token string, logger *slog.Logger, reader func() *history.
 	}
 	h := &inspectRoutes{token: token, logger: logger, history: reader, slots: make(chan struct{}, inspectConcurrent), routes: http.NewServeMux()}
 	h.routes.HandleFunc("GET /inspect/states/{id}", h.serveState)
+	h.routes.HandleFunc("GET /inspect/timeline", h.serveTimeline)
 	return h, nil
 }
 
@@ -131,6 +138,14 @@ func (h *inspectRoutes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	attrs := []any{"route", route}
 	if id := r.PathValue("id"); id != "" {
 		attrs = append(attrs, "state", id)
+	}
+	if r.URL.Path == "/inspect/timeline" {
+		q := r.URL.Query()
+		for _, p := range [][2]string{{"exec", "exec"}, {"message", "message_id"}} {
+			if v := q.Get(p[0]); v != "" {
+				attrs = append(attrs, p[1], v)
+			}
+		}
 	}
 	h.logger.Info("inspect", append(attrs, "remote", r.RemoteAddr, "status", rec.status, "bytes", rec.bytes, "duration_ms", time.Since(began).Milliseconds())...)
 }
@@ -257,4 +272,70 @@ func (h *inspectRoutes) serveState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	inspectJSON(w, answer)
+}
+
+// inspectTimelineAnswer is the answer of GET /inspect/timeline: the
+// transitions in log order, without their changes, and whether limit cut it.
+type inspectTimelineAnswer struct {
+	Transitions []history.Transition `json:"transitions"`
+	Truncated   bool                 `json:"truncated"`
+}
+
+// serveTimeline answers GET /inspect/timeline: every transition of an
+// execution (exec, the id of its first state) or of every execution of a
+// message (message, its Message-Id, narrowed to one flow by flow), in log
+// order and without changes. limit bounds it, 1,000 transitions by default
+// and 10,000 at most; truncated says that it cut the list, which is then the
+// first limit transitions. An execution or message the history does not hold
+// is an empty list. The search gets the deadline of /history.
+func (h *inspectRoutes) serveTimeline(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	exec, messageID := q.Get("exec"), q.Get("message")
+	var f history.Filter
+	switch {
+	case (exec == "") == (messageID == ""):
+		inspectError(w, http.StatusBadRequest, inspectInvalid, "give exactly one of exec (the first state of an execution) or message (a Message-Id)")
+		return
+	case exec != "" && q.Has("flow"):
+		inspectError(w, http.StatusBadRequest, inspectInvalid, "flow narrows a message: leave it out with exec, which is one execution")
+		return
+	case exec != "":
+		f.Exec = exec
+	default:
+		f.MessageID, f.Flow = messageID, q.Get("flow")
+	}
+	limit := inspectTimeline
+	if q.Has("limit") {
+		n, err := strconv.Atoi(q.Get("limit"))
+		if err != nil || n < 1 || n > inspectTimelineMax {
+			inspectError(w, http.StatusBadRequest, inspectInvalid, fmt.Sprintf("limit must be a number between 1 and %d", inspectTimelineMax))
+			return
+		}
+		limit = n
+	}
+	reader := h.history()
+	if reader == nil {
+		inspectError(w, http.StatusNotFound, inspectNoHistory, "the service keeps no message history (channels.history)")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), historyDeadline)
+	defer cancel()
+	list, truncated, err := reader.TimelineLimit(ctx, f, limit) // f.Changes is false: no changes are read
+	switch {
+	case err == nil:
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		inspectError(w, http.StatusGatewayTimeout, inspectTimeout, "the history could not be read in time; ask again")
+		return
+	case errors.Is(err, history.ErrExpired):
+		inspectError(w, http.StatusGone, inspectExpired, "the history was dropped while it was read; ask again")
+		return
+	default:
+		h.logger.Error("inspect: the history could not be read", "error", err.Error())
+		inspectError(w, http.StatusInternalServerError, inspectRead, "the history could not be read")
+		return
+	}
+	if list == nil {
+		list = []history.Transition{}
+	}
+	inspectJSON(w, inspectTimelineAnswer{Transitions: list, Truncated: truncated})
 }
