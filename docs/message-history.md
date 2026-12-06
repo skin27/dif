@@ -330,6 +330,18 @@ What a caller can rely on:
 are written to the file: the signal for a reader in the same process to read
 on. Ask for a new one after each.
 
+**Over HTTP.** The monitoring listener's `/history?after=<cursor>` is `Scan`
+for a client in another process: a page of at most `limit` transitions
+(without changes), `next` and `more`. `after=start` is the zero position,
+`after=end` is `End()`, and any other cursor is checked with `CheckPosition`
+first (`ErrNotFound` is 400 `unknown-cursor`, `ErrExpired` 410 `expired` with
+`Oldest()` as `oldest`). A scan stopped by the 5 s deadline answers what it
+has with `more: true` and, as `next`, the later of the position `Scan`
+returned and the `next` of the last transition delivered: the indexed path
+returns the position it entered a segment at. See the README's
+[Message history](../README.md#message-history) for the answer and its
+errors.
+
 ## Operational analytics
 
 `internal/analytics` projects operational summaries from the message history:
