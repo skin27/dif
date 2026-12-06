@@ -62,7 +62,13 @@ func (s *Service) Handler() http.Handler {
 	token, inspect := s.replayToken, s.inspectToken
 	s.mu.RUnlock()
 	if inspect != "" {
-		mux.Handle("/inspect/", s.inspectHandler(inspect))
+		// inspectToken lets only a token of at least 32 bytes through, so
+		// this does not fail; if it did, the routes would stay out.
+		if h, err := s.inspectHandler(inspect); err == nil {
+			mux.Handle("/inspect/", h)
+		} else {
+			s.logger.Error("inspect routes left out", "error", err.Error())
+		}
 	}
 	if token != "" {
 		mux.HandleFunc("/replay", func(w http.ResponseWriter, r *http.Request) { s.serveReplay(w, r, token) })

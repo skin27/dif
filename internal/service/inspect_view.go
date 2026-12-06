@@ -46,14 +46,15 @@ type inspectMessage struct {
 	Headers  map[string]any `json:"headers"`
 	Body     any            `json:"body"`
 	BodyType string         `json:"bodyType"`
-	// Base64 lists the headers whose value is sent as base64: bytes that are
-	// not UTF-8.
+	// Base64 lists the headers, and the paths inside map- and list-valued
+	// headers, whose value is sent as base64: bytes that are not UTF-8.
 	Base64 []string `json:"base64,omitempty"`
 	// Masked lists the headers, and the paths inside map-valued headers,
 	// whose value is "***".
 	Masked []string `json:"masked"`
 	// Incomplete lists the keys the history did not store: absent from
-	// headers and body.
+	// headers and body. A metadata key is never named: when any is
+	// incomplete the list holds "metadata" once.
 	Incomplete []string `json:"incomplete"`
 	// Truncated lists the values that were cut or left out.
 	Truncated []inspectCut `json:"truncated"`
@@ -61,7 +62,9 @@ type inspectMessage struct {
 
 // inspectCut is a value that was cut: Size is how large it is, Kept how much
 // of it is sent; Kept 0 for a value left out, because its JSON is larger than
-// the cap per value or because the answer budget was spent.
+// the cap per value or because the answer budget was spent. A value that is
+// not text or bytes, left out because the budget was spent, is not measured:
+// its Size is 0.
 type inspectCut struct {
 	Key  string `json:"key"`
 	Size int64  `json:"size"`
@@ -75,21 +78,25 @@ const masked = "***"
 // cut to valueBytes, other values whose JSON is larger are left out; budget
 // is what remains of the answer budget, shared by the state and its parent,
 // and is spent body first, then the headers by name. Once a value does not fit
-// in it the budget is spent: that value and every one after it is left out.
-// The transition's changes, which hold the values as stored, never leave.
+// in it the budget is spent: that value and every one after it is left out,
+// without being encoded. The transition's changes, which hold the values as
+// stored, never leave, and neither does metadata, not even by name.
 func inspectView(st history.State, valueBytes int, budget *int64) inspectSide {
 	t := st.Transition
 	t.Changes = nil
 	view := &inspectMessage{
 		Headers:    map[string]any{},
 		Masked:     []string{},
-		Incomplete: slices.Clone(st.Incomplete),
+		Incomplete: incompleteKeys(st.Incomplete),
 		Truncated:  []inspectCut{},
 	}
-	if view.Incomplete == nil {
-		view.Incomplete = []string{}
-	}
+	// take returns what is sent of v, or false when it is left out; either
+	// way what was cut is listed under key.
 	take := func(key string, v any) (any, string, bool) {
+		if *budget == 0 {
+			view.Truncated = append(view.Truncated, inspectCut{Key: key, Size: textSize(v)})
+			return nil, kindOf(v), false
+		}
 		c := capValue(v, valueBytes)
 		switch {
 		case c.cut && c.kept == 0:
@@ -121,41 +128,76 @@ func inspectView(st history.State, valueBytes int, budget *int64) inspectSide {
 	slices.Sort(keys)
 	for _, k := range keys {
 		v := st.Message[k]
+		var nested nestedMarks
 		if redact.IsCredentialHeader(k) {
-			view.Masked = append(view.Masked, k)
+			nested.masked = []string{k}
 			v = masked
-		} else {
-			v, _ = maskNested(k, v, &view.Masked)
+		} else if *budget > 0 {
+			switch v.(type) {
+			case map[string]any, message.Message, []any: // bytes at the top follow capValue
+				v, _ = nestedView(k, v, &nested)
+			}
 		}
 		out, kind, ok := take(k, v)
 		if !ok {
 			continue
 		}
 		view.Headers[k] = out
+		view.Masked = append(view.Masked, nested.masked...)
 		if kind == bodyBase64 {
 			view.Base64 = append(view.Base64, k)
 		}
+		view.Base64 = append(view.Base64, nested.base64...)
 	}
 	return inspectSide{State: t.ID, Transition: &t, Message: view}
 }
 
-// maskNested returns v with the values of the keys that name a credential
-// masked, at any depth of maps and lists, and adds their paths (path, then
-// the keys and list indexes, joined by dots) to masks. It copies what it
-// changes and leaves v as it is; changed reports whether it masked anything.
-func maskNested(path string, v any, masks *[]string) (out any, changed bool) {
+// incompleteKeys is State.Incomplete without the names of metadata keys:
+// when any is incomplete, "metadata" stands for them once, so that a client
+// still sees that the message is not whole (a replay refuses it).
+func incompleteKeys(keys []string) []string {
+	out := make([]string, 0, len(keys))
+	var meta bool
+	for _, k := range keys {
+		if message.IsMetadata(k) {
+			meta = true
+			continue
+		}
+		out = append(out, k)
+	}
+	if meta {
+		out = append(out, "metadata")
+		slices.Sort(out)
+		out = slices.Compact(out)
+	}
+	return out
+}
+
+// nestedMarks collects the paths inside a header that nestedView masked or
+// sent as base64.
+type nestedMarks struct {
+	masked, base64 []string
+}
+
+// nestedView returns v as a map- or list-valued header is sent: the values of
+// keys that name a credential masked, at any depth, and bytes as text when
+// they are UTF-8, else as base64. It adds the paths (path, then the keys and
+// list indexes, joined by dots) of what it masked or sent as base64 to marks.
+// It copies what it changes and leaves v as it is; changed reports whether it
+// changed anything.
+func nestedView(path string, v any, marks *nestedMarks) (out any, changed bool) {
 	switch x := v.(type) {
 	case message.Message:
-		return maskNested(path, map[string]any(x), masks)
+		return nestedView(path, map[string]any(x), marks)
 	case map[string]any:
 		var copied map[string]any
 		for _, k := range slices.Sorted(maps.Keys(x)) {
 			child := path + "." + k
 			nv, ch := any(masked), true
 			if redact.IsCredentialHeader(k) {
-				*masks = append(*masks, child)
+				marks.masked = append(marks.masked, child)
 			} else {
-				nv, ch = maskNested(child, x[k], masks)
+				nv, ch = nestedView(child, x[k], marks)
 			}
 			if !ch {
 				continue
@@ -172,7 +214,7 @@ func maskNested(path string, v any, masks *[]string) (out any, changed bool) {
 	case []any:
 		var copied []any
 		for i, e := range x {
-			nv, ch := maskNested(path+"."+strconv.Itoa(i), e, masks)
+			nv, ch := nestedView(path+"."+strconv.Itoa(i), e, marks)
 			if !ch {
 				continue
 			}
@@ -185,8 +227,40 @@ func maskNested(path string, v any, masks *[]string) (out any, changed bool) {
 			return x, false
 		}
 		return copied, true
+	case []byte:
+		if utf8.Valid(x) {
+			return string(x), true
+		}
+		marks.base64 = append(marks.base64, path)
+		return base64.StdEncoding.EncodeToString(x), true
 	}
 	return v, false
+}
+
+// textSize is the size of text or bytes, without encoding anything; 0 for
+// any other value, which would have to be encoded to be measured.
+func textSize(v any) int64 {
+	switch x := v.(type) {
+	case string:
+		return int64(len(x))
+	case []byte:
+		return int64(len(x))
+	}
+	return 0
+}
+
+// kindOf is the body type v would be sent as.
+func kindOf(v any) string {
+	switch x := v.(type) {
+	case string:
+		return bodyString
+	case []byte:
+		if utf8.Valid(x) {
+			return bodyBytes
+		}
+		return bodyBase64
+	}
+	return bodyJSON
 }
 
 // capped is a value as an answer sends it.
@@ -210,8 +284,15 @@ func capValue(v any, valueBytes int) capped {
 		return c
 	case []byte:
 		if utf8.Valid(x) {
-			c := capText(string(x), valueBytes)
-			c.kind = bodyBytes
+			// Cut before the conversion, so that only what is sent is copied.
+			n := min(len(x), valueBytes)
+			for n < len(x) && n > 0 && !utf8.RuneStart(x[n]) {
+				n--
+			}
+			c := capped{out: string(x[:n]), kind: bodyBytes, sent: int64(n), size: int64(len(x))}
+			if n < len(x) {
+				c.cut, c.kept = true, int64(n)
+			}
 			return c
 		}
 		c := capped{kind: bodyBase64, size: int64(len(x))}

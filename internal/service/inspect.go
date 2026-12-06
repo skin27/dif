@@ -82,16 +82,21 @@ type inspectRoutes struct {
 }
 
 // inspectHandler returns the inspect routes of the service behind token.
-func (s *Service) inspectHandler(token string) *inspectRoutes {
+func (s *Service) inspectHandler(token string) (*inspectRoutes, error) {
 	return newInspectRoutes(token, s.logger, s.inspectHistory)
 }
 
 // newInspectRoutes returns the inspect routes behind token, on the history
-// that reader returns at the time of a request.
-func newInspectRoutes(token string, logger *slog.Logger, reader func() *history.Reader) *inspectRoutes {
+// that reader returns at the time of a request. A token shorter than
+// mcp.MinHTTPTokenBytes, the empty one included, is refused: "Bearer " with
+// nothing after it must never pass.
+func newInspectRoutes(token string, logger *slog.Logger, reader func() *history.Reader) (*inspectRoutes, error) {
+	if len(token) < mcp.MinHTTPTokenBytes {
+		return nil, fmt.Errorf("inspect: the token must be at least %d bytes", mcp.MinHTTPTokenBytes)
+	}
 	h := &inspectRoutes{token: token, logger: logger, history: reader, slots: make(chan struct{}, inspectConcurrent), routes: http.NewServeMux()}
 	h.routes.HandleFunc("GET /inspect/states/{id}", h.serveState)
-	return h
+	return h, nil
 }
 
 // ServeHTTP refuses a request without the token before anything is read,
@@ -102,7 +107,7 @@ func (h *inspectRoutes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	w.Header().Set("Cache-Control", "no-store")
 	given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || subtle.ConstantTimeCompare([]byte(given), []byte(h.token)) != 1 {
+	if !ok || h.token == "" || subtle.ConstantTimeCompare([]byte(given), []byte(h.token)) != 1 {
 		h.logger.Warn("inspect token refused", "remote", r.RemoteAddr, "path", r.URL.Path)
 		w.Header().Set("WWW-Authenticate", `Bearer realm="dif inspect"`)
 		http.Error(w, "the inspect routes need the inspect token: Authorization: Bearer <token>", http.StatusUnauthorized)
@@ -165,10 +170,13 @@ func inspectError(w http.ResponseWriter, status int, code, detail string) {
 	}{code, detail})
 }
 
-// inspectJSON answers v as JSON.
+// inspectJSON answers v as JSON. <, > and & are written as they are, not as
+// six-byte escapes: an XML or HTML body would grow six-fold otherwise.
 func inspectJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.Encode(v)
 }
 
 // inspectHistory returns the history reader of the runtime, nil when the

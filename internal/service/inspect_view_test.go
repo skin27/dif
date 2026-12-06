@@ -180,3 +180,91 @@ func TestInspectViewCaps(t *testing.T) {
 		t.Errorf("parent after the budget = %+v", parent.Message)
 	}
 }
+
+// TestInspectViewNestedBytes: bytes inside a map- or list-valued header follow
+// the rule of a header of bytes: UTF-8 as text, else base64, listed by path.
+func TestInspectViewNestedBytes(t *testing.T) {
+	notUTF8 := []byte{0xff, 0xfe}
+	got, raw := viewJSON(t, history.State{Message: message.Message{
+		"parts": map[string]any{"text": []byte("plain"), "blob": notUTF8, "list": []any{notUTF8, []byte("ok"), "s"}},
+		"top":   notUTF8,
+	}}, 1<<10, 1<<20)
+	parts := got["headers"].(map[string]any)["parts"].(map[string]any)
+	b64 := base64.StdEncoding.EncodeToString(notUTF8)
+	if parts["text"] != "plain" || parts["blob"] != b64 || !reflect.DeepEqual(parts["list"], []any{b64, "ok", "s"}) {
+		t.Errorf("parts = %v", parts)
+	}
+	if want := []any{"parts.blob", "parts.list.0", "top"}; !reflect.DeepEqual(got["base64"], want) {
+		t.Errorf("base64 = %v, want %v: %s", got["base64"], want, raw)
+	}
+}
+
+// TestInspectViewIncompleteMetadata: an incomplete metadata key is never
+// named; "metadata" stands for all of them, once.
+func TestInspectViewIncompleteMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		in   []string
+		want []any
+	}{
+		{nil, []any{}},
+		{[]string{"big", "body"}, []any{"big", "body"}},
+		{[]string{"big", "metadata.inbound", "metadata.vars", "zeta"}, []any{"big", "metadata", "zeta"}},
+		{[]string{"metadata.originalbody"}, []any{"metadata"}},
+	} {
+		got, raw := viewJSON(t, history.State{Message: message.Message{message.Body: "b"}, Incomplete: tc.in}, 1<<10, 1<<20)
+		if !reflect.DeepEqual(got["incomplete"], tc.want) || strings.Contains(raw, "metadata.") {
+			t.Errorf("incomplete %v = %v, want %v: %s", tc.in, got["incomplete"], tc.want, raw)
+		}
+	}
+}
+
+// countingValue counts how often it is encoded.
+type countingValue struct{ calls *int }
+
+func (c countingValue) MarshalJSON() ([]byte, error) {
+	*c.calls++
+	return []byte(`"value"`), nil
+}
+
+// TestInspectViewSpentBudget: once the budget is spent no value is encoded or
+// copied any more; each is listed with kept 0, text with its size.
+func TestInspectViewSpentBudget(t *testing.T) {
+	var calls int
+	budget := int64(0)
+	side := inspectView(history.State{Message: message.Message{
+		message.Body: countingValue{&calls},
+		"map":        map[string]any{"v": countingValue{&calls}},
+		"text":       "abc",
+		"bytes":      []byte{0xff, 0xfe, 0xfd},
+	}}, 1<<10, &budget)
+	if calls != 0 {
+		t.Errorf("%d values were encoded after the budget was spent", calls)
+	}
+	want := []inspectCut{{"body", 0, 0}, {"bytes", 3, 0}, {"map", 0, 0}, {"text", 3, 0}}
+	if !reflect.DeepEqual(side.Message.Truncated, want) || side.Message.Body != nil || len(side.Message.Headers) != 0 || side.Message.BodyType != bodyJSON {
+		t.Errorf("truncated = %v, message %+v", side.Message.Truncated, side.Message)
+	}
+	// With room, the same values are encoded once each.
+	budget = 1 << 20
+	inspectView(history.State{Message: message.Message{message.Body: countingValue{&calls}}}, 1<<10, &budget)
+	if calls != 1 {
+		t.Errorf("encoded %d times, want once", calls)
+	}
+}
+
+// TestInspectViewCutsUTF8Bytes: bytes that are UTF-8 are cut on a rune
+// boundary, as text is.
+func TestInspectViewCutsUTF8Bytes(t *testing.T) {
+	long := []byte(strings.Repeat("a", 1023) + "é" + strings.Repeat("b", 100))
+	got, raw := viewJSON(t, history.State{Message: message.Message{message.Body: long}}, 1<<10, 1<<20)
+	if got["body"] != strings.Repeat("a", 1023) || got["bodyType"] != bodyBytes {
+		t.Errorf("cut bytes = %s", raw)
+	}
+	if want := []any{map[string]any{"key": "body", "size": float64(len(long)), "kept": 1023.0}}; !reflect.DeepEqual(got["truncated"], want) {
+		t.Errorf("truncated = %v, want %v", got["truncated"], want)
+	}
+	short := []byte("ordér")
+	if got, raw := viewJSON(t, history.State{Message: message.Message{message.Body: short}}, 1<<10, 1<<20); got["body"] != "ordér" || len(got["truncated"].([]any)) != 0 {
+		t.Errorf("short bytes = %s", raw)
+	}
+}

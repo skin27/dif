@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +25,17 @@ import (
 
 // inspectTestToken is a dummy inspect token of at least 32 bytes.
 const inspectTestToken = "inspect-token-for-tests-0123456789abcdef"
+
+// testInspectRoutes returns the inspect routes behind inspectTestToken on
+// the history reader returns, logging to logs.
+func testInspectRoutes(t *testing.T, logs io.Writer, reader func() *history.Reader) *inspectRoutes {
+	t.Helper()
+	h, err := newInspectRoutes(inspectTestToken, slog.New(slog.NewJSONHandler(logs, nil)), reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
 
 // inspectGet sends GET path to h with the bearer token (none when "").
 func inspectGet(h http.Handler, token, path string) *httptest.ResponseRecorder {
@@ -391,7 +403,7 @@ func TestInspectStatesOfAWrittenHistory(t *testing.T) {
 	dir := t.TempDir()
 	w, ids := writtenHistory(t, dir)
 	reader := w.Reader()
-	h := newInspectRoutes(inspectTestToken, slog.New(slog.NewJSONHandler(io.Discard, nil)), func() *history.Reader { return reader })
+	h := testInspectRoutes(t, io.Discard, func() *history.Reader { return reader })
 
 	a, body := inspectState(t, h, "/inspect/states/"+ids["a1"]+"?parent=true")
 	if a.Message.Body != "a" || a.Message.Headers["k"] != "v" || strings.Join(a.Message.Incomplete, ",") != "big" || a.Message.Headers["big"] != nil {
@@ -438,7 +450,7 @@ func TestInspectBusyAboveTheCap(t *testing.T) {
 	w, ids := writtenHistory(t, t.TempDir())
 	defer w.Close()
 	var logs bytes.Buffer
-	h := newInspectRoutes(inspectTestToken, slog.New(slog.NewJSONHandler(&logs, nil)), w.Reader)
+	h := testInspectRoutes(t, &logs, w.Reader)
 	for range inspectConcurrent {
 		h.slots <- struct{}{}
 	}
@@ -476,7 +488,17 @@ func TestInspectConcurrentReadsAtTheCap(t *testing.T) {
 	next := maps.Clone(big)
 	next["step"] = "s1"
 	id := w.Append(history.Entry{Exec: root, Parent: root, Flow: "f", Step: "s1", Kind: "action", Status: history.StatusCompleted, Link: -1, Time: time.Now(), Before: big, After: next, Commit: true})
-	h := newInspectRoutes(inspectTestToken, slog.New(slog.NewJSONHandler(io.Discard, nil)), w.Reader)
+	// The reads in flight, counted where a request that holds a slot starts
+	// its read; each holds on a little, so that requests overlap.
+	var inflight, most atomic.Int64
+	h := testInspectRoutes(t, io.Discard, func() *history.Reader {
+		n := inflight.Add(1)
+		defer inflight.Add(-1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		time.Sleep(5 * time.Millisecond)
+		return w.Reader()
+	})
 
 	ctx, stop := context.WithCancel(context.Background())
 	var writing sync.WaitGroup
@@ -522,8 +544,38 @@ func TestInspectConcurrentReadsAtTheCap(t *testing.T) {
 	wg.Wait()
 	stop()
 	writing.Wait()
-	t.Logf("answers by status: %v", codes)
+	t.Logf("answers by status: %v; at most %d reads at once", codes, most.Load())
+	if most.Load() > inspectConcurrent {
+		t.Errorf("%d reads at once, more than the cap of %d", most.Load(), inspectConcurrent)
+	}
 	if codes[http.StatusOK] == 0 || codes[http.StatusOK]+codes[http.StatusServiceUnavailable] != readers*rounds || len(h.slots) != 0 {
 		t.Errorf("answers = %v, %d slots taken", codes, len(h.slots))
+	}
+}
+
+// TestInspectRoutesRefuseAShortToken: the routes cannot be made behind an
+// empty or short token, so that "Bearer " with nothing after it never passes.
+func TestInspectRoutesRefuseAShortToken(t *testing.T) {
+	for _, token := range []string{"", inspectTestToken[:31]} {
+		if h, err := newInspectRoutes(token, slog.New(slog.NewJSONHandler(io.Discard, nil)), func() *history.Reader { return nil }); err == nil || h != nil {
+			t.Errorf("a token of %d bytes was taken", len(token))
+		}
+	}
+}
+
+// TestInspectSendsMarkupAsItIs: <, > and & in a value are sent as they are,
+// not as six-byte JSON escapes.
+func TestInspectSendsMarkupAsItIs(t *testing.T) {
+	w, err := history.Open(t.TempDir(), history.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	xml := `<order id="3"><item>a &amp; b</item></order>`
+	id := w.Append(history.Entry{Flow: "f", Step: "in", Kind: "source", Status: history.StatusReceived, Link: -1, Time: time.Now(),
+		After: message.Message{message.MessageID: "m-x", message.Body: xml, message.ContentType: "application/xml"}, Full: true, Commit: true})
+	a, body := inspectState(t, testInspectRoutes(t, io.Discard, w.Reader), "/inspect/states/"+id)
+	if a.Message.Body != xml || !strings.Contains(body, `"body":"<order id=\"3\"><item>a &amp; b</item></order>"`) || strings.Contains(body, `\`+"u003c") || strings.Contains(body, `\`+"u0026") {
+		t.Errorf("an XML body = %s", body)
 	}
 }
