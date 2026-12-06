@@ -16,27 +16,9 @@ import (
 
 	"dif/api"
 	"dif/engine"
+	"dif/internal/redact"
 	"dif/message"
 )
-
-// debugCredentialHeaders mirrors steps/impl/log_action.go so credential header
-// values are always masked as *** in debugger output and diffs.
-var debugCredentialHeaders = map[string]bool{
-	"authorization":       true,
-	"proxy-authorization": true,
-	"cookie":              true,
-	"set-cookie":          true,
-	"x-api-key":           true,
-	"api-key":             true,
-	"x-auth-token":        true,
-	"x-access-token":      true,
-	"x-csrf-token":        true,
-	"x-xsrf-token":        true,
-}
-
-func isCredentialHeader(name string) bool {
-	return debugCredentialHeaders[strings.ToLower(strings.TrimSpace(name))]
-}
 
 func parseMockBodyFlag(raw string) (api.DebugMock, error) {
 	step, body, ok := strings.Cut(raw, "=")
@@ -474,7 +456,7 @@ func (s *debugSession) promptLoop(
 				}
 				cur[k] = v
 				mutated = true
-				if isCredentialHeader(k) {
+				if redact.IsCredentialHeader(k) {
 					fmt.Fprintf(s.out, "header %s updated (***)\n", k)
 				} else {
 					fmt.Fprintf(s.out, "header %s updated\n", k)
@@ -599,7 +581,7 @@ func formatDebugBody(v any) string {
 }
 
 func formatRedactedHeaderValue(key string, val any) string {
-	if isCredentialHeader(key) {
+	if redact.IsCredentialHeader(key) {
 		return "***"
 	}
 	return formatFullValue(val)
@@ -614,14 +596,14 @@ func formatDebugStepDiff(s engine.StepTrace, color bool) string {
 		parts = append(parts, fmt.Sprintf("body: %s -> %s", formatCompactValue(s.BodyBefore), formatCompactValue(s.BodyAfter)))
 	}
 	for _, k := range slices.Sorted(maps.Keys(s.HeadersAdded)) {
-		if isCredentialHeader(k) {
+		if redact.IsCredentialHeader(k) {
 			parts = append(parts, fmt.Sprintf("+%s=***", k))
 		} else {
 			parts = append(parts, fmt.Sprintf("+%s=%s", k, formatCompactValue(s.HeadersAdded[k])))
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(s.HeadersChanged)) {
-		if isCredentialHeader(k) {
+		if redact.IsCredentialHeader(k) {
 			parts = append(parts, fmt.Sprintf("~%s: *** -> ***", k))
 		} else {
 			d := s.HeadersChanged[k]

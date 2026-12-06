@@ -16,6 +16,7 @@ import (
 
 	"dif/api"
 	"dif/internal/history"
+	"dif/internal/redact"
 	"dif/message"
 )
 
@@ -453,7 +454,7 @@ func changeText(c api.HistoryChange, bodyBefore int64) string {
 			return fmt.Sprintf("set body (%s -> %s)", sizeText(bodyBefore), sizeText(valueSize(c)))
 		}
 		return fmt.Sprintf("set body (%s)", sizeText(valueSize(c)))
-	case isCredentialHeader(c.Key):
+	case redact.IsCredentialHeader(c.Key):
 		return c.Op + " " + c.Key + " = ***"
 	case c.Op == history.OpAppend:
 		return fmt.Sprintf("append %s += %s", c.Key, compactValue(c.Value))
@@ -462,11 +463,11 @@ func changeText(c api.HistoryChange, bodyBefore int64) string {
 }
 
 func isSensitiveFieldPath(path string) bool {
-	if isCredentialHeader(path) {
+	if redact.IsCredentialHeader(path) {
 		return true
 	}
 	for _, seg := range strings.Split(path, ".") {
-		if isCredentialHeader(seg) {
+		if redact.IsCredentialHeader(seg) {
 			return true
 		}
 	}

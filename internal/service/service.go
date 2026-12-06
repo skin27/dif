@@ -37,6 +37,7 @@ type Service struct {
 	stomp                    *api.STOMPServer
 	policy                   *api.Policy
 	replayToken              string       // of POST /replay; "": the monitor has no such route
+	inspectToken             string       // of the /inspect/ routes; "": the monitor has none
 	flows                    *flows       // the installed flows of gateway mode; nil otherwise
 	auth                     *gatewayAuth // the logins of gateway mode; nil otherwise
 	gatewayAddr              net.Addr     // where the management API listens; nil otherwise
@@ -65,6 +66,10 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	token, tokenErr := replayToken()
 	if tokenErr != nil {
 		return tokenErr
+	}
+	inspect, inspectErr := inspectToken()
+	if inspectErr != nil {
+		return inspectErr
 	}
 	config := api.ChannelConfig{}
 	if s.options.Channels != nil {
@@ -109,6 +114,7 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 	s.stomp = stompServer
 	s.policy = policy
 	s.replayToken = token
+	s.inspectToken = inspect
 	s.auth = auth
 	if gateway {
 		s.flows = newFlows(s, runtime, policy, store)
@@ -126,6 +132,16 @@ func (s *Service) Run(ctx context.Context) (resultErr error) {
 			s.logger.Warn("replay token set, but the service keeps no message history (channels.history): nothing can be replayed")
 		default:
 			s.logger.Info("replay enabled on the monitoring listener")
+		}
+	}
+	if inspect != "" {
+		switch {
+		case s.options.MonitorAddress == "":
+			s.logger.Warn("inspect token set, but the service has no monitoring listener (--monitor-address): nothing can be inspected")
+		case runtime.History() == nil:
+			s.logger.Warn("inspect token set, but the service keeps no message history (channels.history): nothing can be inspected")
+		default:
+			s.logger.Info("inspect enabled on the monitoring listener")
 		}
 	}
 	var stompDone <-chan struct{}

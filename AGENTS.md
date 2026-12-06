@@ -54,4 +54,4 @@ Recent commits use short imperative subjects, such as “Add the flowlink source
 
 ## Security & Configuration
 
-Keep local keystores and credentials out of commits. Before committing new fixtures, run `go run ./cmd/sanitize`, which replaces credentials with dummies (`go test ./test/dil` fails while a fixture holds one). `security/`, runtime `logs/`, and `dif.exe` are ignored. Use the documented `DIF_SERVER_IDENTITY_PASSWORD`, `DIF_TRUSTSTORE_PASSWORD`, `DIF_SMTP_PASSWORD`, `DIF_STOMP_PASSWORD`, `DIF_REPLAY_TOKEN`, and `DIF_ENCRYPTION_PASSWORD` environment variables for local secrets.
+Keep local keystores and credentials out of commits. Before committing new fixtures, run `go run ./cmd/sanitize`, which replaces credentials with dummies (`go test ./test/dil` fails while a fixture holds one). `security/`, runtime `logs/`, and `dif.exe` are ignored. Use the documented `DIF_SERVER_IDENTITY_PASSWORD`, `DIF_TRUSTSTORE_PASSWORD`, `DIF_SMTP_PASSWORD`, `DIF_STOMP_PASSWORD`, `DIF_REPLAY_TOKEN`, `DIF_INSPECT_TOKEN`, and `DIF_ENCRYPTION_PASSWORD` environment variables for local secrets.

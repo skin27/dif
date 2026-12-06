@@ -27,7 +27,7 @@ when ready to process them. Topics remain in memory but can use the same
 `overflow` and `enqueueTimeout` producer options and per-topic capacity.
 
 To inspect channel counts, add `--monitor-address 127.0.0.1:9090` and read
-`/status` or `/metrics`. Monitoring never includes message bodies or idempotency
+`/status` or `/metrics`. Neither includes message bodies or idempotency
 keys. Use a private monitoring endpoint in deployments.
 
 ## Served channels

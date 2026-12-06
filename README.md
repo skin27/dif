@@ -226,10 +226,16 @@ and, with a message history, `/history` (the transitions of messages, without
 what they held) and `/analytics` (operational counts, latency percentiles,
 error classes, hourly volume, and modified field names, never values; see
 [Message history](#message-history)).
-It is read-only and unauthenticated; restrict network
-access. Only a service started with `DIF_REPLAY_TOKEN` set also has
-`POST /replay` there, behind that token: the one route that changes anything
-(see [Replay and resume](#replay-and-resume)). Readiness becomes false during shutdown, external producers stop, and
+It is unauthenticated, and no route without a token returns a value of a
+message or changes anything (the text of an error in `/errors` and
+`/history` may quote one, as the failing step wrote it); restrict network
+access all the same. Only a service started with `DIF_REPLAY_TOKEN` set also
+has `POST /replay`, `POST /rollback` and `GET /views` there, behind that
+token: the routes that change messages, and the rows of materialized views,
+projected from message values (see [Replay and resume](#replay-and-resume)).
+Only one started with `DIF_INSPECT_TOKEN` set has `GET /inspect/states/{id}`,
+the headers and body of recorded messages behind that token (see "Reading
+messages over HTTP" there). Readiness becomes false during shutdown, external producers stop, and
 internal consumers stay running until accepted work drains. The default 25s
 shutdown budget includes source cleanup and HTTP draining. At the deadline,
 remaining work is cancelled and the executable exits nonzero. Queues are
@@ -1837,9 +1843,12 @@ first, narrowed with `?message=`, `?correlation=`, `?flow=`, `?step=`,
 `?status=` (comma-separated), `?since=` and `?last=`, 100 by default and at
 most 1000) and `/analytics` (operational summaries per flow, per step with
 latency percentiles, hourly volume, and field mutation counts, narrowed with
-`?flow=`, `?since=`, `?until=`, and `?by=flow|step|hour|field`). Neither
-endpoint ever returns message bodies or header values: for that there is
-`dif history`, which needs the files. `/status` has a `history` object
+`?flow=`, `?since=`, `?until=`, and `?by=flow|step|hour|field`). No route
+without a token returns a value (the text of an error may quote one): for
+the messages there is `dif history`, which needs the files, or
+`GET /inspect/states/{id}` behind its own token (see
+[Replay and resume](#replay-and-resume), "Reading messages over HTTP").
+`/status` has a `history` object
 (`segments`, `bytes`, `records`, `dropped`, `failed`, `oldest`) and `/metrics`
 has `dif_history_bytes`, `dif_history_segments`, `dif_history_records_total`
 and `dif_history_dropped_total`.
@@ -2045,10 +2054,13 @@ an exchange that a queue had already acknowledged). Replaying it runs those
 steps again. Use the dry run, and replay interrupted messages into steps that
 are safe to repeat.
 
-**The endpoint and its token.** The monitoring listener is read-only and
-stays that way unless the service is started with `DIF_REPLAY_TOKEN` (or
-`DIF_REPLAY_TOKEN_FILE`, a file with the token) in its environment. Only then
-it has `POST /replay`; without the variable the route does not exist (404). A
+**The endpoint and its token.** No route of the monitoring listener without
+a token returns a value or changes anything (the text of an error in
+`/errors` and `/history` may quote a value, as the failing step wrote it).
+Only a service started with `DIF_REPLAY_TOKEN` (or `DIF_REPLAY_TOKEN_FILE`, a
+file with the token) in its environment has `POST /replay`, and with it
+`POST /rollback` and `GET /views` (rows projected from message values), all
+behind that token; without the variable the routes do not exist (404). A
 variable that is set but empty stops the service at startup. The request
 carries the token as `Authorization: Bearer <token>` (compared in constant
 time; 401 otherwise) and a JSON body of at most 1 MiB:
@@ -2079,6 +2091,80 @@ as it is: keep the listener on the loopback interface or a private network, or
 put a TLS proxy in front of it and give its `https://` URL as the address. In
 the interactive shell `replay` only says how to run the command: the shell
 keeps no history.
+
+**Reading messages over HTTP.** A service started with `DIF_INSPECT_TOKEN`
+(or `DIF_INSPECT_TOKEN_FILE`) in its environment also has
+`GET /inspect/states/{id}` on the monitoring listener: the message as it was
+in a state of its history, headers and body, which a control plane shows as
+the input and output of a step before it replays. Without the variable the
+route does not exist (404); a variable that is set but empty, or shorter than
+32 bytes, stops the service at startup. It is a token of its own: reading
+payloads and changing messages are different permissions, so the replay token
+does not open the route, nor the other way around (a deployment may give both
+the same value). The request carries it as `Authorization: Bearer <token>`
+(compared in constant time; 401 with `WWW-Authenticate` otherwise, before
+anything is read). The state ids come from `/history` (`id`, `parent`,
+`exec`).
+
+```json
+{"state": "1.4180.3",
+ "transition": {"id": "1.4180.3", "parent": "1.40a8.2", "step": "enrich", "status": "completed", "...": "as in /history"},
+ "message": {"headers": {"Authorization": "***", "orderId": "order-3", "status": "validated"},
+             "body": "order 3 for customer order-3", "bodyType": "string",
+             "masked": ["Authorization"], "incomplete": [], "truncated": []},
+ "parent": {"state": "1.40a8.2", "transition": {"...": "..."}, "message": {"...": "..."}}}
+```
+
+`?parent=true` adds `parent`, the message in the parent state. For a
+`completed` or `caught` state that is the input of the step and `message` its
+output; for `failed`, `message` is the message as the step failed and
+`parent` its input; for `routed` and `gathered` the parent is the router's
+`completed` state; for `received` the state in which another flow sent the
+message, and `null` for a message that came over a wire; for `replayed` and
+`resumed` a state of the execution the replay continues; an `exchange.*`
+state holds the message of its parent. A parent that cannot be read is
+`{"state": "<id>", "error": "expired"}` (or `"not-found"`, or `"read"` for a
+read error of the history files) in an answer that is still 200.
+
+What leaves is the user headers and the body: never `metadata.*` (not even
+`metadata.inbound`, which keeps an inbound `Authorization` after a flow removed
+the header), and never what the transition changed. `bodyType` is `string`,
+`bytes` (bytes that are UTF-8, sent as text), `base64` (other bytes), `json`
+(a map, list, number or boolean) or `none`. Headers follow the same rule, and
+so do bytes inside a map- or list-valued header; what is sent as base64 is
+listed in `base64`, a header by its name, a value inside one by its dotted
+path (`parts.list.0`). Credential headers (`Authorization`, `Cookie`,
+`X-Api-Key` and the others `dif history` masks) are `***`, also as keys at
+any depth of a map- or list-valued header, and listed in `masked`, so that a
+client does not send `***` back as a correction in a replay's `set`. Masking
+goes by name, and only into decoded maps and lists: a header that holds JSON
+as text (a string such as `{"x-api-key": "..."}`) leaves as it is, although
+`dif history` masks such keys in the changes it prints. The body is not
+masked either, and neither is a credential in a header whose name is not on
+the list: the token reads every recorded message, so treat it as you treat
+`channels.directory`. `incomplete` lists the keys the history did not store
+(larger than `maxValueBytes`); a state with one cannot be replayed. Metadata
+keys are never named there: when any is incomplete, the list holds
+`"metadata"` once. Text and bytes are cut to `?valueBytes=` (256 KiB by
+default, 1 KiB to 4 MiB), on a UTF-8 boundary, other values whose JSON is
+larger are left out, and one answer carries at most 8 MiB of values, the
+state's before its parent's, the body before the headers by name; once a
+value does not fit, it and every value after it are left out. Each cut is
+listed in `truncated` as `{"key", "size", "kept"}`, with `kept: 0` for a value
+left out (and `size: 0` for a value other than text or bytes that was left
+out after the budget was spent: it is not measured).
+
+Errors are JSON, `{"error": "<code>", "detail": "<text>"}`: 400 `invalid` (a
+malformed parameter), 404 `not-found` or `no-history` (a service without
+`channels.history`), 410 `expired` (the state, or the snapshot it is built
+from, was dropped), 500 `read`, and 503 `busy` with `Retry-After: 1` above 4
+inspect requests at a time, which is what bounds the memory the reads hold.
+Every request is logged at INFO (`route`, `state`, `remote`, `status`,
+`bytes`, `duration_ms`) and a refused token at WARN with the remote address;
+never a value, and never the token. As for replay, the listener speaks plain
+HTTP: keep it on the loopback interface or a private network, or put a TLS
+proxy in front of it. There are no CORS headers: a browser reaches the route
+only through a proxy, such as a control plane.
 
 **Resume.** A flow that reads from a durable queue runs a message again from
 its first step every time the queue delivers it again: after a failure, and

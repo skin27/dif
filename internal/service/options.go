@@ -73,6 +73,9 @@ permitted or cannot be built is rejected and the running flows stay as they are;
 a valid one replaces all running flows in the same process. URLs are fetched once.
 With DIF_REPLAY_TOKEN (or DIF_REPLAY_TOKEN_FILE) in the environment the monitoring
 listener also takes POST /replay, with that token as a bearer token: dif replay.
+With DIF_INSPECT_TOKEN (or DIF_INSPECT_TOKEN_FILE), at least 32 bytes, it also
+answers GET /inspect/states/{id}, the headers and body of a recorded message
+(credential headers masked), with that token as a bearer token.
 Gateway mode also reads DIF_GATEWAY_ADDRESS, DIF_INSTALL_DIR, DIF_GATEWAY_USERS
 and DIF_GATEWAY_PUBLIC (a JSON string array). Its login POST /api/authenticate
 takes DIF_GATEWAY_USERNAME (default admin) and DIF_GATEWAY_PASSWORD (no default:
