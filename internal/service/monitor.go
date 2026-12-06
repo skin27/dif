@@ -41,21 +41,29 @@ func (s *Service) snapshot() (ready, started, stopping bool, flows []engine.Flow
 	return
 }
 
-// Handler exposes read-only operational data, never DIL, option values or
-// message bodies (/errors and /history do show the text of recent errors,
-// which may quote the failing system). /history is the message history as
-// transitions: which message was where and when, never what it held. /analytics
-// projects operational counts, latencies, error classes, and modified field
-// names from the history, never values. Deploy it on a private monitoring
-// network.
+// Handler exposes operational data. No route without a token returns a value
+// of a message, DIL or option values: /livez, /readyz, /startupz, /status,
+// /metrics, /errors, /history and /analytics (/errors and /history do show the
+// text of recent errors, which may quote the failing system). /history is the
+// message history as transitions: which message was where and when, never what
+// it held. /analytics projects operational counts, latencies, error classes,
+// and modified field names from the history, never values.
 //
-// With a replay token (see ReplayTokenEnv) it also has POST /replay, the one
-// route that changes anything; without one that route does not exist.
+// The routes behind a token are registered only when their token is set;
+// without it they do not exist (404). With a replay token (see ReplayTokenEnv)
+// it has POST /replay and POST /rollback, the routes that change anything, and
+// GET /views and /views/{name}, rows projected from message values. With an
+// inspect token (see InspectTokenEnv) it has the /inspect/ routes, which
+// return the headers and bodies of recorded messages (credential headers
+// masked, never metadata). Deploy it on a private monitoring network.
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.mu.RLock()
-	token := s.replayToken
+	token, inspect := s.replayToken, s.inspectToken
 	s.mu.RUnlock()
+	if inspect != "" {
+		mux.Handle("/inspect/", s.inspectHandler(inspect))
+	}
 	if token != "" {
 		mux.HandleFunc("/replay", func(w http.ResponseWriter, r *http.Request) { s.serveReplay(w, r, token) })
 		mux.HandleFunc("/rollback", func(w http.ResponseWriter, r *http.Request) { s.serveRollback(w, r, token) })
