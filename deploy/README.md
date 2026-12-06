@@ -128,7 +128,7 @@ across crashes are required.
 
 Keep credentials out of ConfigMaps and images. Mount keystore files from a
 Secret and supply passwords with Secret `secretKeyRef` entries using
-`DIF_SERVER_IDENTITY_PASSWORD`, `DIF_TRUSTSTORE_PASSWORD`, `DIF_SMTP_PASSWORD`, `DIF_STOMP_PASSWORD` (the passcode of the STOMP listener's login), `DIF_REPLAY_TOKEN` (the token of `POST /replay` on the monitoring port; unset, there is no such route), `DIF_INSPECT_TOKEN` (the token of `GET /inspect/states/{id}` on the monitoring port, at least 32 bytes; unset, there is no such route), and `DIF_ENCRYPTION_PASSWORD` (the password of the `ENC(...)` values in flows).
+`DIF_SERVER_IDENTITY_PASSWORD`, `DIF_TRUSTSTORE_PASSWORD`, `DIF_SMTP_PASSWORD`, `DIF_STOMP_PASSWORD` (the passcode of the STOMP listener's login), `DIF_REPLAY_TOKEN` (the token of `POST /replay`, `POST /rollback` and `GET /views` on the monitoring port; unset, there are no such routes), `DIF_INSPECT_TOKEN` (the token of `GET /inspect/states/{id}` on the monitoring port, at least 32 bytes; unset, there is no such route), and `DIF_ENCRYPTION_PASSWORD` (the password of the `ENC(...)` values in flows).
 Alternatively set their `_FILE` companions to mounted password-file paths.
 Precedence is explicit step option, direct environment variable, then mounted
 file (`DIF_ENCRYPTION_PASSWORD` has no step option). One trailing LF/CRLF is removed; files are limited to 64 KiB. An explicitly
@@ -138,10 +138,13 @@ Do not put credentials in command arguments or remote URLs. HTTPS URL query
 strings are excluded from loader diagnostics; URLs with userinfo are rejected.
 
 The monitoring port is opt-in and without authentication: no route without a
-token returns a value of a message or changes anything. Never publish it
-through a public Ingress. With `DIF_REPLAY_TOKEN` (or
+token returns a value of a message or changes anything (the text of an error
+in `/errors` and `/history` may quote a value, as the failing step wrote it).
+Never publish it through a public Ingress. With `DIF_REPLAY_TOKEN` (or
 `DIF_REPLAY_TOKEN_FILE`) set it also takes `POST /replay`, which makes failed
-messages continue in their flows and needs that token as a bearer token. With
+messages continue in their flows, `POST /rollback`, and `GET /views`, the rows
+of materialized views projected from message values, all with that token as a
+bearer token. With
 `DIF_INSPECT_TOKEN` (or `DIF_INSPECT_TOKEN_FILE`), at least 32 bytes, set it
 also answers `GET /inspect/states/{id}`, the headers and body of a recorded
 message (credential headers masked), behind that token: whoever has it reads

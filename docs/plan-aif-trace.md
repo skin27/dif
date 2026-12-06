@@ -244,17 +244,21 @@ A state, with `parent=true`:
   `base64` for other bytes, sent as base64; `json` for a map, list, number or
   boolean, sent as JSON; `none` when the message has no body. A header that
   holds bytes follows the same rule and is listed in `base64` when sent as
-  base64.
+  base64. (Decided in slice 2: so do bytes inside a map- or list-valued
+  header, listed in `base64` by their dotted path, such as `parts.list.0`.)
 - `masked` lists the headers whose value is `***`, so that a client never
   sends `***` back as a correction in a replay's `set`.
 - `incomplete` is `State.Incomplete`: keys the history did not store. They are
-  absent from `headers` and `body`.
+  absent from `headers` and `body`. (Decided in slice 2: a metadata key is
+  never named; when any is incomplete the list holds `"metadata"` once, so
+  that a client still sees that the message is not whole.)
 - `truncated` lists what was cut: `{"key": "body", "size": 5242880, "kept": 262144}`;
   `kept: 0` for a value left out because the answer budget was spent.
 - `parent` is `null` when the transition has no parent (a message that came
   over a wire). When the parent cannot be read, `parent` is
   `{"state": "<id>", "error": "expired"}` or `"not-found"`, and the answer is
-  still 200: the state itself was read.
+  still 200: the state itself was read. (Decided in slice 2: `"read"` for a
+  read error of the history files, also in a 200.)
 
 ### Input and output of a step, from the code
 
@@ -413,8 +417,11 @@ text errors.
 - The token is equivalent to read access to `channels.directory`: whoever has
   it reads every recorded message, bodies included. Treat it as the data.
 - Masking is by header name only. A credential in a body, or in a header whose
-  name is not on the list (`X-Vendor-Secret`), leaves. Record policy (R4, keys
-  left out at rest) is the real fix and is not in this plan.
+  name is not on the list (`X-Vendor-Secret`), leaves. So does one in a header
+  that holds JSON as text rather than a decoded map (`{"x-api-key": "..."}` as
+  a string): masking goes into decoded maps and lists only, although
+  `dif history` masks such keys in the patches it prints. Record policy (R4,
+  keys left out at rest) is the real fix and is not in this plan.
 - 401 is answered before anything is read, and the comparison is constant
   time. That 404 and 401 tell whether inspect is enabled is accepted, as for
   `/replay`.
