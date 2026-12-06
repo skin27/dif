@@ -245,6 +245,7 @@ func (r *Reader) Last(ctx, f Filter, n int) ([]Transition, error)
 func (r *Reader) Get(id string) (Transition, error)
 func (r *Reader) Message(id string) (State, error)
 func (r *Reader) Timeline(ctx, f Filter) ([]Transition, error)
+func (r *Reader) TimelineLimit(ctx, f Filter, limit int) (list []Transition, truncated bool, err error)
 func (r *Reader) Blame(ctx, idOrCorr, fieldPath string) ([]BlameEntry, error)
 func (r *Reader) Lineage(ctx, f Filter) (LineageGraph, error)
 func (r *Reader) Outputs(ctx, flow, step string, from Position, fn func(Transition, State) bool) (next Position, err error)
@@ -317,7 +318,12 @@ What a caller can rely on:
   record offsets; unindexed `Where` keys or segments without a valid `.dhi`
   file fall back transparently to scanning the `.dhl` frames.
 - **Timeline.** `Timeline(f)` returns every transition of the executions in
-  which a transition matches `f`, in log order.
+  which a transition matches `f`, in log order. `TimelineLimit(f, limit)`
+  returns the first `limit` of them and whether there were more; it collects
+  at most `limit+1` executions, and for a filter of only `Exec` it does not
+  search but starts at that state (or at the oldest retained record when the
+  state was dropped). A segment dropped while a timeline is read is
+  `ErrExpired`, not a timeline with a hole.
 - **Blame.** `Blame(ctx, idOrCorr, fieldPath)` traces every transition across a
   message's executions (or all executions sharing a `Correlation-Id`) that
   created, modified, or deleted `fieldPath` — a top-level key or a dot-separated

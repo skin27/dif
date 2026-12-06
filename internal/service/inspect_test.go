@@ -579,3 +579,97 @@ func TestInspectSendsMarkupAsItIs(t *testing.T) {
 		t.Errorf("an XML body = %s", body)
 	}
 }
+
+// inspectTimelineOf reads an answer of GET /inspect/timeline: it must be 200
+// and hold no metadata and no changes. It returns "<step> <status>" of each
+// transition.
+func inspectTimelineOf(t *testing.T, h http.Handler, path string) (inspectTimelineAnswer, []string) {
+	t.Helper()
+	rec := inspectGet(h, inspectTestToken, path)
+	body := rec.Body.String()
+	var a inspectTimelineAnswer
+	if err := json.Unmarshal(rec.Body.Bytes(), &a); rec.Code != http.StatusOK || err != nil || a.Transitions == nil {
+		t.Fatalf("GET %s = %d %s (%v)", path, rec.Code, body, err)
+	}
+	if strings.Contains(body, "metadata.") || strings.Contains(body, `"changes"`) {
+		t.Errorf("GET %s holds metadata or changes: %s", path, body)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("GET %s headers = %v", path, rec.Header())
+	}
+	var steps []string
+	for _, tr := range a.Transitions {
+		steps = append(steps, tr.Step+" "+tr.Status)
+	}
+	return a, steps
+}
+
+// TestInspectTimeline: a timeline by exec and by message, narrowed by flow,
+// cut by limit, after its first state expired, and what is refused.
+func TestInspectTimeline(t *testing.T) {
+	dir := t.TempDir()
+	w, ids := writtenHistory(t, dir)
+	reader := w.Reader()
+	logs := &lockedBuffer{}
+	h := testInspectRoutes(t, logs, func() *history.Reader { return reader })
+
+	const whole = "in received, s1 completed, audit completed,  exchange.completed"
+	for _, path := range []string{"/inspect/timeline?exec=" + ids["a0"], "/inspect/timeline?message=m-a", "/inspect/timeline?message=m-a&flow=f&limit=4"} {
+		a, steps := inspectTimelineOf(t, h, path)
+		if strings.Join(steps, ", ") != whole || a.Truncated || !a.Transitions[2].Detached || a.Transitions[3].Exec != ids["a0"] {
+			t.Errorf("GET %s = %q, truncated %v", path, steps, a.Truncated)
+		}
+	}
+	if a, steps := inspectTimelineOf(t, h, "/inspect/timeline?message=m-a&limit=2"); strings.Join(steps, ", ") != "in received, s1 completed" || !a.Truncated {
+		t.Errorf("limit 2 = %q, truncated %v", steps, a.Truncated)
+	}
+	for _, path := range []string{"/inspect/timeline?message=m-a&flow=g", "/inspect/timeline?message=nobody", "/inspect/timeline?exec=" + ids["a1"], "/inspect/timeline?exec=7.10.0"} {
+		if a, steps := inspectTimelineOf(t, h, path); len(steps) != 0 || a.Truncated {
+			t.Errorf("GET %s = %q, want an empty timeline", path, steps)
+		}
+	}
+
+	for _, query := range []string{"", "exec=nonsense", "exec=1.10", "exec=0.10.0", "exec=" + ids["a0"] + "&message=m-a", "exec=" + ids["a0"] + "&flow=f", "flow=f",
+		"message=m-a&limit=0", "message=m-a&limit=10001", "message=m-a&limit=x"} {
+		inspectFails(t, h, "/inspect/timeline?"+query, http.StatusBadRequest, inspectInvalid)
+	}
+	inspectFails(t, testInspectRoutes(t, io.Discard, func() *history.Reader { return nil }), "/inspect/timeline?message=m-a", http.StatusNotFound, inspectNoHistory)
+
+	// A deadline that passed before anything was read.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/inspect/timeline?message=m-a", nil)
+	req.Header.Set("Authorization", "Bearer "+inspectTestToken)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusGatewayTimeout || !strings.Contains(rec.Body.String(), `"error":"timeout"`) {
+		t.Errorf("a passed deadline = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// The audit line names what was asked for.
+	out := logs.String()
+	for _, want := range []string{`"route":"GET /inspect/timeline"`, `"exec":"` + ids["a0"] + `"`, `"message_id":"m-a"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log lacks %s: %s", want, out)
+		}
+	}
+
+	// Retention drops the first segment, with a0: the execution starts at
+	// the oldest retained record, by exec and by message.
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, fmt.Sprintf("%016x.dhl", 1))); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := history.OpenReader(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader = reopened
+	for _, path := range []string{"/inspect/timeline?exec=" + ids["a0"], "/inspect/timeline?message=m-a"} {
+		if _, steps := inspectTimelineOf(t, h, path); strings.Join(steps, ", ") != "s1 completed, audit completed,  exchange.completed" {
+			t.Errorf("GET %s after a0 expired = %q", path, steps)
+		}
+	}
+}

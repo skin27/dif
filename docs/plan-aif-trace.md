@@ -1,6 +1,6 @@
 # Plan: messages over HTTP and a cursor on `/history`
 
-Status: approved by the owner, 2026-12-06; slices 1 to 3 being built. Asked for by AIF (the Agentic Integration
+Status: approved by the owner, 2026-12-06; slices 1 to 3 built. Asked for by AIF (the Agentic Integration
 Factory, `../aif`, `docs/plan-aif.md` section 3.4, changes R1 and R2) for its
 slice 5, Trace mode and replay. The owner approved making the changes in DIF,
 with this plan first.
@@ -207,6 +207,18 @@ A timeline:
 
 `truncated` is true when `limit` cut it: the list is then the first `limit`
 transitions in log order, and the end of an execution may be missing.
+(Decided in slice 3: `flow` with `exec` is 400 `invalid`, and so is an
+`exec` that is not a state id; a well-formed `exec`, or a `message`, the
+history does not hold is an empty list, not 404; the search collects at most
+`limit + 1` executions, which keeps the list an exact prefix for `exec`, and
+for `message` when the `Message-Id` does not change in the middle of an
+execution (the writer takes it from each step's output, so a flow that sets
+it to an id other executions used breaks this), since each execution is then
+found at its first retained transition; a deadline is 504 `timeout` whether
+or not part was read, since a timeline has no cursor to continue at; when the
+oldest retained segment has moved past where the read began, a segment may
+have been dropped before it was read, and the answer is 410 `expired` rather
+than a list with a hole: ask again.)
 
 A state, with `parent=true`:
 

@@ -248,6 +248,17 @@ func stateID(segment uint64, offset int64, depth int) string {
 	return string(b)
 }
 
+// ParseID reports whether id has the form of a state id,
+// "<segment>.<offset>.<depth>" in hexadecimal, and returns the position of
+// its record. It does not say whether the history holds that state.
+func ParseID(id string) (Position, error) {
+	p, _, ok := parseState(id)
+	if !ok {
+		return Position{}, fmt.Errorf("history: %q is not a state id", id)
+	}
+	return p, nil
+}
+
 // parseState returns the position and the depth of a state id.
 func parseState(id string) (Position, int, bool) {
 	i := strings.LastIndexByte(id, '.')

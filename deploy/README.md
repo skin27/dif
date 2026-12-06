@@ -128,7 +128,7 @@ across crashes are required.
 
 Keep credentials out of ConfigMaps and images. Mount keystore files from a
 Secret and supply passwords with Secret `secretKeyRef` entries using
-`DIF_SERVER_IDENTITY_PASSWORD`, `DIF_TRUSTSTORE_PASSWORD`, `DIF_SMTP_PASSWORD`, `DIF_STOMP_PASSWORD` (the passcode of the STOMP listener's login), `DIF_REPLAY_TOKEN` (the token of `POST /replay`, `POST /rollback` and `GET /views` on the monitoring port; unset, there are no such routes), `DIF_INSPECT_TOKEN` (the token of `GET /inspect/states/{id}` on the monitoring port, at least 32 bytes; unset, there is no such route), and `DIF_ENCRYPTION_PASSWORD` (the password of the `ENC(...)` values in flows).
+`DIF_SERVER_IDENTITY_PASSWORD`, `DIF_TRUSTSTORE_PASSWORD`, `DIF_SMTP_PASSWORD`, `DIF_STOMP_PASSWORD` (the passcode of the STOMP listener's login), `DIF_REPLAY_TOKEN` (the token of `POST /replay`, `POST /rollback` and `GET /views` on the monitoring port; unset, there are no such routes), `DIF_INSPECT_TOKEN` (the token of `GET /inspect/timeline` and `GET /inspect/states/{id}` on the monitoring port, at least 32 bytes; unset, there are no such routes), and `DIF_ENCRYPTION_PASSWORD` (the password of the `ENC(...)` values in flows).
 Alternatively set their `_FILE` companions to mounted password-file paths.
 Precedence is explicit step option, direct environment variable, then mounted
 file (`DIF_ENCRYPTION_PASSWORD` has no step option). One trailing LF/CRLF is removed; files are limited to 64 KiB. An explicitly
@@ -146,7 +146,8 @@ messages continue in their flows, `POST /rollback`, and `GET /views`, the rows
 of materialized views projected from message values, all with that token as a
 bearer token. With
 `DIF_INSPECT_TOKEN` (or `DIF_INSPECT_TOKEN_FILE`), at least 32 bytes, set it
-also answers `GET /inspect/states/{id}`, the headers and body of a recorded
+also answers `GET /inspect/timeline`, the transitions of an execution or a
+message, and `GET /inspect/states/{id}`, the headers and body of a recorded
 message (credential headers masked), behind that token: whoever has it reads
 every recorded message, so treat it as the data. The port speaks plain HTTP:
 the tokens cross the network as they are, so reach it through a port-forward

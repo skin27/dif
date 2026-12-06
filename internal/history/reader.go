@@ -424,9 +424,120 @@ func (r *Reader) message(id string) (State, error) {
 // Timeline returns every transition of the executions in which a transition
 // matches f, in log order: a message from the moment a flow received it to
 // the end of that exchange, with the branches, parts and error routes in
-// between. With f.Changes each has its changes.
+// between. With f.Changes each has its changes. It has no bound: see
+// TimelineLimit.
 func (r *Reader) Timeline(ctx context.Context, f Filter) ([]Transition, error) {
+	list, _, err := r.TimelineLimit(ctx, f, 0)
+	return list, err
+}
+
+// TimelineLimit is Timeline with at most limit transitions: the first limit
+// in log order, and truncated true when there are more; no bound when limit
+// is 0 or less. It also collects at most limit+1 executions: each has a
+// transition, so with more the list is cut anyway. They are the first in which
+// a transition matches f. When every execution's first retained transition
+// matches f, as it does for a message id (and a flow) that does not change in
+// the middle of an execution, the list is a prefix of the one without a
+// limit. A filter of only Exec is not searched for: the execution starts at
+// that state, or at the oldest retained record when the state was dropped
+// already. A segment that retention drops while the timeline is read could
+// leave a hole in it: that is ErrExpired, and asking again gives the
+// timeline of what is retained then.
+func (r *Reader) TimelineLimit(ctx context.Context, f Filter, limit int) (list []Transition, truncated bool, err error) {
 	r.sync()
+	from, err := r.Oldest() // where a search starts to read
+	if err != nil {
+		return nil, false, fmt.Errorf("history: %w", err)
+	}
+	execs, start, err := r.timelineExecs(ctx, f, limit)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(execs) > 0 {
+		if oldest, err := r.Oldest(); err == nil && start.Before(oldest) {
+			start = oldest // the first states of an execution were dropped already
+		}
+		if onlyExec(f) {
+			from = start // nothing was searched
+		}
+		if list, truncated, err = r.timelineOf(ctx, f, execs, start, limit); err != nil {
+			return list, truncated, err
+		}
+	} else if onlyExec(f) {
+		return nil, false, nil // nothing was read
+	}
+	oldest, err := r.Oldest()
+	switch {
+	case err != nil:
+		return nil, false, fmt.Errorf("history: %w", err)
+	case from.Segment < oldest.Segment:
+		return nil, false, fmt.Errorf("%w: a segment was dropped while the timeline was read", ErrExpired)
+	}
+	return list, truncated, nil
+}
+
+// timelineOf reads the transitions of execs from start on, in log order: at
+// most limit of them when limit is more than 0, and truncated true when there
+// are more.
+func (r *Reader) timelineOf(ctx context.Context, f Filter, execs map[string]bool, start Position, limit int) (list []Transition, truncated bool, err error) {
+	open := len(execs)
+	var failed error
+	// A scan of an index can deliver a record twice: it starts a segment
+	// again from where it entered it when the index of the active segment
+	// knows a record that is not written yet. Each is taken once.
+	furthest := start
+	_, err = r.scanFiltered(ctx, start, Filter{}, execs, nil, func(pos, next Position, m *meta, data []byte) bool {
+		if pos.Before(furthest) {
+			return true // delivered already
+		}
+		furthest = next
+		exec := m.Exec
+		if exec == "" {
+			exec = stateID(pos.Segment, pos.Offset, m.Depth)
+		}
+		if !execs[exec] {
+			return true
+		}
+		if limit > 0 && len(list) == limit {
+			truncated = true
+			return false
+		}
+		t, err := transitionOf(pos, next, m, data, f.Changes)
+		if err != nil {
+			failed = err
+			return false
+		}
+		list = append(list, t)
+		if isEnd(m.Status) { // nothing of an execution follows its end
+			open--
+		}
+		return open > 0
+	})
+	if err == nil {
+		err = failed
+	}
+	return list, truncated, err
+}
+
+// timelineExecs returns the executions of a timeline and the position of the
+// first state of the oldest of them: of the first limit+1 executions (all of
+// them when limit is 0 or less) in which a transition matches f. A filter of
+// only Exec is the one execution, without a search.
+func (r *Reader) timelineExecs(ctx context.Context, f Filter, limit int) (map[string]bool, Position, error) {
+	if onlyExec(f) {
+		t, err := r.transitionAt(f.Exec)
+		switch {
+		case errors.Is(err, ErrExpired): // its first states were dropped: the rest may not be
+			return map[string]bool{f.Exec: true}, Position{}, nil
+		case errors.Is(err, ErrNotFound):
+			return nil, Position{}, nil
+		case err != nil:
+			return nil, Position{}, err
+		case t.Exec != f.Exec: // a state, but not the first of an execution
+			return nil, Position{}, nil
+		}
+		return map[string]bool{f.Exec: true}, t.Position, nil
+	}
 	probe := f
 	probe.Changes = false
 	mt := newMatcher(probe)
@@ -445,41 +556,36 @@ func (r *Reader) Timeline(ctx context.Context, f Filter) ([]Transition, error) {
 			}
 			execs[t.Exec] = true
 		}
-		return true
+		return limit <= 0 || len(execs) <= limit
 	}); err != nil {
-		return nil, err
+		return nil, Position{}, err
 	}
-	if failed != nil || len(execs) == 0 {
-		return nil, failed
+	if failed != nil {
+		return nil, Position{}, failed
 	}
-	if oldest, err := r.Oldest(); err == nil && start.Before(oldest) {
-		start = oldest // the first states of an execution were dropped already
+	return execs, start, nil
+}
+
+// transitionAt is Get without the changes: the meta of one record, without
+// decoding what it holds.
+func (r *Reader) transitionAt(id string) (Transition, error) {
+	pos, _, ok := parseState(id)
+	if !ok {
+		return Transition{}, fmt.Errorf("%w: %q is not a state id", ErrNotFound, id)
 	}
-	open := len(execs)
-	var out []Transition
-	_, err := r.scanFiltered(ctx, start, Filter{}, execs, nil, func(pos, next Position, m *meta, data []byte) bool {
-		exec := m.Exec
-		if exec == "" {
-			exec = stateID(pos.Segment, pos.Offset, m.Depth)
-		}
-		if !execs[exec] {
-			return true
-		}
-		t, err := transitionOf(pos, next, m, data, f.Changes)
-		if err != nil {
-			failed = err
-			return false
-		}
-		out = append(out, t)
-		if isEnd(m.Status) { // nothing of an execution follows its end
-			open--
-		}
-		return open > 0
-	})
-	if err == nil {
-		err = failed
+	files := segmentFiles{dir: r.dir}
+	defer files.close()
+	m, data, next, err := files.readAt(pos)
+	if err != nil {
+		return Transition{}, err
 	}
-	return out, err
+	return transitionOf(pos, next, m, data, false)
+}
+
+// onlyExec reports whether f selects by Exec and nothing else.
+func onlyExec(f Filter) bool {
+	return f.Exec != "" && f.MessageID == "" && f.CorrelationID == "" && f.TraceID == "" && f.Flow == "" && f.Step == "" &&
+		len(f.Status) == 0 && f.Since.IsZero() && f.Until.IsZero() && len(f.Where) == 0 && f.Field == ""
 }
 
 // Outputs calls fn with every message that left step of flow, in log order,
