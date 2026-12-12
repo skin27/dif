@@ -10,8 +10,10 @@ import (
 	"dif/api"
 )
 
-// Version is the version of dif.
-const Version = "0.1.0"
+// Version is the version of dif: "dev" in a build from source, the release
+// version in a release build, which sets it with
+// -ldflags "-X dif/cli.Version=<version>".
+var Version = "dev"
 
 // cmdDoc documents a command for help and for usage errors.
 type cmdDoc struct {

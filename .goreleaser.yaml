@@ -1,0 +1,52 @@
+# The release of dif: one static binary per platform, made by GoReleaser from
+# a tag v* (.github/workflows/release.yml). Try it locally without publishing:
+#
+#   goreleaser release --snapshot --clean
+#
+# The archives carry no version in their names, so that
+# https://github.com/skin27/dif/releases/latest/download/dif_<os>_<arch>.tar.gz
+# (.zip on Windows) always names the latest release.
+version: 2
+
+project_name: dif
+
+builds:
+  - id: dif
+    main: ./cmd/dif
+    binary: dif
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X dif/cli.Version={{ .Version }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+
+archives:
+  - id: dif
+    ids: [dif]
+    name_template: "dif_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: git
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge "
+
+release:
+  github:
+    owner: skin27
+    name: dif
+  # A tag with a suffix (v0.2.0-rc.1) makes a pre-release.
+  prerelease: auto
