@@ -88,6 +88,7 @@ func path(rel string) string { return filepath.Join(repoRoot, filepath.FromSlash
 var notBuilt = map[string]bool{
 	"testdata/reliable": true, // needs the channel runtime that its service.json configures; internal/service tests it
 	"testdata/parse":    true, // steps that DIL exports as "unknown", which no processor runs; flows/impl tests how they parse
+	"testdata/book":     true, // programs of several flows and imports, which LoadBytes refuses; test/api runs them as programs
 }
 
 // flowFiles returns the DIL documents below testdata that must build, DIL JSON

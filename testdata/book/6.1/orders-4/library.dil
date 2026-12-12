@@ -1,0 +1,71 @@
+# Integration Language Design 6.1, stage 4: the library of the order program.
+#
+# What stage 3 wrote inline, declared once as language constructs: a format
+# with its schema, a function, a mapper, a processor and a service contract.
+# orders.dil imports this file as common.
+
+resource OrderSchema {
+  content: `{
+  "type": "object",
+  "required": ["orderId", "customer", "lines"],
+  "properties": {
+    "orderId": {"type": "string"},
+    "priority": {"enum": ["high", "normal"]},
+    "lines": {"type": "array", "minItems": 1}
+  }
+}`
+}
+
+resource ConfirmationSchema {
+  content: `{
+  "type": "object",
+  "required": ["orderId", "key", "units", "status"],
+  "properties": {
+    "orderId": {"type": "string"},
+    "key": {"type": "string"},
+    "units": {"type": "number"},
+    "status": {"enum": ["ACCEPTED"]}
+  }
+}`
+}
+
+# Format: the shape of the data, a declaration.
+format Order { mediaType: "application/json", schemaRef: "OrderSchema" }
+format Confirmation { mediaType: "application/json", schemaRef: "ConfirmationSchema" }
+
+# Function: values in, a value out; it never touches the message.
+function orderKey {
+  parameters: [{name: "customer", type: "string"}, {name: "orderId", type: "string"}]
+  returns: "string"
+  language: "difmap/1"
+  expression: 'upper(customer) ++ "/" ++ orderId'
+}
+
+# Mapper: from one format to another, field by field.
+map ConfirmOrder {
+  input: "Order"
+  output: "Confirmation"
+  language: "difmap/1"
+  expression: `{
+  orderId: payload.orderId,
+  key: function("orderKey", payload.customer, payload.orderId),
+  units: sum(payload.lines map (line) -> line.qty),
+  status: "ACCEPTED"
+}`
+}
+
+# Processor: a reusable step, here assembled from two.
+processor intake {
+  parameters: []
+  steps: [
+    {id: "extract-id", uri: "setheader", options: {name: "orderId", language: "simple", value: "${jq('.orderId')}"}}
+    {id: "extract-priority", uri: "setheader", options: {name: "priority", language: "simple", value: "${jq('.priority')}"}}
+  ]
+}
+
+# Service: the capability and its contract, before any flow implements it.
+service PlaceOrder {
+  exchangePattern: "InOut"
+  input: "Order"
+  output: "Confirmation"
+}
