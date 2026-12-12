@@ -1,0 +1,62 @@
+# Integration Language Design 6.1, stage 4: language constructs.
+#
+# The orders flow now implements the service PlaceOrder of library.dil, and
+# the shop flow calls it. The schema check moved into the service's input
+# format, the header steps into the processor intake, the reply into the
+# mapper ConfirmOrder.
+# Try it: dif test testdata/book/6.1/orders-4/orders.dil
+#         dif diagram testdata/book/6.1/orders-4/orders.dil --level flow
+# and in the dif shell: run testdata/book/6.1/orders-4/orders.dil, request shop
+
+import "library.dil" as common
+
+message order {
+  body: `{"orderId":"PO-1001","customer":"ACME","priority":"high","lines":[{"sku":"BOOK-1","qty":2},{"sku":"PEN-2","qty":10}]}`
+  header Content-Type: "application/json"
+  header channel: "web"
+}
+
+flow shop {
+  message:order as in
+    -> service:common:PlaceOrder as place-order
+    -> log(showBody: true) as done
+}
+
+flow orders {
+  service:common:PlaceOrder as in
+    -> processor:common:intake as intake
+    -> wiretap as route {
+         wiretap -> content as by-priority {
+                      when simple "${header.priority} == 'high'" -> queue:orders.priority as expedite
+                      otherwise -> topic:orders as publish
+                    }
+         _ -> mapper:common:ConfirmOrder as confirm -> passthrough as done
+       }
+}
+
+flow priority-desk {
+  queue:orders.priority as in -> log(showBody: true) as done
+}
+
+flow crm {
+  topic:orders as in -> log(showBody: true) as done
+}
+
+flow erp {
+  topic:orders as in -> log(showBody: true) as done
+}
+
+flow warehouse {
+  topic:orders as in -> log(showBody: true) as done
+}
+
+test "an order is confirmed" {
+  flow: "orders"
+  input: {message: "order"}
+  mocks: [{step: "expedite", called: 1}, {step: "publish", called: 0}]
+  expect: {
+    status: "ok"
+    body: {orderId: "PO-1001", key: "ACME/PO-1001", units: 12, status: "ACCEPTED"}
+    headers: {orderId: "PO-1001", priority: "high"}
+  }
+}

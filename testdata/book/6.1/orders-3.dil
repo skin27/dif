@@ -1,0 +1,70 @@
+# Integration Language Design 6.1, stage 3: processors and patterns.
+#
+# The orders flow now validates the order (a processor) and routes it by
+# priority (the Content-Based Router pattern): a high-priority order goes to
+# the queue orders.priority, any other order to the topic orders.
+# Try it: dif test testdata/book/6.1/orders-3.dil
+#         dif diagram testdata/book/6.1/orders-3.dil --flow orders
+
+message order {
+  body: `{"orderId":"PO-1001","customer":"ACME","priority":"high","lines":[{"sku":"BOOK-1","qty":2},{"sku":"PEN-2","qty":10}]}`
+  header Content-Type: "application/json"
+  header channel: "web"
+}
+
+flow orders {
+  message:order as in
+    -> validate(schema: `{
+  "type": "object",
+  "required": ["orderId", "customer", "lines"],
+  "properties": {
+    "orderId": {"type": "string"},
+    "priority": {"enum": ["high", "normal"]},
+    "lines": {"type": "array", "minItems": 1}
+  }
+}`) as check
+    -> setheader(name: "orderId", language: "simple", value: "${jq('.orderId')}") as extract-id
+    -> setheader(name: "priority", language: "simple", value: "${jq('.priority')}") as extract-priority
+    -> return(expression: "order ${header.orderId} accepted") as accepted
+    -> content as by-priority {
+         when simple "${header.priority} == 'high'" -> queue:orders.priority as expedite
+         otherwise -> topic:orders as publish
+       }
+}
+
+flow priority-desk {
+  queue:orders.priority as in -> log(showBody: true) as done
+}
+
+flow crm {
+  topic:orders as in -> log(showBody: true) as done
+}
+
+flow erp {
+  topic:orders as in -> log(showBody: true) as done
+}
+
+flow warehouse {
+  topic:orders as in -> log(showBody: true) as done
+}
+
+test "a high-priority order goes to the priority queue" {
+  flow: "orders"
+  input: {message: "order"}
+  mocks: [{step: "expedite", called: 1}, {step: "publish", called: 0}]
+  expect: {status: "ok", headers: {orderId: "PO-1001", priority: "high"}, trailContains: ["accepted", "expedite"]}
+}
+
+test "a normal order is published" {
+  flow: "orders"
+  input: {body: `{"orderId":"PO-1002","customer":"ACME","priority":"normal","lines":[{"sku":"MUG-3","qty":1}]}`}
+  mocks: [{step: "expedite", called: 0}, {step: "publish", called: 1}]
+  expect: {status: "ok", headers: {orderId: "PO-1002", priority: "normal"}, trailContains: ["accepted", "publish"]}
+}
+
+test "an order without lines is refused" {
+  flow: "orders"
+  input: {body: `{"orderId":"PO-1003","customer":"ACME"}`}
+  mocks: [{step: "expedite", called: 0}, {step: "publish", called: 0}]
+  expect: {status: "error", errorContains: "lines"}
+}

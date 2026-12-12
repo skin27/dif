@@ -1,0 +1,42 @@
+# Integration Language Design 6.1, stage 2: decoupling and exchange.
+#
+# The orders flow publishes the order on a topic and answers its sender.
+# Three flows subscribe; the orders flow does not know them.
+# Try it in the dif shell: run testdata/book/6.1/orders-2.dil, then
+# send orders, request orders and log crm.
+
+message order {
+  body: `{"orderId":"PO-1001","customer":"ACME","priority":"high","lines":[{"sku":"BOOK-1","qty":2},{"sku":"PEN-2","qty":10}]}`
+  header Content-Type: "application/json"
+  header channel: "web"
+}
+
+flow orders {
+  message:order as in
+    -> setheader(name: "orderId", language: "simple", value: "${jq('.orderId')}") as extract-id
+    -> setheader(name: "priority", language: "simple", value: "${jq('.priority')}") as extract-priority
+    -> topic:orders as publish
+    -> setbody(language: "simple", expression: "order ${header.orderId} accepted") as accepted
+}
+
+flow crm {
+  topic:orders as in -> log(showBody: true) as done
+}
+
+flow erp {
+  topic:orders as in -> log(showBody: true) as done
+}
+
+flow warehouse {
+  topic:orders as in -> log(showBody: true) as done
+}
+
+test "an order is published and accepted" {
+  flow: "orders"
+  input: {message: "order"}
+  expect: {
+    status: "ok"
+    body: "order PO-1001 accepted"
+    trailContains: ["publish", "accepted"]
+  }
+}

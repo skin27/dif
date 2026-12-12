@@ -1,0 +1,27 @@
+# Integration Language Design 6.1, stage 1: the message.
+#
+# One order message and a flow that reads it, adds to it and logs it.
+# Try it: dif trace testdata/book/6.1/orders-1.dil
+
+message order {
+  body: `{"orderId":"PO-1001","customer":"ACME","priority":"high","lines":[{"sku":"BOOK-1","qty":2},{"sku":"PEN-2","qty":10}]}`
+  header Content-Type: "application/json"
+  header channel: "web"
+}
+
+flow orders {
+  message:order as in
+    -> setheader(name: "orderId", language: "simple", value: "${jq('.orderId')}") as extract-id
+    -> setheader(name: "priority", language: "simple", value: "${jq('.priority')}") as extract-priority
+    -> log(showBody: true) as done
+}
+
+test "an order gets its id and priority as headers" {
+  flow: "orders"
+  input: {message: "order"}
+  expect: {
+    status: "ok"
+    headers: {orderId: "PO-1001", priority: "high", channel: "web"}
+    trailContains: ["extract-id", "extract-priority"]
+  }
+}
