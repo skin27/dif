@@ -1,0 +1,70 @@
+# Integration Language Design 6.2, stage 5: what Camel 5 could have.
+#
+# The orders flow answers at once (return with detach), charges the order
+# with a connection declared once, and handles a failing charge inside the
+# flow grammar (catch). It is scoped: headers that came in with the order
+# (over STOMP, see service.json) are not sent on to the payment provider. A separate flow
+# listens to the runtime's own events (aspect-oriented).
+# Try it in the dif shell: run testdata/book/6.2/orders-5/orders.dil,
+# request orders, then errors and log failed-charges.
+
+connection payments {
+  type: "https"
+  url: "https://payments.example/v1"
+  connectTimeout: 2000
+  tls: {trustStoreFile: ""}
+}
+
+message order {
+  body: `{"orderId":"PO-1001","customer":"ACME","priority":"high","lines":[{"sku":"BOOK-1","qty":2},{"sku":"PEN-2","qty":10}]}`
+  header Content-Type: "application/json"
+}
+
+flow orders(headers: "scoped") {
+  queue:orders as in
+    -> setheader(name: "orderId", language: "simple", value: "${jq('.orderId')}") as extract-id
+    -> return(detach: true, expression: "order ${header.orderId} accepted") as accepted
+    -> https:/charge(connection: "payments", httpMethod: "POST") as charge
+         catch(maximumRedeliveries: 2, redeliveryDelay: 500) { topic:failed-charges as park }
+    -> topic:orders as publish
+
+  on error as fallback { deadletter(deadLetterQueue: "orders.dead") as dead }
+}
+
+flow ledger {
+  topic:orders as in -> log(showBody: true) as done
+}
+
+flow failed-charges {
+  topic:failed-charges as in -> log(showBody: true) as done
+}
+
+flow dead-orders {
+  queue:orders.dead as in -> log(showBody: true) as done
+}
+
+flow audit {
+  event:exchange.handled as in -> log(showBody: true) as done
+}
+
+test "a charged order is published" {
+  flow: "orders"
+  input: {message: "order"}
+  mocks: [
+    {step: "charge", body: `{"status":"PAID"}`, called: 1}
+    {step: "publish", called: 1}
+    {step: "park", called: 0}
+  ]
+  expect: {status: "ok", headers: {orderId: "PO-1001"}, trailContains: ["accepted", "charge", "publish"]}
+}
+
+test "a failing charge is parked" {
+  flow: "orders"
+  input: {message: "order"}
+  mocks: [
+    {step: "charge", error: "payment provider unavailable"}
+    {step: "publish", called: 0}
+    {step: "park", called: 1}
+  ]
+  expect: {status: "handled", errorContains: "unavailable", trailContains: ["park"]}
+}
