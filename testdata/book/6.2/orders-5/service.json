@@ -1,0 +1,13 @@
+{
+  "files": ["testdata/book/6.2/orders-5/orders.dil"],
+  "channels": {
+    "directory": "data/channels/book-6.2",
+    "stomp": {"address": "127.0.0.1:61613", "login": "finance"},
+    "queues": {
+      "orders": {"durable": true, "served": true}
+    },
+    "topics": {
+      "failed-charges": {"served": true}
+    }
+  }
+}
