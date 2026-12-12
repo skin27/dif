@@ -33,6 +33,9 @@ archives:
         formats: [zip]
     files:
       - README.md
+      # The examples of the book Integration Language Design (chapters 6.1 and
+      # 6.2), so that a reader runs them from the unpacked folder as written.
+      - testdata/book/**/*
 
 checksum:
   name_template: checksums.txt
