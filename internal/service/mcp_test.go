@@ -182,14 +182,30 @@ var authoringTools = []string{"dif_catalog_list", "dif_catalog_get", "dif_valida
 func withTools(names ...string) []string { return append(slices.Clone(authoringTools), names...) }
 
 // noMCPGoroutine fails the test when a goroutine of the MCP listener is left.
+// A goroutine that has signalled its end (sent the result of Shutdown, closed
+// served) still has to return, so a single look at the stacks right after Run
+// may catch it in its last instructions: it is left only if it is still there
+// after a while.
 func noMCPGoroutine(t *testing.T, addr net.Addr) {
 	t.Helper()
-	buf := make([]byte, 1<<20)
-	stacks := string(buf[:runtime.Stack(buf, true)])
-	for _, frame := range []string{"service.(*Service).listenMCP", "service.(*mcpEndpoint).shutdown"} {
-		if strings.Contains(stacks, frame) {
-			t.Errorf("a goroutine of %s outlived Run", frame)
+	frames := []string{"service.(*Service).listenMCP", "service.(*mcpEndpoint).shutdown"}
+	left := func() []string {
+		buf := make([]byte, 1<<20)
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		var found []string
+		for _, frame := range frames {
+			if strings.Contains(stacks, frame) {
+				found = append(found, frame)
+			}
 		}
+		return found
+	}
+	found := left()
+	for deadline := time.Now().Add(2 * time.Second); len(found) > 0 && time.Now().Before(deadline); found = left() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, frame := range found {
+		t.Errorf("a goroutine of %s outlived Run", frame)
 	}
 	if conn, err := net.DialTimeout("tcp", addr.String(), 3*time.Second); err == nil {
 		conn.Close()
