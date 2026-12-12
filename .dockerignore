@@ -1,7 +1,10 @@
 .git
+.github
 .idea
 .codex
 .agents
+.claude
+dist
 security
 logs
 dif.exe*

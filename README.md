@@ -11,6 +11,59 @@ This MVP proves one architecture:
 DIL JSON  →  flow model  →  engine  →  steps  →  result Message
 ```
 
+## Install
+
+DIF is one static binary with no runtime dependencies. Download it from the
+[latest release](https://github.com/skin27/dif/releases/latest); the archives
+are named `dif_<os>_<arch>`, for `windows`, `linux` and `darwin` (macOS) on
+`amd64` and `arm64`, with `checksums.txt` beside them.
+
+Windows (PowerShell):
+
+```powershell
+Invoke-WebRequest https://github.com/skin27/dif/releases/latest/download/dif_windows_amd64.zip -OutFile dif.zip
+Expand-Archive dif.zip -DestinationPath dif
+cd dif
+.\dif.exe version
+```
+
+The binary is not signed: if SmartScreen stops it, choose *More info* and *Run anyway*.
+
+macOS and Linux (pick your platform; on Apple silicon, `darwin_arm64`):
+
+```sh
+curl -L https://github.com/skin27/dif/releases/latest/download/dif_linux_amd64.tar.gz | tar xz
+./dif version
+```
+
+On macOS a downloaded binary is quarantined; `xattr -d com.apple.quarantine dif` lifts that.
+
+Container (linux/amd64 and linux/arm64):
+
+```sh
+docker run --rm ghcr.io/skin27/dif version
+docker run --rm -v "$PWD/flows:/data/flows" -p 127.0.0.1:9090:9090 \
+  ghcr.io/skin27/dif run --dir flows --monitor-address 0.0.0.0:9090
+```
+
+The second command runs the flows in the folder `flows` (it needs at least
+one) and serves `/status` and the probes on <http://127.0.0.1:9090>. The image
+is `scratch` with the binary as entrypoint, user 65532 and working
+directory `/data`; tags are the release versions (`0.1.0`, `0.1`) and `latest`.
+
+Then try a first flow, in the shell that `dif` without arguments opens:
+
+```text
+> init hello.dil
+> run hello.dil
+> request hello
+> exit
+```
+
+From source, with Go 1.26 or newer: `go build -o dif ./cmd/dif` (`dif.exe` on
+Windows). Such a build reports version `dev`; a release build, made by
+[GoReleaser](.goreleaser.yaml) from a tag `v*`, reports the tag.
+
 ## Run
 
 A flow is a long-running task: once started, it runs in the background until
