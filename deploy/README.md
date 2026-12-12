@@ -1,8 +1,10 @@
 # Foreground service deployment
 
-Build from the repository root with `docker build -t dif:local .`. The image
-contains a static binary, CA roots and embedded timezone data, and runs as UID
-65532 without a shell. `GO_VERSION` selects the build toolchain. Pin base and
+Every release publishes the image `ghcr.io/skin27/dif` (linux/amd64 and
+linux/arm64). It contains a static binary, CA roots and embedded timezone
+data, and runs as UID 65532 without a shell. To run your own build instead,
+build it from the repository root with `docker build -t dif:local .`
+(`GO_VERSION` selects the build toolchain) and use `dif:local` below. Pin
 deployment images by digest in your release pipeline.
 
 ```sh
@@ -10,7 +12,7 @@ docker run --rm --name dif \
   --read-only --cap-drop=ALL --security-opt=no-new-privileges \
   --mount type=bind,src="$PWD/testdata",dst=/etc/dif/flows,readonly \
   -p 127.0.0.1:9090:9090 \
-  dif:local run --file=/etc/dif/flows/timer.json \
+  ghcr.io/skin27/dif:0.1.1 run --file=/etc/dif/flows/timer.json \
   --monitor-address=0.0.0.0:9090 --shutdown-timeout=25s
 
 docker stop --time=40 dif

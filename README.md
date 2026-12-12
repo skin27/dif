@@ -16,7 +16,9 @@ DIL JSON  →  flow model  →  engine  →  steps  →  result Message
 DIF is one static binary with no runtime dependencies. Download it from the
 [latest release](https://github.com/skin27/dif/releases/latest); the archives
 are named `dif_<os>_<arch>`, for `windows`, `linux` and `darwin` (macOS) on
-`amd64` and `arm64`, with `checksums.txt` beside them.
+`amd64` and `arm64`, with `checksums.txt` beside them. Each archive also
+holds the examples of the book *Integration Language Design*, under
+`testdata/book`.
 
 Windows (PowerShell):
 
@@ -32,6 +34,7 @@ The binary is not signed: if SmartScreen stops it, choose *More info* and *Run a
 macOS and Linux (pick your platform; on Apple silicon, `darwin_arm64`):
 
 ```sh
+mkdir dif && cd dif
 curl -L https://github.com/skin27/dif/releases/latest/download/dif_linux_amd64.tar.gz | tar xz
 ./dif version
 ```

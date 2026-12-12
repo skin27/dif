@@ -65,8 +65,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dif
-          # Replace with your registry image, pinned by digest for production.
-          image: dif:local
+          # The released image; pin it by digest for production.
+          image: ghcr.io/skin27/dif:0.1.1
           imagePullPolicy: IfNotPresent
           args:
             - run
